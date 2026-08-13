@@ -83,9 +83,10 @@ h1:focus {
 
 .validation-message {
     display: block;
-    margin-top: 6px;
+    margin: 6px 0 0;
     color: #B91C1C;
     font-size: 0.8rem;
+    line-height: 1.4;
 }
 
 /* ---- Error boundary ---- */
@@ -356,6 +357,11 @@ h1:focus {
     }
 
 /* ---- Shared form bits ---- */
+.field-req {
+    color: #B91C1C;
+    margin-left: 2px;
+}
+
 .field-hint {
     margin: 6px 0 0;
     font-size: .75rem;
@@ -363,10 +369,14 @@ h1:focus {
     line-height: 1.45;
 }
 
-/* Matches the .invalid outline rule but on the border, since .input already
-   owns one. */
+/* Two sources land here: AccountDialog adds .invalid by hand, and Blazor's
+   InputText adds it automatically from the EditContext. Same look either way. */
 .input.invalid {
     border-color: #B91C1C;
+    outline: none;
+}
+
+.input.valid.modified {
     outline: none;
 }
 

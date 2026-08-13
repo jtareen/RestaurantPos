@@ -1,0 +1,71 @@
+﻿@using System.Linq.Expressions
+
+@* Label above, box below, validation under that.
+
+   InputText rather than a raw <input>: it registers with the surrounding
+   EditForm's EditContext, which is what applies the .invalid class and lets
+   ValidationMessage find the field. Both come from the same DataAnnotations
+   on the model, so nothing is validated twice in two places.
+
+   Must be used inside an EditForm. For a form that posts natively instead —
+   AccountDialog does, because it writes auth cookies — hand-write the same
+   .field / .input markup; there's no EditContext for this to attach to. *@
+
+<div class="field">
+    <label for="@_id">
+        @Label
+        @if (Required)
+        {
+            <span class="field-req" aria-hidden="true">*</span>
+        }
+    </label>
+
+    <InputText id="@_id"
+               class="input"
+               Value="@Value"
+               ValueChanged="@ValueChanged"
+               ValueExpression="@For"
+               type="@Type"
+               placeholder="@Placeholder"
+               inputmode="@InputMode"
+               maxlength="@(MaxLength > 0 ? MaxLength.ToString() : null)"
+               autocomplete="@Autocomplete"
+               disabled="@Disabled" />
+
+    <ValidationMessage For="@For" />
+
+    @if (!string.IsNullOrWhiteSpace(Hint))
+    {
+        <p class="field-hint">@Hint</p>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public EventCallback<string?> ValueChanged { get; set; }
+
+    /// <summary>Points at the model property, e.g. () => Model.Name. Drives
+    /// both the field identifier and the validation message.</summary>
+    [Parameter, EditorRequired]
+    public Expression<Func<string?>>? For { get; set; }
+
+    [Parameter] public string? Placeholder { get; set; }
+    [Parameter] public string? Hint { get; set; }
+    [Parameter] public bool Required { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>"text", "password", "email", "tel"…</summary>
+    [Parameter] public string Type { get; set; } = "text";
+
+    /// <summary>Picks the on-screen keyboard: "numeric", "tel", "email"…</summary>
+    [Parameter] public string? InputMode { get; set; }
+
+    [Parameter] public int MaxLength { get; set; }
+    [Parameter] public string? Autocomplete { get; set; }
+
+    // Generated once so the label's for= keeps pointing at the same input
+    // across re-renders.
+    private readonly string _id = $"f{Guid.NewGuid():N}"[..9];
+}
