@@ -1,0 +1,12 @@
+﻿@* Makes Enter submit the surrounding EditForm.
+
+   A browser only submits implicitly when the form contains a submit button.
+   These dialogs keep their Confirm button in AppDialog's DialogActions,
+   which sits outside the <form>, so without this Enter does nothing.
+
+   Styling lives in EnterSubmit.razor.css. tabindex="-1" keeps the button out
+   of the tab order. *@
+
+<button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true">
+    Submit
+</button>

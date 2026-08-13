@@ -128,6 +128,8 @@
                        InputMode="numeric" MaxLength="4"
                        @bind-Value="_createModel.Pin"
                        For="@(() => _createModel.Pin)" />
+
+            <EnterSubmit />
         </EditForm>
     }
 </AppDialog>
@@ -149,6 +151,8 @@
                        Hint="Changing this changes what they type to sign in."
                        @bind-Value="_editModel.Code"
                        For="@(() => _editModel.Code)" />
+
+            <EnterSubmit />
         </EditForm>
     }
 </AppDialog>
@@ -174,6 +178,8 @@
                        InputMode="numeric" MaxLength="4"
                        @bind-Value="_pinModel.ConfirmPin"
                        For="@(() => _pinModel.ConfirmPin)" />
+
+            <EnterSubmit />
         </EditForm>
     }
 </AppDialog>
