@@ -323,92 +323,51 @@ h1:focus {
 }
 
 
-/* ---- Account settings ----
-   Same card chrome as TablePanel: header strip, hairline, body. These pages
-   render statically, so they use the plain-HTML .field / .input classes
-   rather than MudBlazor inputs. */
-.settings-panel {
-    background: var(--surface);
-    border: 1px solid var(--hairline);
-    border-radius: 12px;
-    overflow: hidden;
-    max-width: 620px;
-}
-
-.settings-panel-head {
-    padding: 14px 16px;
-    background: #FAFBFC;
-    border-bottom: 1px solid #EDF0F3;
-}
-
-.settings-panel-title {
-    margin: 0;
-    font-size: .95rem;
-    font-weight: 650;
-    letter-spacing: -.01em;
-    color: var(--ink);
-    line-height: 1.3;
-}
-
-.settings-panel-sub {
-    margin: 2px 0 0;
-    font-size: .75rem;
-    color: var(--muted);
-    line-height: 1.3;
-}
-
-.settings-tabs {
+/* ---- Dialog tabs ---- */
+.dlg-tabs {
     display: flex;
     gap: 2px;
-    padding: 0 16px;
-    border-bottom: 1px solid #EDF0F3;
+    border-bottom: 1px solid var(--hairline);
+    margin: -4px 0 18px;
 }
 
-.settings-tab {
-    padding: 10px 12px;
+.dlg-tab {
+    padding: 8px 12px;
+    font: inherit;
     font-size: .82rem;
     font-weight: 500;
     color: var(--muted);
-    text-decoration: none;
+    background: none;
+    border: none;
     border-bottom: 2px solid transparent;
     margin-bottom: -1px;
+    cursor: pointer;
     transition: color .12s, border-color .12s;
 }
 
-    .settings-tab:hover {
+    .dlg-tab:hover {
         color: var(--ink);
     }
 
-    .settings-tab.is-current {
+    .dlg-tab.is-current {
         color: var(--brand-600);
         border-bottom-color: var(--brand-500);
         font-weight: 600;
     }
 
-.settings-panel-body {
-    padding: 20px 16px 22px;
-}
-
-.settings-section-title {
-    margin: 0;
-    font-size: .9rem;
-    font-weight: 650;
-    color: var(--ink);
-    line-height: 1.3;
-}
-
-.settings-section-sub {
-    margin: 4px 0 16px;
-    font-size: .8rem;
-    color: var(--muted);
-    line-height: 1.45;
-}
-
+/* ---- Shared form bits ---- */
 .field-hint {
     margin: 6px 0 0;
     font-size: .75rem;
     color: var(--muted);
     line-height: 1.45;
+}
+
+/* Matches the .invalid outline rule but on the border, since .input already
+   owns one. */
+.input.invalid {
+    border-color: #B91C1C;
+    outline: none;
 }
 
 .input:disabled {
@@ -417,78 +376,12 @@ h1:focus {
     cursor: not-allowed;
 }
 
-.settings-divider {
-    height: 1px;
-    background: #EDF0F3;
-    margin: 22px 0;
-}
-
-.settings-note {
-    border-radius: 8px;
-    padding: 10px 14px;
-    font-size: .82rem;
-    margin-bottom: 18px;
-}
-
-    .settings-note.is-ok {
-        background: #DCFCE7;
-        color: #166534;
-    }
-
-    .settings-note.is-error {
-        background: #FEE2E2;
-        color: #991B1B;
-    }
-
-/* Bordered button for static pages — .btn-solid is the filled counterpart. */
-.btn-line {
-    display: inline-block;
-    padding: 9px 16px;
-    font: inherit;
-    font-size: .82rem;
-    font-weight: 600;
-    color: var(--ink);
-    background: #fff;
-    border: 1px solid #D8DEE5;
-    border-radius: 9px;
-    cursor: pointer;
-    text-decoration: none;
-    transition: border-color .12s, background .12s;
-}
-
-    .btn-line:hover {
-        border-color: #C3CBD4;
-        background: #FAFBFC;
-    }
-
-.btn-line--danger {
-    color: #B91C1C;
-    border-color: #F0C4C4;
-}
-
-    .btn-line--danger:hover {
-        background: #FEF2F2;
-        border-color: #E4A5A5;
-    }
-
-/* .btn-solid is full-width for the auth cards; settings forms want it at its
+/* .btn-solid is full-width for the auth cards; dialog forms want it at its
    natural width. */
 .btn-solid--auto {
     width: auto;
     padding: 11px 20px;
     font-size: .88rem;
-}
-
-@media (max-width: 600px) {
-    .settings-panel-head,
-    .settings-tabs {
-        padding-left: 12px;
-        padding-right: 12px;
-    }
-
-    .settings-panel-body {
-        padding: 16px 12px 18px;
-    }
 }
 
 /* ---- Dialog form fields ----
@@ -530,6 +423,51 @@ h1:focus {
         border-top: 1px solid var(--hairline);
         gap: 8px;
     }
+
+.dlg-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+}
+
+.dlg-heading {
+    min-width: 0;
+}
+
+.dlg-close {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 30px;
+    height: 30px;
+    margin: -4px -6px 0 0;
+    padding: 0;
+    color: #9AA3AE;
+    background: none;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background .12s, color .12s;
+}
+
+    .dlg-close:hover:not(:disabled) {
+        background: #F1F4F7;
+        color: var(--ink);
+    }
+
+    .dlg-close:disabled {
+        opacity: .4;
+        cursor: not-allowed;
+    }
+
+/* Dialogs whose content owns its own submit button have no footer row. The
+   :empty rule is a fallback in case Class lands somewhere unexpected. */
+.mud-dialog.no-actions .mud-dialog-actions,
+.mud-dialog .mud-dialog-actions:empty {
+    display: none;
+}
 
 .dlg-title {
     margin: 0;

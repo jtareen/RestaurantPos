@@ -33,36 +33,13 @@
 
         <MudSpacer />
 
-        <AuthorizeView>
-            <div class="app-bar-right">
-                <MudIconButton Icon="@Icons.Material.Outlined.NotificationsNone"
-                               Size="Size.Medium" Class="app-bar-icon" />
-                <MudIconButton Icon="@Icons.Material.Outlined.MailOutline"
-                               Size="Size.Medium" Class="app-bar-icon" />
-
-                <div class="app-user">
-                    <div class="app-user-avatar">@Initial(context.User.Identity?.Name)</div>
-                    <div class="app-user-text">
-                        <div class="app-user-name">@context.User.Identity?.Name</div>
-                        <div class="app-user-role">@(context.User.IsInRole("Owner") ? "Owner" : "Waiter")</div>
-                    </div>
-                </div>
-
-                @* A real browser form post, not a link. Sign-out has to happen
-                   before the response body starts or the Set-Cookie that
-                   clears the auth cookie gets dropped. data-enhance="false"
-                   keeps Blazor's enhanced navigation out of it, so the
-                   browser handles the 302 and the cookie itself. *@
-                <form action="/Account/Logout" method="post"
-                      data-enhance="false" style="display:flex;">
-                    <AntiforgeryToken />
-                    <MudIconButton Icon="@Icons.Material.Outlined.Logout"
-                                   ButtonType="ButtonType.Submit"
-                                   Size="Size.Medium" Class="app-bar-icon"
-                                   title="Sign out" />
-                </form>
-            </div>
-        </AuthorizeView>
+        <div class="app-bar-right">
+            <MudIconButton Icon="@Icons.Material.Outlined.NotificationsNone"
+                           Size="Size.Medium" Class="app-bar-icon" />
+            <MudIconButton Icon="@Icons.Material.Outlined.MailOutline"
+                           Size="Size.Medium" Class="app-bar-icon" />
+            <UserMenu />
+        </div>
     </MudAppBar>
 
     <MudDrawer @bind-Open="_drawer" Elevation="0"
@@ -114,6 +91,33 @@
         Notifier.OrderPlaced += OnOrderPlaced;
         Nav.LocationChanged += OnLocationChanged;
         _crumbs = CrumbsFor(Nav.Uri);
+    }
+
+    // The account endpoints redirect back with the outcome in the query
+    // string, because a full page load is the only way they can write a new
+    // auth cookie. Snackbars need a live circuit, so this waits for the first
+    // interactive render rather than firing during prerender.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        var uri = new Uri(Nav.Uri);
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(uri.Query);
+
+        var hasStatus = query.TryGetValue("accountStatus", out var status);
+        var hasError = query.TryGetValue("accountError", out var error);
+
+        if (!hasStatus && !hasError) return;
+
+        Snackbar.Add(
+            hasStatus ? status.ToString() : error.ToString(),
+            hasStatus ? Severity.Success : Severity.Error);
+
+        // Strip the parameter so a refresh doesn't replay the message.
+        var clean = uri.GetLeftPart(UriPartial.Path);
+        Nav.NavigateTo(clean, replace: true);
+
+        await Task.CompletedTask;
     }
 
     private void OnOrderPlaced(string message) =>

@@ -1,0 +1,175 @@
+/* These rules used to live in MainLayout.razor.css. Scoped CSS only applies
+   to markup written in its own component, so moving the user block into this
+   component left it unstyled. */
+
+.user-menu {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: none;
+}
+
+/* ---- Trigger ---- */
+.app-user {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: none;
+    white-space: nowrap;
+    margin: 0 2px 0 8px;
+    padding: 4px 6px;
+    font: inherit;
+    background: none;
+    border: none;
+    border-radius: 9px;
+    cursor: pointer;
+    transition: background .12s;
+}
+
+    .app-user:hover {
+        background: #F5F7F9;
+    }
+
+.app-user-avatar {
+    width: 38px;
+    height: 38px;
+    flex: none;
+    border-radius: 50%;
+    background: linear-gradient(145deg, var(--brand-400), var(--brand-600));
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-size: .9rem;
+    font-weight: 650;
+}
+
+.app-user-text {
+    display: block;
+    min-width: 0;
+    line-height: 1.3;
+    text-align: left;
+}
+
+.app-user-name {
+    display: block;
+    font-size: .85rem;
+    font-weight: 600;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.app-user-role {
+    display: block;
+    font-size: .72rem;
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+/* ---- Panel ----
+   z-index clears MudBlazor's app bar (1100) so the panel isn't painted
+   behind it. The backdrop sits one step below. */
+.user-menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+}
+
+.user-menu-panel {
+    position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
+    z-index: 1201;
+    min-width: 240px;
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 12px;
+    box-shadow: 0 12px 28px rgba(18, 22, 28, .12);
+    padding: 4px 0;
+    overflow: hidden;
+}
+
+/* Stacked and centred: avatar, display name, @username. */
+.user-menu-head {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 18px 16px 14px;
+    text-align: center;
+}
+
+.user-menu-avatar {
+    width: 56px;
+    height: 56px;
+    flex: none;
+    font-size: 1.3rem;
+    border-radius: 50%;
+    background: linear-gradient(145deg, var(--brand-400), var(--brand-600));
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-weight: 650;
+}
+
+.user-menu-name {
+    max-width: 100%;
+    font-size: .92rem;
+    font-weight: 650;
+    color: var(--ink);
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.user-menu-sub {
+    max-width: 100%;
+    font-size: .76rem;
+    color: var(--muted);
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.user-menu-divider {
+    height: 1px;
+    background: var(--hairline);
+    margin: 4px 0;
+}
+
+/* Buttons rather than links so sign-out can sit inside a form and still look
+   identical to the rest. */
+.user-menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    padding: 10px 14px;
+    font: inherit;
+    font-size: .82rem;
+    color: var(--ink);
+    background: none;
+    border: none;
+    text-align: left;
+    cursor: pointer;
+    transition: background .12s;
+}
+
+    .user-menu-item:hover {
+        background: #F5F7F9;
+    }
+
+    .user-menu-item ::deep .mud-icon-root {
+        color: #7A8593;
+        font-size: 1.05rem;
+    }
+
+@media (max-width: 900px) {
+    .app-user-text {
+        display: none;
+    }
+}

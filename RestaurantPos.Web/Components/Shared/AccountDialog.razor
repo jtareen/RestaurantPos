@@ -1,0 +1,310 @@
+﻿@using System.ComponentModel.DataAnnotations
+@inject NavigationManager Nav
+
+@* Two tabs over one dialog. Each tab is a real form posting to
+   /Account/Profile or /Account/Password.
+
+   data-enhance="false" keeps Blazor out of the submit: these endpoints write
+   a new auth cookie, and that only works on a genuine browser navigation.
+   Saving therefore reloads the page once — the snackbar afterwards comes
+   from MainLayout reading the query string the endpoint redirected back with.
+
+   novalidate suppresses the browser's own error bubbles. Validation runs here
+   instead, live, against the same DataAnnotations the server enforces, so the
+   messages match the app's styling and wording. *@
+
+<AppDialog Visible="@Visible" VisibleChanged="@VisibleChanged"
+           Title="Account"
+           Subtitle="@Subtitle"
+           ShowCloseButton="true"
+           HideActions="true"
+           MaxWidth="MaxWidth.Small">
+
+    <div class="dlg-tabs" role="tablist">
+        <button type="button" role="tab"
+                class="dlg-tab @(_tab == Tab.Profile ? "is-current" : "")"
+                aria-selected="@(_tab == Tab.Profile)"
+                @onclick="() => SwitchTo(Tab.Profile)">
+            Profile
+        </button>
+
+        <button type="button" role="tab"
+                class="dlg-tab @(_tab == Tab.Password ? "is-current" : "")"
+                aria-selected="@(_tab == Tab.Password)"
+                @onclick="() => SwitchTo(Tab.Password)">
+            Password
+        </button>
+    </div>
+
+    @if (_tab == Tab.Profile)
+    {
+        <form method="post" action="/Account/Profile" data-enhance="false" novalidate>
+            <AntiforgeryToken />
+            <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+
+            <div class="field">
+                <label for="acct-display">Display name</label>
+                <input class="input @Invalid(nameof(ProfileModel.DisplayName))"
+                       id="acct-display" name="displayName"
+                       value="@_profile.DisplayName"
+                       @oninput="@(e => Set(nameof(ProfileModel.DisplayName), e))"
+                       @onblur="@(() => Touch(nameof(ProfileModel.DisplayName)))"
+                       placeholder="e.g. Jawad Ahmed" />
+                @Error(nameof(ProfileModel.DisplayName))
+            </div>
+
+            <div class="field">
+                <label for="acct-user">Username</label>
+                <input class="input @Invalid(nameof(ProfileModel.UserName))"
+                       id="acct-user" name="userName"
+                       value="@_profile.UserName"
+                       @oninput="@(e => Set(nameof(ProfileModel.UserName), e))"
+                       @onblur="@(() => Touch(nameof(ProfileModel.UserName)))"
+                       autocapitalize="off" autocorrect="off" spellcheck="false"
+                       placeholder="Letters, numbers, dot, dash or underscore" />
+                @Error(nameof(ProfileModel.UserName))
+                <p class="field-hint">
+                    Changing this changes what you type to sign in. You'll stay
+                    signed in on this device.
+                </p>
+            </div>
+
+            <div class="field">
+                <label for="acct-email">Email</label>
+                <input class="input" id="acct-email" value="@Email" disabled />
+                <p class="field-hint">
+                    Set automatically from your username. This app doesn't send
+                    email, so it isn't used for sign-in or recovery.
+                </p>
+            </div>
+
+            @* Enabled even when invalid: clicking marks every field touched
+               so the errors appear, and preventDefault stops the post. A
+               disabled button would just fail silently. *@
+            <button type="submit" class="btn-solid btn-solid--auto"
+                    @onclick="TouchAll"
+                    @onclick:preventDefault="@(_profileErrors.Count > 0)">
+                Save profile
+            </button>
+        </form>
+    }
+    else
+    {
+        <form method="post" action="/Account/Password" data-enhance="false" novalidate>
+            <AntiforgeryToken />
+            <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+
+            <div class="field">
+                <label for="acct-old">Current password</label>
+                <input type="password" class="input @Invalid(nameof(PasswordModel.OldPassword))"
+                       id="acct-old" name="oldPassword"
+                       autocomplete="current-password"
+                       @oninput="@(e => Set(nameof(PasswordModel.OldPassword), e))"
+                       @onblur="@(() => Touch(nameof(PasswordModel.OldPassword)))"
+                       placeholder="Your current password" />
+                @Error(nameof(PasswordModel.OldPassword))
+            </div>
+
+            <div class="field">
+                <label for="acct-new">New password</label>
+                <input type="password" class="input @Invalid(nameof(PasswordModel.NewPassword))"
+                       id="acct-new" name="newPassword"
+                       autocomplete="new-password"
+                       @oninput="@(e => Set(nameof(PasswordModel.NewPassword), e))"
+                       @onblur="@(() => Touch(nameof(PasswordModel.NewPassword)))"
+                       placeholder="At least 6 characters" />
+                @Error(nameof(PasswordModel.NewPassword))
+            </div>
+
+            <div class="field">
+                <label for="acct-confirm">Confirm new password</label>
+                <input type="password" class="input @Invalid(nameof(PasswordModel.ConfirmPassword))"
+                       id="acct-confirm" name="confirmPassword"
+                       autocomplete="new-password"
+                       @oninput="@(e => Set(nameof(PasswordModel.ConfirmPassword), e))"
+                       @onblur="@(() => Touch(nameof(PasswordModel.ConfirmPassword)))"
+                       placeholder="Type it again" />
+                @Error(nameof(PasswordModel.ConfirmPassword))
+                <p class="field-hint">
+                    Other devices signed in as you will be signed out.
+                </p>
+            </div>
+
+            <button type="submit" class="btn-solid btn-solid--auto"
+                    @onclick="TouchAll"
+                    @onclick:preventDefault="@(_passwordErrors.Count > 0)">
+                Update password
+            </button>
+        </form>
+    }
+</AppDialog>
+
+@code {
+    private enum Tab { Profile, Password }
+
+    private Tab _tab = Tab.Profile;
+
+    private ProfileModel _profile = new();
+    private PasswordModel _password = new();
+
+    private Dictionary<string, string> _profileErrors = new();
+    private Dictionary<string, string> _passwordErrors = new();
+
+    // A field's error only shows once the owner has left it — nobody wants
+    // "Enter a username" the instant a dialog opens.
+    private readonly HashSet<string> _touched = new();
+
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    [Parameter] public string? DisplayName { get; set; }
+    [Parameter] public string? UserName { get; set; }
+    [Parameter] public string? Email { get; set; }
+
+    private string Subtitle => $"Signed in as {UserName}";
+
+    // Where the endpoint sends the browser after saving. Relative, because
+    // LocalRedirect refuses anything absolute.
+    private string ReturnUrl => $"/{Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0]}";
+
+    protected override void OnParametersSet()
+    {
+        // Seed from the signed-in user, but only while untouched, so a
+        // re-render can't wipe what's being typed.
+        if (_touched.Count == 0)
+        {
+            _profile.DisplayName = DisplayName ?? "";
+            _profile.UserName = UserName ?? "";
+        }
+
+        Revalidate();
+    }
+
+    private void SwitchTo(Tab tab)
+    {
+        _tab = tab;
+        _touched.Clear();
+    }
+
+    private void Set(string field, ChangeEventArgs e)
+    {
+        var value = e.Value?.ToString() ?? "";
+
+        switch (field)
+        {
+            case nameof(ProfileModel.DisplayName): _profile.DisplayName = value; break;
+            case nameof(ProfileModel.UserName): _profile.UserName = value; break;
+            case nameof(PasswordModel.OldPassword): _password.OldPassword = value; break;
+            case nameof(PasswordModel.NewPassword): _password.NewPassword = value; break;
+            case nameof(PasswordModel.ConfirmPassword): _password.ConfirmPassword = value; break;
+        }
+
+        Revalidate();
+    }
+
+    private void Touch(string field)
+    {
+        _touched.Add(field);
+        Revalidate();
+    }
+
+    // Submitting counts as having visited every field, so a straight click on
+    // an untouched form surfaces all of its errors at once.
+    private void TouchAll()
+    {
+        foreach (var field in Current.Keys)
+        {
+            _touched.Add(field);
+        }
+
+        Revalidate();
+    }
+
+    private void Revalidate()
+    {
+        _profileErrors = ValidateModel(_profile);
+        _passwordErrors = ValidateModel(_password);
+    }
+
+    // Same DataAnnotations the server enforces, evaluated here so the message
+    // arrives without a round trip.
+    private static Dictionary<string, string> ValidateModel(object model)
+    {
+        var results = new List<ValidationResult>();
+
+        Validator.TryValidateObject(
+            model, new ValidationContext(model), results, validateAllProperties: true);
+
+        var errors = new Dictionary<string, string>();
+
+        foreach (var result in results)
+        {
+            foreach (var member in result.MemberNames)
+            {
+                errors.TryAdd(member, result.ErrorMessage ?? "Invalid value.");
+            }
+        }
+
+        return errors;
+    }
+
+    private Dictionary<string, string> Current =>
+        _tab == Tab.Profile ? _profileErrors : _passwordErrors;
+
+    private string Invalid(string field) =>
+        _touched.Contains(field) && Current.ContainsKey(field) ? "invalid" : "";
+
+    private RenderFragment? Error(string field)
+    {
+        if (!_touched.Contains(field) || !Current.TryGetValue(field, out var message))
+        {
+            return null;
+        }
+
+        return builder =>
+        {
+            builder.OpenElement(0, "p");
+            builder.AddAttribute(1, "class", "validation-message");
+            builder.AddAttribute(2, "role", "alert");
+            builder.AddContent(3, message);
+            builder.CloseElement();
+        };
+    }
+
+    private sealed class ProfileModel
+    {
+        [Required(ErrorMessage = "Enter a display name.")]
+        [StringLength(100, ErrorMessage = "Display name is too long.")]
+        public string DisplayName { get; set; } = "";
+
+        [Required(ErrorMessage = "Enter a username.")]
+        [RegularExpression(@"^[A-Za-z0-9._-]{3,32}$",
+            ErrorMessage = "3-32 characters: letters, numbers, dot, dash or underscore.")]
+        public string UserName { get; set; } = "";
+    }
+
+    private sealed class PasswordModel : IValidatableObject
+    {
+        [Required(ErrorMessage = "Enter your current password.")]
+        public string OldPassword { get; set; } = "";
+
+        [Required(ErrorMessage = "Enter a new password.")]
+        [StringLength(100, MinimumLength = 6,
+            ErrorMessage = "Password must be at least 6 characters.")]
+        public string NewPassword { get; set; } = "";
+
+        [Required(ErrorMessage = "Type the new password again.")]
+        public string ConfirmPassword { get; set; } = "";
+
+        // Cross-field rules go here — attributes only see one property.
+        public IEnumerable<ValidationResult> Validate(ValidationContext context)
+        {
+            if (NewPassword.Length > 0 && ConfirmPassword.Length > 0
+                && NewPassword != ConfirmPassword)
+            {
+                yield return new ValidationResult(
+                    "The two passwords don't match.", [nameof(ConfirmPassword)]);
+            }
+        }
+    }
+}

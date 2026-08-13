@@ -1,0 +1,123 @@
+﻿@using Microsoft.AspNetCore.Components.Authorization
+@using RestaurantPos.Web.Services
+@inject UserSearchService UserSearch
+
+@* Hand-rolled dropdown rather than MudMenu: everything here — the trigger,
+   the panel, the outside-click backdrop — is markup this component owns, so
+   nothing depends on MudBlazor's internal class names or popover plumbing. *@
+
+<AuthorizeView>
+    <Authorized>
+        <div class="user-menu">
+            <button type="button" class="app-user" @onclick="Toggle"
+                    aria-haspopup="menu" aria-expanded="@_open">
+                <span class="app-user-avatar">@Initial(_displayName)</span>
+                <span class="app-user-text">
+                    <span class="app-user-name">@_displayName</span>
+                    <span class="app-user-role">@(_isOwner ? "Owner" : "Waiter")</span>
+                </span>
+            </button>
+
+            @if (_open)
+            {
+                @* Covers the viewport so a click anywhere else closes the
+                   panel. Sits below the panel in the stacking order. *@
+                <div class="user-menu-backdrop" @onclick="Close"></div>
+
+                <div class="user-menu-panel" role="menu">
+                    <div class="user-menu-head">
+                        <div class="user-menu-avatar">@Initial(_displayName)</div>
+                        <div class="user-menu-name">@_displayName</div>
+                        <div class="user-menu-sub">@@@_userName</div>
+                    </div>
+
+                    <div class="user-menu-divider"></div>
+
+                    @if (_isOwner)
+                    {
+                        <button type="button" class="user-menu-item" role="menuitem"
+                                @onclick="OpenDialog">
+                            <MudIcon Icon="@Icons.Material.Outlined.ManageAccounts" Size="Size.Small" />
+                            <span>Edit profile</span>
+                        </button>
+                    }
+
+                    @* Real form post: sign-out clears the auth cookie, which
+                       has to happen before the response body starts. *@
+                    <form action="/Account/Logout" method="post" data-enhance="false">
+                        <AntiforgeryToken />
+                        <button type="submit" class="user-menu-item" role="menuitem">
+                            <MudIcon Icon="@Icons.Material.Outlined.Logout" Size="Size.Small" />
+                            <span>Sign out</span>
+                        </button>
+                    </form>
+                </div>
+            }
+        </div>
+
+        @if (_isOwner)
+        {
+            <AccountDialog @bind-Visible="_dialogOpen"
+                           DisplayName="@_displayName"
+                           UserName="@_userName"
+                           Email="@_email" />
+        }
+    </Authorized>
+</AuthorizeView>
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthState { get; set; }
+
+    private bool _open;
+    private bool _dialogOpen;
+    private bool _isOwner;
+    private string? _displayName;
+    private string? _userName;
+    private string? _email;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthState is null) return;
+
+        var state = await AuthState;
+        var user = state.User;
+
+        if (user.Identity?.IsAuthenticated != true) return;
+
+        _isOwner = user.IsInRole("Owner");
+        _userName = user.Identity.Name;
+
+        // The claims principal carries the username but not the display name,
+        // so it comes from the database. Read-only, via the factory — never
+        // the circuit-scoped context.
+        var id = user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+
+        if (id is not null)
+        {
+            var profile = await UserSearch.GetProfileAsync(id);
+
+            if (profile is not null)
+            {
+                _displayName = profile.DisplayName;
+                _userName = profile.UserName;
+                _email = profile.Email;
+            }
+        }
+
+        _displayName ??= _userName;
+    }
+
+    private void Toggle() => _open = !_open;
+
+    private void Close() => _open = false;
+
+    private void OpenDialog()
+    {
+        _open = false;
+        _dialogOpen = true;
+    }
+
+    private static string Initial(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? "?" : name.Trim()[..1].ToUpperInvariant();
+}

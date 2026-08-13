@@ -11,6 +11,17 @@ namespace RestaurantPos.Web.Services;
 /// </summary>
 public sealed class UserSearchService(IDbContextFactory<AppDbContext> factory)
 {
+    /// <summary>Loads one user for display. No tracking, own context.</summary>
+    public async Task<ApplicationUser?> GetProfileAsync(
+        string userId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Users
+            .AsNoTracking()
+            .FirstOrDefaultAsync(u => u.Id == userId, ct);
+    }
+
     public async Task<PagedResult<ApplicationUser>> SearchWaitersAsync(
         string? term,
         int page,

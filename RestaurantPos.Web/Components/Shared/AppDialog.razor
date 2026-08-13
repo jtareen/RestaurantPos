@@ -9,13 +9,24 @@
    re-render — frozen spinners and dead buttons. Keep it mounted, toggle
    Visible. *@
 
-<MudDialog Visible="@Visible" VisibleChanged="@VisibleChanged" Options="@_options">
+<MudDialog Visible="@Visible" VisibleChanged="@VisibleChanged" Options="@_options"
+           Class="@(HideActions ? "no-actions" : null)">
     <TitleContent>
         <div class="dlg-head">
-            <h2 class="dlg-title">@Title</h2>
-            @if (!string.IsNullOrWhiteSpace(Subtitle))
+            <div class="dlg-heading">
+                <h2 class="dlg-title">@Title</h2>
+                @if (!string.IsNullOrWhiteSpace(Subtitle))
+                {
+                    <p class="dlg-sub">@Subtitle</p>
+                }
+            </div>
+
+            @if (ShowCloseButton)
             {
-                <p class="dlg-sub">@Subtitle</p>
+                <button type="button" class="dlg-close" aria-label="Close"
+                        disabled="@Busy" @onclick="@(() => CancelAsync())">
+                    <MudIcon Icon="@Icons.Material.Outlined.Close" Size="Size.Small" />
+                </button>
             }
         </div>
     </TitleContent>
@@ -25,7 +36,11 @@
     </DialogContent>
 
     <DialogActions>
-        @if (Actions is not null)
+        @if (HideActions)
+        {
+            @* Nothing. The .no-actions rule in app.css collapses the row. *@
+        }
+        else if (Actions is not null)
         {
             @Actions
         }
@@ -77,6 +92,14 @@
 
     /// <summary>Falls back to simply closing when the caller has nothing to clean up.</summary>
     [Parameter] public EventCallback OnCancel { get; set; }
+
+    /// <summary>Adds an X in the title bar. Off by default so existing
+    /// dialogs that already have a Cancel button don't grow a second exit.</summary>
+    [Parameter] public bool ShowCloseButton { get; set; }
+
+    /// <summary>Drops the footer entirely — for dialogs whose content owns
+    /// its own submit button.</summary>
+    [Parameter] public bool HideActions { get; set; }
 
     [Parameter] public MaxWidth MaxWidth { get; set; } = MaxWidth.ExtraSmall;
 
