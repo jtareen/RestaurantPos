@@ -116,6 +116,5 @@ app.MapRazorComponents<App>()
 
 app.MapAdditionalIdentityEndpoints();
 app.MapLogoutEndpoint();
-app.MapAccountEndpoints();
 
 app.Run();
