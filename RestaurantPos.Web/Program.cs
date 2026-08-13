@@ -58,8 +58,6 @@ builder.Services.AddAuthorization(o =>
         .RequireAuthenticatedUser()
         .Build());
 
-builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSender>();
-
 var app = builder.Build();
 
 using (var scope = app.Services.CreateScope())
@@ -114,7 +112,6 @@ app.MapStaticAssets().AllowAnonymous();
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 
-app.MapAdditionalIdentityEndpoints();
 app.MapLogoutEndpoint();
 app.MapAccountEndpoints();
 

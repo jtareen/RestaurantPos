@@ -18,7 +18,8 @@ public static class AccountEndpoints
 {
     public static IEndpointConventionBuilder MapAccountEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        var group = endpoints.MapGroup("/Account").RequireAuthorization();
+        var group = endpoints.MapGroup("/Account").RequireAuthorization(
+    policy => policy.RequireRole("Owner"));
 
         group.MapPost("/Profile", async (
             ClaimsPrincipal principal,
