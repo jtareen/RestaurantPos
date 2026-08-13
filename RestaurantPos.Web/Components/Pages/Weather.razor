@@ -1,5 +1,9 @@
 ﻿@page "/weather"
 
+@using Microsoft.AspNetCore.Authorization
+
+@attribute [Authorize(Roles = "Owner")]
+
 <PageTitle>Weather</PageTitle>
 
 <h1>Weather</h1>

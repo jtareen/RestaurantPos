@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Primitives;
 using RestaurantPos.Web.Components.Account.Pages;
 using RestaurantPos.Web.Components.Account.Pages.Manage;
-using RestaurantPos.Web.Data;
+using RestaurantPos.Data.Identity;
 
 namespace Microsoft.AspNetCore.Routing;
 
@@ -39,15 +39,6 @@ internal static class IdentityComponentsEndpointRouteBuilderExtensions
 
             var properties = signInManager.ConfigureExternalAuthenticationProperties(provider, redirectUrl);
             return TypedResults.Challenge(properties, [provider]);
-        });
-
-        accountGroup.MapPost("/Logout", async (
-            ClaimsPrincipal user,
-            [FromServices] SignInManager<ApplicationUser> signInManager,
-            [FromForm] string returnUrl) =>
-        {
-            await signInManager.SignOutAsync();
-            return TypedResults.LocalRedirect($"~/{returnUrl}");
         });
 
         accountGroup.MapPost("/PasskeyCreationOptions", async (

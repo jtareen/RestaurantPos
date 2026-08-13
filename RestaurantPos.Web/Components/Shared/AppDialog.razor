@@ -1,0 +1,106 @@
+﻿@* One dialog shell for the whole app: title, divider, body, divider, action
+   row. Confirmations use the built-in Cancel/Confirm pair; forms supply their
+   own Actions slot. Visual chrome lives in app.css under .mud-dialog, so
+   changing how every dialog looks is a one-file edit.
+
+   Visibility is a two-way bind rather than an @if around the component.
+   MudDialog registers with MudDialogProvider on show; removing it from the
+   render tree while visible leaves an orphan on screen that can no longer
+   re-render — frozen spinners and dead buttons. Keep it mounted, toggle
+   Visible. *@
+
+<MudDialog Visible="@Visible" VisibleChanged="@VisibleChanged" Options="@_options">
+    <TitleContent>
+        <div class="dlg-head">
+            <h2 class="dlg-title">@Title</h2>
+            @if (!string.IsNullOrWhiteSpace(Subtitle))
+            {
+                <p class="dlg-sub">@Subtitle</p>
+            }
+        </div>
+    </TitleContent>
+
+    <DialogContent>
+        @ChildContent
+    </DialogContent>
+
+    <DialogActions>
+        @if (Actions is not null)
+        {
+            @Actions
+        }
+        else
+        {
+            <MudButton Variant="Variant.Text" Disabled="@Busy"
+                       OnClick="@(() => CancelAsync())">@CancelText</MudButton>
+
+            <MudButton Variant="Variant.Filled" Color="@ConfirmColor" Disabled="@Busy"
+                       OnClick="@(() => ConfirmAsync())">
+                @if (Busy)
+                {
+                    <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                    <span>@BusyText</span>
+                }
+                else
+                {
+                    @ConfirmText
+                }
+            </MudButton>
+        }
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+
+    /// <summary>Optional line under the title.</summary>
+    [Parameter] public string? Subtitle { get; set; }
+
+    /// <summary>Dialog body — form fields, confirmation text, anything.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>Replaces the default button pair entirely.</summary>
+    [Parameter] public RenderFragment? Actions { get; set; }
+
+    [Parameter] public string ConfirmText { get; set; } = "Save";
+    [Parameter] public string CancelText { get; set; } = "Cancel";
+    [Parameter] public string BusyText { get; set; } = "Saving";
+    [Parameter] public Color ConfirmColor { get; set; } = Color.Primary;
+
+    /// <summary>Disables both buttons and spins the confirm one.</summary>
+    [Parameter] public bool Busy { get; set; }
+
+    [Parameter] public EventCallback OnConfirm { get; set; }
+
+    /// <summary>Falls back to simply closing when the caller has nothing to clean up.</summary>
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    [Parameter] public MaxWidth MaxWidth { get; set; } = MaxWidth.ExtraSmall;
+
+    private DialogOptions _options = default!;
+
+    protected override void OnParametersSet()
+    {
+        _options = new DialogOptions
+        {
+            MaxWidth = MaxWidth,
+            FullWidth = true,
+            // Mid-save, clicking away would leave the operation running with
+            // no visible outcome. Escape is blocked for the same reason.
+            BackdropClick = !Busy,
+            CloseOnEscapeKey = !Busy
+        };
+    }
+
+    // Explicit lambdas rather than OnClick="@OnCancel": MudButton's OnClick is
+    // EventCallback<MouseEventArgs>, and letting the framework adapt a plain
+    // EventCallback to it can re-home the receiver, which is what decides
+    // whose StateHasChanged runs afterwards.
+    private Task ConfirmAsync() => OnConfirm.InvokeAsync();
+
+    private Task CancelAsync() =>
+        OnCancel.HasDelegate ? OnCancel.InvokeAsync() : VisibleChanged.InvokeAsync(false);
+}

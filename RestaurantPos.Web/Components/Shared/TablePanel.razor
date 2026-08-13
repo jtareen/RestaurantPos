@@ -1,0 +1,55 @@
+﻿@* Chrome only. It owns the card, the header, the toolbar row and the
+   table styling. It does NOT own the data, the columns, or the filters —
+   those stay on the page, where they differ. *@
+
+<section class="table-panel">
+    <header class="table-panel-head">
+        <div class="table-panel-heading">
+            <h2 class="table-panel-title">@Title</h2>
+            @if (!string.IsNullOrWhiteSpace(Subtitle))
+            {
+                <p class="table-panel-sub">@Subtitle</p>
+            }
+        </div>
+
+        @if (Actions is not null)
+        {
+            <div class="table-panel-actions">
+                @Actions
+            </div>
+        }
+    </header>
+
+    @if (Toolbar is not null)
+    {
+        <div class="table-panel-toolbar">
+            @Toolbar
+        </div>
+    }
+
+    <div class="table-panel-body">
+        @ChildContent
+    </div>
+</section>
+
+@code {
+    /// <summary>Panel heading, e.g. "Waiters".</summary>
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = "";
+
+    /// <summary>Optional line under the title, e.g. a record count.</summary>
+    [Parameter]
+    public string? Subtitle { get; set; }
+
+    /// <summary>Top-right buttons. Omit for read-only panels.</summary>
+    [Parameter]
+    public RenderFragment? Actions { get; set; }
+
+    /// <summary>Search and filter controls. Omit and the row disappears.</summary>
+    [Parameter]
+    public RenderFragment? Toolbar { get; set; }
+
+    /// <summary>The MudTable itself.</summary>
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

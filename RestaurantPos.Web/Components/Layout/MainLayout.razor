@@ -1,23 +1,171 @@
 ﻿@inherits LayoutComponentBase
+@implements IDisposable
+@inject OrderNotifier Notifier
+@inject ISnackbar Snackbar
+@inject NavigationManager Nav
 
-<div class="page">
-    <div class="sidebar">
-        <NavMenu />
-    </div>
+<MudThemeProvider Theme="AppTheme.Default" />
+<MudPopoverProvider />
+<MudDialogProvider Position="DialogPosition.Center" MaxWidth="MaxWidth.Small" />
+<MudSnackbarProvider />
 
-    <main>
-        <div class="top-row px-4">
-            <a href="https://learn.microsoft.com/aspnet/core/" target="_blank">About</a>
+<MudLayout>
+    <MudAppBar Elevation="0"
+               Style="border-bottom:1px solid #E3E7EC;">
+        <MudIconButton Icon="@Icons.Material.Outlined.Menu" Edge="Edge.Start"
+                       OnClick="@(() => _drawer = !_drawer)" Class="d-md-none" />
+
+        <div class="app-brand">
+            <div class="app-brand-mark">
+                <MudIcon Icon="@Icons.Material.Filled.Storefront" Size="Size.Small" />
+            </div>
+            <div class="app-brand-text">
+                <div class="app-brand-name">Restaurant POS</div>
+                <div class="app-brand-meta">v1.0</div>
+            </div>
         </div>
 
-        <article class="content px-4">
-            @Body
-        </article>
-    </main>
-</div>
+        <div class="app-search">
+            <MudIcon Icon="@Icons.Material.Outlined.Search" Class="app-search-icon" />
+            <input class="app-search-input" type="search" placeholder="Search"
+                   @bind="_query" @bind:event="oninput" aria-label="Search" />
+        </div>
 
-<div id="blazor-error-ui" data-nosnippet>
-    An unhandled error has occurred.
-    <a href="." class="reload">Reload</a>
-    <span class="dismiss">🗙</span>
-</div>
+        <MudSpacer />
+
+        <AuthorizeView>
+            <div class="app-bar-right">
+                <MudIconButton Icon="@Icons.Material.Outlined.NotificationsNone"
+                               Size="Size.Medium" Class="app-bar-icon" />
+                <MudIconButton Icon="@Icons.Material.Outlined.MailOutline"
+                               Size="Size.Medium" Class="app-bar-icon" />
+
+                <div class="app-user">
+                    <div class="app-user-avatar">@Initial(context.User.Identity?.Name)</div>
+                    <div class="app-user-text">
+                        <div class="app-user-name">@context.User.Identity?.Name</div>
+                        <div class="app-user-role">@(context.User.IsInRole("Owner") ? "Owner" : "Waiter")</div>
+                    </div>
+                </div>
+
+                @* A real browser form post, not a link. Sign-out has to happen
+                   before the response body starts or the Set-Cookie that
+                   clears the auth cookie gets dropped. data-enhance="false"
+                   keeps Blazor's enhanced navigation out of it, so the
+                   browser handles the 302 and the cookie itself. *@
+                <form action="/Account/Logout" method="post"
+                      data-enhance="false" style="display:flex;">
+                    <AntiforgeryToken />
+                    <MudIconButton Icon="@Icons.Material.Outlined.Logout"
+                                   ButtonType="ButtonType.Submit"
+                                   Size="Size.Medium" Class="app-bar-icon"
+                                   title="Sign out" />
+                </form>
+            </div>
+        </AuthorizeView>
+    </MudAppBar>
+
+    <MudDrawer @bind-Open="_drawer" Elevation="0"
+               Width="256px"
+               Breakpoint="Breakpoint.Md"
+               ClipMode="DrawerClipMode.Always"
+               Style="border-right:1px solid #E3E7EC;">
+        <NavMenu />
+    </MudDrawer>
+
+    <MudMainContent>
+        <div class="app-content">
+            <nav class="page-crumbs" aria-label="Breadcrumb">
+                @for (var i = 0; i < _crumbs.Count; i++)
+                {
+                    var crumb = _crumbs[i];
+
+                    if (i > 0)
+                    {
+                        <span class="crumb-sep" aria-hidden="true">/</span>
+                    }
+
+                    if (crumb.Href is null)
+                    {
+                        <span class="crumb crumb-current" aria-current="page">@crumb.Label</span>
+                    }
+                    else
+                    {
+                        <a class="crumb" href="@crumb.Href">@crumb.Label</a>
+                    }
+                }
+            </nav>
+
+            @Body
+        </div>
+    </MudMainContent>
+</MudLayout>
+
+@code {
+    private bool _drawer = true;
+    private string _query = "";
+
+    private sealed record Crumb(string Label, string? Href = null);
+
+    private List<Crumb> _crumbs = new() { new Crumb("Home") };
+
+    protected override void OnInitialized()
+    {
+        Notifier.OrderPlaced += OnOrderPlaced;
+        Nav.LocationChanged += OnLocationChanged;
+        _crumbs = CrumbsFor(Nav.Uri);
+    }
+
+    private void OnOrderPlaced(string message) =>
+        InvokeAsync(() => Snackbar.Add(message, Severity.Info));
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        _crumbs = CrumbsFor(e.Location);
+        InvokeAsync(StateHasChanged);
+    }
+
+    private List<Crumb> CrumbsFor(string uri)
+    {
+        var path = Nav.ToBaseRelativePath(uri).Split('?')[0].Trim('/').ToLowerInvariant();
+
+        if (path.Length == 0)
+        {
+            return new List<Crumb> { new Crumb("Home") };
+        }
+
+        var label = path switch
+        {
+            "orders" => "Orders",
+            "my-orders" => "My orders",
+            "tables" => "Tables",
+            "menu" or "menu-view" => "Menu",
+            "users" => "Users",
+            "expenses" => "Expenses",
+            "dashboard" => "Dashboard",
+            "history" => "History",
+            _ => "Home"
+        };
+
+        // Unknown routes fall back to Home, so don't render "Home / Home".
+        if (label == "Home")
+        {
+            return new List<Crumb> { new Crumb("Home") };
+        }
+
+        return new List<Crumb>
+        {
+            new Crumb("Home", "/"),
+            new Crumb(label)
+        };
+    }
+
+    private static string Initial(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? "?" : name.Trim()[..1].ToUpperInvariant();
+
+    public void Dispose()
+    {
+        Notifier.OrderPlaced -= OnOrderPlaced;
+        Nav.LocationChanged -= OnLocationChanged;
+    }
+}

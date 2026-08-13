@@ -1,0 +1,141 @@
+﻿@page "/Account/Login/Waiter"
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using RestaurantPos.Data.Identity
+@inject UserManager<ApplicationUser> UserManager
+@inject SignInManager<ApplicationUser> SignInManager
+@inject IPasswordHasher<ApplicationUser> Hasher
+@inject IdentityRedirectManager RedirectManager
+@layout EmptyLayout
+
+<PageTitle>Waiter sign in</PageTitle>
+
+<div class="auth-shell">
+    <div class="auth-card auth-card--pin">
+        <div class="auth-brand">
+            <div class="auth-brand-mark">
+                <MudIcon Icon="@Icons.Material.Filled.Storefront" Size="Size.Small" />
+            </div>
+            <div>
+                <div class="auth-brand-name">Restaurant POS</div>
+                <div class="auth-brand-meta">v1.0</div>
+            </div>
+        </div>
+
+        <h1 class="auth-title">Waiter sign in</h1>
+        <p class="auth-sub">Enter your code and PIN</p>
+
+        <EditForm Model="Input" method="post" OnValidSubmit="SubmitAsync" FormName="pinlogin">
+            <DataAnnotationsValidator />
+
+            @if (!string.IsNullOrEmpty(_error))
+            {
+                <div class="auth-error" role="alert">@_error</div>
+            }
+
+            <div class="field-xl">
+                <label for="waitercode">Code</label>
+                <InputText @bind-Value="Input.WaiterCode" id="waitercode"
+                           class="input-xl input-xl--code"
+                           autocomplete="off" autocapitalize="characters"
+                           autocorrect="off" spellcheck="false"
+                           enterkeyhint="next" autofocus />
+                <ValidationMessage For="() => Input.WaiterCode" />
+            </div>
+
+            <div class="field-xl">
+                <label for="pin">PIN</label>
+                <InputText @bind-Value="Input.Pin" id="pin" type="password"
+                           class="input-xl input-xl--pin"
+                           inputmode="numeric" pattern="[0-9]*" maxlength="4"
+                           autocomplete="off" enterkeyhint="go" />
+                <ValidationMessage For="() => Input.Pin" />
+            </div>
+
+            <button type="submit" class="btn-solid btn-solid--xl">Sign in</button>
+        </EditForm>
+
+        <a href="/Account/Login" class="auth-alt">Manager sign in &rarr;</a>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter] private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm]
+    private PinInput Input { get; set; } = default!;
+
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        // Already signed in? Send them where they were going. Static render,
+        // so HttpContext.User is the check and RedirectTo is a real 302.
+        if (HttpContext.User.Identity?.IsAuthenticated == true)
+        {
+            RedirectManager.RedirectTo(HttpContext.User.IsInRole("Owner") ? "/" : "/tables");
+        }
+
+        Input ??= new();
+    }
+
+    private async Task SubmitAsync()
+    {
+        var code = Input.WaiterCode.Trim().ToUpperInvariant();
+
+        var user = await UserManager.Users
+            .FirstOrDefaultAsync(u => u.WaiterCode == code && u.IsActive);
+
+        // Unknown code and deactivated account give the same message as a bad
+        // PIN — telling someone which codes exist is free reconnaissance.
+        if (user is null)
+        {
+            _error = "Invalid code or PIN.";
+            return;
+        }
+
+        // Checked before the PIN, so a locked account says so regardless of
+        // what was typed. Checking after meant a locked-out waiter guessing
+        // wrong just saw "invalid" and kept guessing.
+        if (await UserManager.IsLockedOutAsync(user))
+        {
+            _error = "Account locked. Contact the owner.";
+            return;
+        }
+
+        var verification = user.PinHash is null
+            ? PasswordVerificationResult.Failed
+            : Hasher.VerifyHashedPassword(user, user.PinHash, Input.Pin);
+
+        if (verification == PasswordVerificationResult.Failed)
+        {
+            await UserManager.AccessFailedAsync(user);
+            _error = "Invalid code or PIN.";
+            return;
+        }
+
+        // The hasher signals when its parameters have moved on from what this
+        // hash was created with. Rewriting it keeps old PINs at current cost.
+        if (verification == PasswordVerificationResult.SuccessRehashNeeded)
+        {
+            user.PinHash = Hasher.HashPassword(user, Input.Pin);
+            await UserManager.UpdateAsync(user);
+        }
+
+        await UserManager.ResetAccessFailedCountAsync(user);
+        await SignInManager.SignInAsync(user, isPersistent: true);
+        RedirectManager.RedirectTo("/tables");
+    }
+
+    public sealed class PinInput
+    {
+        [Required(ErrorMessage = "Code is required")]
+        public string WaiterCode { get; set; } = "";
+
+        [Required(ErrorMessage = "PIN is required")]
+        [RegularExpression(@"^\d{4}$", ErrorMessage = "PIN must be 4 digits")]
+        public string Pin { get; set; } = "";
+    }
+}

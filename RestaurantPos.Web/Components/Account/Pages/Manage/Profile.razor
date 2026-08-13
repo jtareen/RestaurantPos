@@ -1,0 +1,165 @@
+﻿@page "/Account/Manage/Profile"
+
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Identity
+@using RestaurantPos.Data.Identity
+@using RestaurantPos.Web.Services
+
+@inject UserManager<ApplicationUser> UserManager
+@inject SignInManager<ApplicationUser> SignInManager
+@inject UserAdminService Admin
+@inject IdentityRedirectManager RedirectManager
+@inject ILogger<Profile> Logger
+
+@* Layout comes from Manage/_Imports.razor (SettingsLayout).
+
+   Static render: changing a username rotates the security stamp, so the
+   sign-in cookie has to be reissued through SignInManager, which needs
+   HttpContext. *@
+
+<PageTitle>Profile</PageTitle>
+
+<div class="settings-section">
+    <h2 class="settings-section-title">Your profile</h2>
+    <p class="settings-section-sub">
+        The display name appears in the top bar. The username is what you type
+        to sign in.
+    </p>
+</div>
+
+@if (_status is not null)
+{
+    <div class="settings-note @(_failed ? "is-error" : "is-ok")" role="alert">
+        @_status
+    </div>
+}
+
+<EditForm Model="Input" FormName="profile"
+          OnValidSubmit="OnValidSubmitAsync" method="post">
+    <DataAnnotationsValidator />
+
+    <div class="field">
+        <label for="display-name">Display name</label>
+        <InputText @bind-Value="Input.DisplayName" id="display-name"
+                   class="input" autocomplete="name"
+                   placeholder="e.g. Jawad Ahmed" />
+        <ValidationMessage For="() => Input.DisplayName" class="validation-message" />
+    </div>
+
+    <div class="field">
+        <label for="user-name">Username</label>
+        <InputText @bind-Value="Input.UserName" id="user-name"
+                   class="input" autocomplete="username"
+                   autocapitalize="off" autocorrect="off" spellcheck="false"
+                   placeholder="Letters, numbers, dot, dash or underscore" />
+        <ValidationMessage For="() => Input.UserName" class="validation-message" />
+        <p class="field-hint">
+            Changing this changes what you type to sign in. You'll stay signed
+            in on this device.
+        </p>
+    </div>
+
+    <div class="field">
+        <label for="email">Email</label>
+        <input type="text" id="email" class="input" value="@_email" disabled />
+        <p class="field-hint">
+            Set automatically from your username. This app doesn't send email,
+            so it isn't used for sign-in or password recovery.
+        </p>
+    </div>
+
+    <button type="submit" class="btn-solid btn-solid--auto">Save changes</button>
+</EditForm>
+
+@code {
+    private string? _status;
+    private bool _failed;
+    private string? _email;
+    private ApplicationUser? _user;
+
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    [SupplyParameterFromForm]
+    private InputModel Input { get; set; } = default!;
+
+    private bool _fromPost;
+
+    // Synchronous, and before OnInitializedAsync: ComponentBase renders once
+    // before an async initialiser finishes its first await, so Input has to
+    // be non-null by now or EditForm gets a null Model and throws.
+    protected override void OnInitialized()
+    {
+        // Non-null here means the framework populated it from posted form
+        // data. Seeding from the database in that case would throw away
+        // whatever the owner just typed.
+        _fromPost = Input is not null;
+
+        Input ??= new InputModel();
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Null means an interactive render; the layout forces a static reload.
+        if (HttpContext is null)
+        {
+            return;
+        }
+
+        _user = await UserManager.GetUserAsync(HttpContext.User);
+
+        if (_user is null)
+        {
+            RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
+            return;
+        }
+
+        _email = _user.Email;
+
+        if (!_fromPost)
+        {
+            Input.DisplayName = _user.DisplayName ?? "";
+            Input.UserName = _user.UserName ?? "";
+        }
+    }
+
+    private async Task OnValidSubmitAsync()
+    {
+        if (_user is null || HttpContext is null)
+        {
+            return;
+        }
+
+        var result = await Admin.UpdateOwnProfileAsync(
+            _user.Id, Input.DisplayName, Input.UserName);
+
+        if (!result.Succeeded)
+        {
+            _failed = true;
+            _status = string.Join(" ", result.Errors.Select(e => e.Description));
+            return;
+        }
+
+        // SetUserNameAsync rotates the security stamp, which invalidates the
+        // current cookie. Without this the owner is signed out the instant
+        // they rename themselves.
+        await SignInManager.RefreshSignInAsync(_user);
+        Logger.LogInformation("Owner updated their profile.");
+
+        _email = _user.Email;
+        _failed = false;
+        _status = "Your profile has been updated.";
+    }
+
+    private sealed class InputModel
+    {
+        [Required(ErrorMessage = "Enter a display name.")]
+        [StringLength(100, ErrorMessage = "Display name is too long.")]
+        public string DisplayName { get; set; } = "";
+
+        [Required(ErrorMessage = "Enter a username.")]
+        [RegularExpression(@"^[A-Za-z0-9._-]{3,32}$",
+            ErrorMessage = "3-32 characters: letters, numbers, dot, dash or underscore.")]
+        public string UserName { get; set; } = "";
+    }
+}

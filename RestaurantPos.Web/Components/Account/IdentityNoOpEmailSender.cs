@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.UI.Services;
-using RestaurantPos.Web.Data;
+using RestaurantPos.Data.Identity;
 
 namespace RestaurantPos.Web.Components.Account;
 

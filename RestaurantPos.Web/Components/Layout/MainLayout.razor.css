@@ -1,98 +1,233 @@
-.page {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-}
-
-main {
-    flex: 1;
-}
-
-.sidebar {
-    background-image: linear-gradient(180deg, rgb(5, 39, 103) 0%, #3a0647 70%);
-}
-
-.top-row {
-    background-color: #f7f7f7;
-    border-bottom: 1px solid #d6d5d5;
-    justify-content: flex-end;
-    height: 3.5rem;
+/* ---- Brand ----
+   Fixed width matches MudDrawer so the search field starts
+   where the content column starts. */
+.app-brand {
     display: flex;
     align-items: center;
-}
-
-    .top-row ::deep a, .top-row ::deep .btn-link {
-        white-space: nowrap;
-        margin-left: 1.5rem;
-        text-decoration: none;
-    }
-
-    .top-row ::deep a:hover, .top-row ::deep .btn-link:hover {
-        text-decoration: underline;
-    }
-
-    .top-row ::deep a:first-child {
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
-@media (max-width: 640.98px) {
-    .top-row {
-        justify-content: space-between;
-    }
-
-    .top-row ::deep a, .top-row ::deep .btn-link {
-        margin-left: 0;
-    }
-}
-
-@media (min-width: 641px) {
-    .page {
-        flex-direction: row;
-    }
-
-    .sidebar {
-        width: 250px;
-        height: 100vh;
-        position: sticky;
-        top: 0;
-    }
-
-    .top-row {
-        position: sticky;
-        top: 0;
-        z-index: 1;
-    }
-
-    .top-row.auth ::deep a:first-child {
-        flex: 1;
-        text-align: right;
-        width: 0;
-    }
-
-    .top-row, article {
-        padding-left: 2rem !important;
-        padding-right: 1.5rem !important;
-    }
-}
-
-#blazor-error-ui {
-    color-scheme: light only;
-    background: lightyellow;
-    bottom: 0;
-    box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.2);
+    gap: 11px;
+    flex: none;
+    width: 256px;
+    margin-left: -16px;
+    padding-left: 18px;
     box-sizing: border-box;
-    display: none;
-    left: 0;
-    padding: 0.6rem 1.25rem 0.7rem 1.25rem;
-    position: fixed;
-    width: 100%;
-    z-index: 1000;
 }
 
-    #blazor-error-ui .dismiss {
-        cursor: pointer;
-        position: absolute;
-        right: 0.75rem;
-        top: 0.5rem;
+.app-brand-mark {
+    width: 36px;
+    height: 36px;
+    flex: none;
+    border-radius: 11px;
+    background: linear-gradient(145deg, var(--brand-400), var(--brand-600));
+    color: #fff;
+    display: grid;
+    place-items: center;
+    box-shadow: 0 4px 10px rgba(249, 115, 22, .28);
+}
+
+.app-brand-text {
+    min-width: 0;
+}
+
+.app-brand-name {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--ink);
+    line-height: 1.2;
+    letter-spacing: -.01em;
+    white-space: nowrap;
+}
+
+.app-brand-meta {
+    font-size: .68rem;
+    color: #9AA3AE;
+    line-height: 1.2;
+}
+
+/* ---- Search ---- */
+.app-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    max-width: 420px;
+    height: 40px;
+    padding: 0 14px;
+    background: #F5F7F9;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    transition: border-color .12s, background .12s;
+}
+
+    .app-search:focus-within {
+        background: #fff;
+        border-color: var(--brand-300);
     }
+
+    .app-search ::deep .app-search-icon {
+        font-size: 1.1rem;
+        color: #9AA3AE;
+        flex: none;
+    }
+
+.app-search-input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    font: inherit;
+    font-size: .85rem;
+    color: var(--ink);
+}
+
+    .app-search-input::placeholder {
+        color: #9AA3AE;
+    }
+
+/* ---- Right cluster ---- */
+.app-bar-right {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+    .app-bar-right ::deep .app-bar-icon {
+        color: #7A8593;
+    }
+
+.app-user {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    margin: 0 6px 0 10px;
+}
+
+.app-user-avatar {
+    width: 38px;
+    height: 38px;
+    flex: none;
+    border-radius: 50%;
+    background: linear-gradient(145deg, var(--brand-400), var(--brand-600));
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-size: .9rem;
+    font-weight: 650;
+}
+
+.app-user-text {
+    min-width: 0;
+    line-height: 1.3;
+}
+
+.app-user-name {
+    font-size: .85rem;
+    font-weight: 600;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.app-user-role {
+    font-size: .72rem;
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+/* ---- Content surface ----
+   Non-dense MudAppBar is 64px; MudMainContent already offsets for it. */
+.app-content {
+    background: var(--page);
+    min-height: calc(100dvh - 64px);
+    padding: 14px 20px 24px;
+}
+
+/* ---- Breadcrumbs ---- */
+.page-crumbs {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: .78rem;
+    line-height: 1.2;
+    margin: 0 0 12px;
+}
+
+.crumb {
+    color: var(--muted);
+    text-decoration: none;
+    transition: color .12s;
+}
+
+a.crumb:hover {
+    color: var(--brand-600);
+}
+
+a.crumb:focus-visible {
+    outline: 2px solid var(--brand-300);
+    outline-offset: 2px;
+    border-radius: 3px;
+}
+
+.crumb-current {
+    color: var(--ink);
+    font-weight: 600;
+}
+
+.crumb-sep {
+    color: #C4CBD3;
+    font-size: .72rem;
+    user-select: none;
+}
+
+/* ---- Shared page header row ----
+   ::deep so pages rendered through @Body can use .page-head
+   without duplicating the rule in app.css. */
+.app-content ::deep .page-head {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+@media (max-width: 900px) {
+    .app-user-text {
+        display: none;
+    }
+}
+
+/* Below the drawer breakpoint the brand no longer sits over a sidebar,
+   so it shrinks to its natural width. */
+@media (max-width: 960px) {
+    .app-brand {
+        width: auto;
+        margin-left: 0;
+        padding-left: 0;
+        margin-right: 14px;
+    }
+}
+
+@media (max-width: 600px) {
+    .app-content {
+        padding: 12px 14px 20px;
+    }
+
+    .page-crumbs {
+        margin-bottom: 10px;
+    }
+
+    .app-brand-text {
+        display: none;
+    }
+
+    .app-search {
+        max-width: none;
+    }
+
+    .app-bar-right ::deep .app-bar-icon:not(:last-child) {
+        display: none;
+    }
+}

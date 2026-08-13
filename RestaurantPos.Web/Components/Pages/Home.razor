@@ -1,5 +1,9 @@
 ﻿@page "/"
 
+@using Microsoft.AspNetCore.Authorization
+
+@attribute [Authorize(Roles = "Owner,Waiter")]
+
 <PageTitle>Home</PageTitle>
 
 <h1>Hello, world!</h1>

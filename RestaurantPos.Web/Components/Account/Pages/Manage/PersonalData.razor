@@ -1,30 +1,43 @@
 ﻿@page "/Account/Manage/PersonalData"
 
 @using Microsoft.AspNetCore.Identity
-@using RestaurantPos.Web.Data
+@using RestaurantPos.Data.Identity
 
 @inject UserManager<ApplicationUser> UserManager
 @inject IdentityRedirectManager RedirectManager
 
-<PageTitle>Personal Data</PageTitle>
+@* Layout comes from Manage/_Imports.razor (SettingsLayout). *@
 
-<StatusMessage />
-<h3>Personal Data</h3>
+<PageTitle>Personal data</PageTitle>
 
-<div class="row">
-    <div class="col-md-6">
-        <p>Your account contains personal data that you have given us. This page allows you to download or delete that data.</p>
-        <p>
-            <strong>Deleting this data will permanently remove your account, and this cannot be recovered.</strong>
-        </p>
-        <form action="Account/Manage/DownloadPersonalData" method="post">
-            <AntiforgeryToken />
-            <button class="btn btn-primary" type="submit">Download</button>
-        </form>
-        <p>
-            <a href="Account/Manage/DeletePersonalData" class="btn btn-danger">Delete</a>
-        </p>
-    </div>
+<div class="settings-section">
+    <h2 class="settings-section-title">Download your data</h2>
+    <p class="settings-section-sub">
+        Exports the account details held for you as a JSON file.
+    </p>
+
+    @* Posts to the endpoint registered by MapAdditionalIdentityEndpoints.
+       A form rather than a link because it returns a file download, and
+       data-enhance="false" so the browser handles it instead of Blazor. *@
+    <form action="/Account/Manage/DownloadPersonalData" method="post"
+          data-enhance="false">
+        <AntiforgeryToken />
+        <button type="submit" class="btn-line">Download</button>
+    </form>
+</div>
+
+<div class="settings-divider"></div>
+
+<div class="settings-section">
+    <h2 class="settings-section-title">Delete this account</h2>
+    <p class="settings-section-sub">
+        Permanently removes the account and everything tied to it. This can't
+        be undone.
+    </p>
+
+    <a href="/Account/Manage/DeletePersonalData" class="btn-line btn-line--danger">
+        Delete account
+    </a>
 </div>
 
 @code {
@@ -33,8 +46,7 @@
 
     protected override async Task OnInitializedAsync()
     {
-        var user  = await UserManager.GetUserAsync(HttpContext.User);
-        if (user is null)
+        if (await UserManager.GetUserAsync(HttpContext.User) is null)
         {
             RedirectManager.RedirectToInvalidUser(UserManager, HttpContext);
         }

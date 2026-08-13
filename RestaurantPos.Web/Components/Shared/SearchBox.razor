@@ -1,0 +1,54 @@
+﻿@* Debounced search input. Raises OnSearch once the user stops typing,
+   never on every keystroke. Pair it with server-side querying — see
+   MudTable ServerData on the consuming page. *@
+
+<MudTextField T="string"
+              Value="@Value"
+              ValueChanged="@OnValueChanged"
+              Placeholder="@Placeholder"
+              Variant="Variant.Outlined"
+              Margin="Margin.Dense"
+              Adornment="Adornment.Start"
+              AdornmentIcon="@Icons.Material.Outlined.Search"
+              Immediate="true"
+              DebounceInterval="@DebounceMs"
+              OnDebounceIntervalElapsed="@OnDebounced"
+              Clearable="true"
+              OnClearButtonClick="@OnCleared"
+              Class="panel-search"
+              aria-label="@Placeholder" />
+
+@code {
+    /// <summary>Current search term. Bind with @bind-Value.</summary>
+    [Parameter]
+    public string Value { get; set; } = "";
+
+    [Parameter]
+    public EventCallback<string> ValueChanged { get; set; }
+
+    /// <summary>Fired after the debounce window closes, and on clear.</summary>
+    [Parameter]
+    public EventCallback<string> OnSearch { get; set; }
+
+    [Parameter]
+    public string Placeholder { get; set; } = "Search";
+
+    /// <summary>Milliseconds of idle typing before OnSearch fires.</summary>
+    [Parameter]
+    public double DebounceMs { get; set; } = 350;
+
+    private async Task OnValueChanged(string value)
+    {
+        Value = value;
+        await ValueChanged.InvokeAsync(value);
+    }
+
+    private Task OnDebounced(string value) => OnSearch.InvokeAsync(value);
+
+    private async Task OnCleared()
+    {
+        Value = "";
+        await ValueChanged.InvokeAsync("");
+        await OnSearch.InvokeAsync("");
+    }
+}
