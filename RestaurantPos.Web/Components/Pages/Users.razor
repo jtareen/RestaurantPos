@@ -240,7 +240,7 @@
                 state.SortDirection == SortDirection.Descending,
                 ct);
 
-            _total = result.Total;
+            await SetTotalAsync(result.Total);
 
             return new TableData<ApplicationUser>
             {
@@ -256,8 +256,25 @@
         {
             Logger.LogError(ex, "Failed to load waiters");
             Snackbar.Add("Couldn't load waiters. Try again.", Severity.Error);
+
+            // Otherwise the header keeps advertising the previous count while
+            // the table below it shows nothing.
+            await SetTotalAsync(0);
+
             return new TableData<ApplicationUser> { Items = [], TotalItems = 0 };
         }
+    }
+
+    // MudTable re-renders itself when ServerData returns, but the subtitle
+    // lives on this page — so the count has to be pushed up explicitly.
+    // InvokeAsync because this can complete off the renderer's sync context,
+    // and on first load it may land mid-render.
+    private async Task SetTotalAsync(int total)
+    {
+        if (_total == total) return;
+
+        _total = total;
+        await InvokeAsync(StateHasChanged);
     }
 
     private async Task OnSearchAsync(string _) => await ReloadAsync();
