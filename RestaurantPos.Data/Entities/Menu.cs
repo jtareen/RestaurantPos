@@ -1,0 +1,138 @@
+﻿namespace RestaurantPos.Data.Entities;
+
+/// <summary>Top-level menu grouping (BBQ, Karahi, Beverages). Soft delete only.</summary>
+public class MenuCategory
+{
+    public int Id { get; set; }
+
+    public string NameEng { get; set; } = "";
+
+    /// <summary>Falls back to NameEng when null.</summary>
+    public string? NameUr { get; set; }
+
+    /// <summary>Soft delete. Categories are the spine of every sales report.</summary>
+    public bool IsActive { get; set; } = true;
+
+    public int SortOrder { get; set; }
+
+    public DateTime CreatedAtUtc { get; set; }
+    public DateTime? UpdatedAtUtc { get; set; }
+
+    public ICollection<MenuItem> MenuItems { get; set; } = new List<MenuItem>();
+}
+
+/// <summary>
+/// A dish. Carries no price - pricing lives entirely on MenuItemVariant.
+/// Service-layer invariant: every MenuItem has at least one variant.
+/// </summary>
+public class MenuItem
+{
+    public int Id { get; set; }
+
+    public int MenuCategoryId { get; set; }
+
+    public string NameEng { get; set; } = "";
+
+    /// <summary>Used for Urdu receipt rasterisation.</summary>
+    public string? NameUr { get; set; }
+
+    /// <summary>Relative path. Never image bytes.</summary>
+    public string? ImagePath { get; set; }
+
+    /// <summary>Soft delete - admin removed it from the menu permanently.</summary>
+    public bool IsActive { get; set; } = true;
+
+    /// <summary>Temporary 86. Reversible one-tap toggle. Distinct from IsActive.</summary>
+    public bool IsAvailable { get; set; } = true;
+
+    public int SortOrder { get; set; }
+
+    public DateTime CreatedAtUtc { get; set; }
+    public DateTime? UpdatedAtUtc { get; set; }
+
+    public MenuCategory MenuCategory { get; set; } = null!;
+    public ICollection<MenuItemVariant> Variants { get; set; } = new List<MenuItemVariant>();
+}
+
+/// <summary>
+/// Size or portion, and the only place a menu price is stored.
+/// Hard-deletable: order lines snapshot everything they need, so the FK back here is SetNull.
+/// No IsActive - a soft-delete flag would overlap with hard deletion.
+/// </summary>
+public class MenuItemVariant
+{
+    public int Id { get; set; }
+
+    public int MenuItemId { get; set; }
+
+    public string NameEng { get; set; } = "";
+
+    public string? NameUr { get; set; }
+
+    /// <summary>Integer paisa. Editing this is always safe - order lines hold their own snapshot.</summary>
+    public int PricePaisa { get; set; }
+
+    /// <summary>Exactly one default per item, enforced by a partial unique index.</summary>
+    public bool IsDefault { get; set; }
+
+    /// <summary>Temporary 86 for this size only.</summary>
+    public bool IsAvailable { get; set; } = true;
+
+    public int SortOrder { get; set; }
+
+    public DateTime CreatedAtUtc { get; set; }
+    public DateTime? UpdatedAtUtc { get; set; }
+
+    public MenuItem MenuItem { get; set; } = null!;
+    public ICollection<DealItem> DealItems { get; set; } = new List<DealItem>();
+    public ICollection<RecipeLine> RecipeLines { get; set; } = new List<RecipeLine>();
+}
+
+/// <summary>
+/// Fixed-price bundle. Hard-deletable, same reasoning as variants.
+/// No IsActive - IsAvailable covers both nightly 86 and seasonal parking.
+/// </summary>
+public class Deal
+{
+    public int Id { get; set; }
+
+    public string NameEng { get; set; } = "";
+
+    public string? NameUr { get; set; }
+
+    public string? Description { get; set; }
+
+    /// <summary>Bundle price in paisa. Not derived from components.</summary>
+    public int PricePaisa { get; set; }
+
+    /// <summary>Relative path.</summary>
+    public string? ImagePath { get; set; }
+
+    public bool IsAvailable { get; set; } = true;
+
+    public int SortOrder { get; set; }
+
+    public DateTime CreatedAtUtc { get; set; }
+    public DateTime? UpdatedAtUtc { get; set; }
+
+    public ICollection<DealItem> DealItems { get; set; } = new List<DealItem>();
+}
+
+/// <summary>
+/// Deal component. Points at a variant, not an item, so portion size is unambiguous.
+/// Restrict on the variant FK is the database-level enforcement of the
+/// "cannot delete a variant that is inside a deal" gate.
+/// </summary>
+public class DealItem
+{
+    public int Id { get; set; }
+
+    public int DealId { get; set; }
+
+    public int MenuItemVariantId { get; set; }
+
+    public int Quantity { get; set; } = 1;
+
+    public Deal Deal { get; set; } = null!;
+    public MenuItemVariant MenuItemVariant { get; set; } = null!;
+}

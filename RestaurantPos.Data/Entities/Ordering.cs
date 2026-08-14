@@ -1,0 +1,242 @@
+﻿using RestaurantPos.Data.Enums;
+
+namespace RestaurantPos.Data.Entities;
+
+/// <summary>
+/// Single-row configuration. Seeded at installation, so no code path handles a missing row.
+/// Charge settings are snapshotted onto each order; identity fields are not.
+/// </summary>
+public class RestaurantSettings
+{
+    /// <summary>Always 1. Enforced by a check constraint.</summary>
+    public int Id { get; set; } = 1;
+
+    // --- Identity (receipt header). Not snapshotted - reprints show current details. ---
+
+    public string RestaurantName { get; set; } = "";
+    public string? Address { get; set; }
+    public string? Phone { get; set; }
+
+    /// <summary>Relative path to the source image. Rasterise to monochrome at print time.</summary>
+    public string? LogoPath { get; set; }
+
+    // --- Service charge ---
+
+    public ChargeType ServiceChargeType { get; set; } = ChargeType.None;
+
+    /// <summary>Set only when ServiceChargeType is Percent.</summary>
+    public decimal? ServiceChargeRate { get; set; }
+
+    /// <summary>Set only when ServiceChargeType is Amount.</summary>
+    public int? ServiceChargeAmountPaisa { get; set; }
+
+    // --- Tax ---
+
+    public ChargeType TaxType { get; set; } = ChargeType.None;
+
+    public decimal? TaxRate { get; set; }
+
+    public int? TaxAmountPaisa { get; set; }
+
+    public DateTime? UpdatedAtUtc { get; set; }
+}
+
+/// <summary>
+/// A trading session, not a calendar day. Exactly one is open at any moment - one UI button
+/// closes the current day and opens the next in a single transaction.
+/// </summary>
+public class BusinessDay
+{
+    public int Id { get; set; }
+
+    /// <summary>Local date of OpenedAtUtc. Display and grouping label only - NOT unique.</summary>
+    public DateOnly BusinessDate { get; set; }
+
+    public DateTime OpenedAtUtc { get; set; }
+    public DateTime? ClosedAtUtc { get; set; }
+
+    public BusinessDayStatus Status { get; set; } = BusinessDayStatus.Open;
+
+    public string OpenedByUserId { get; set; } = "";
+    public string? ClosedByUserId { get; set; }
+
+    /// <summary>
+    /// Order numbering counter. Incremented with UPDATE ... RETURNING to take a row lock;
+    /// never MAX(order_num) + 1, which races between two tablets.
+    /// </summary>
+    public int NextOrderNum { get; set; } = 1;
+
+    public ICollection<CustomerOrder> Orders { get; set; } = new List<CustomerOrder>();
+}
+
+/// <summary>
+/// Named "CustomerOrder" because ORDER is a reserved SQL keyword.
+/// </summary>
+public class CustomerOrder
+{
+    public int Id { get; set; }
+
+    public int BusinessDayId { get; set; }
+
+    /// <summary>Sequential within the business day, resetting to 1 each day.</summary>
+    public int OrderNum { get; set; }
+
+    public OrderType OrderType { get; set; }
+
+    public OrderStatus Status { get; set; } = OrderStatus.Pending;
+
+    // --- Placement. Both mutable: an order can be moved between tables and areas. ---
+
+    /// <summary>Required for dine-in, null for take-away.</summary>
+    public int? AreaId { get; set; }
+
+    /// <summary>Null for area-level overflow orders and all take-away.</summary>
+    public int? DiningTableId { get; set; }
+
+    /// <summary>Not "WaiterId" - owners take orders too, and take-away is usually counter staff.</summary>
+    public string TakenByUserId { get; set; } = "";
+
+    // --- Money. All integer paisa. Computed by the shared money helper, never inline. ---
+
+    public int SubtotalPaisa { get; set; }
+
+    public ChargeType DiscountType { get; set; } = ChargeType.None;
+    public decimal? DiscountRate { get; set; }
+    public int DiscountPaisa { get; set; }
+
+    /// <summary>Snapshotted from RestaurantSettings at creation.</summary>
+    public ChargeType ServiceChargeType { get; set; } = ChargeType.None;
+    public decimal? ServiceChargeRate { get; set; }
+    public int ServiceChargePaisa { get; set; }
+
+    /// <summary>Snapshotted from RestaurantSettings at creation.</summary>
+    public ChargeType TaxType { get; set; } = ChargeType.None;
+    public decimal? TaxRate { get; set; }
+    public int TaxPaisa { get; set; }
+
+    /// <summary>Always 0-99. The total is always rounded up to the next whole rupee.</summary>
+    public int RoundingAdjustmentPaisa { get; set; }
+
+    /// <summary>Always a multiple of 100.</summary>
+    public int TotalPaisa { get; set; }
+
+    public string? Notes { get; set; }
+
+    // --- Lifecycle timestamps ---
+
+    public DateTime CreatedAtUtc { get; set; }
+    public DateTime? ConfirmedAtUtc { get; set; }
+    public DateTime? ReadyAtUtc { get; set; }
+    public DateTime? ServedAtUtc { get; set; }
+    public DateTime? CompletedAtUtc { get; set; }
+
+    // --- Cancellation: no money ever changed hands ---
+
+    public DateTime? CancelledAtUtc { get; set; }
+    public string? CancelledByUserId { get; set; }
+
+    /// <summary>Optional. UI offers tappable chips plus free text.</summary>
+    public string? CancelReason { get; set; }
+
+    // --- Void: money changed hands and is being reversed. Completed orders only. ---
+
+    public bool IsVoided { get; set; }
+    public DateTime? VoidedAtUtc { get; set; }
+    public string? VoidedByUserId { get; set; }
+
+    /// <summary>
+    /// The day the reversal happened, which may differ from BusinessDayId.
+    /// Audit field only - it never enters a net sales calculation.
+    /// </summary>
+    public int? VoidedBusinessDayId { get; set; }
+
+    public string? VoidReason { get; set; }
+
+    public BusinessDay BusinessDay { get; set; } = null!;
+    public Area? Area { get; set; }
+    public DiningTable? DiningTable { get; set; }
+    public ICollection<OrderItem> Items { get; set; } = new List<OrderItem>();
+}
+
+/// <summary>
+/// The ledger row. Everything needed to reprint a bill, print a kitchen ticket, or run a
+/// report lives here - never read from the catalog at print time.
+/// </summary>
+public class OrderItem
+{
+    public int Id { get; set; }
+
+    public int OrderId { get; set; }
+
+    /// <summary>Print order: the waiter's entry sequence, not id order.</summary>
+    public int LineNo { get; set; }
+
+    public LineType LineType { get; set; } = LineType.Item;
+
+    /// <summary>Set on DealComponent rows only, pointing at the DealHeader.</summary>
+    public int? ParentOrderItemId { get; set; }
+
+    // --- Catalog links ---
+
+    /// <summary>Reporting spine. Restrict, and menu items only ever soft-delete. Null on DealHeader.</summary>
+    public int? MenuItemId { get; set; }
+
+    /// <summary>Drill-down only. SetNull - goes null if the variant is later hard-deleted.</summary>
+    public int? MenuItemVariantId { get; set; }
+
+    /// <summary>Set on DealHeader rows. SetNull - deals are hard-deletable.</summary>
+    public int? DealId { get; set; }
+
+    // --- Snapshots. Immutable once written. ---
+
+    public string? ItemNameSnapshot { get; set; }
+
+    /// <summary>Urdu receipts rasterise from this, so reprints match what originally printed.</summary>
+    public string? ItemNameUrSnapshot { get; set; }
+
+    public string? VariantNameSnapshot { get; set; }
+
+    /// <summary>Set on DealHeader rows only.</summary>
+    public string? DealNameSnapshot { get; set; }
+
+    public int Quantity { get; set; }
+
+    /// <summary>The money. Always 0 on DealComponent rows.</summary>
+    public int UnitPricePaisa { get; set; }
+
+    /// <summary>Equals UnitPricePaisa * Quantity.</summary>
+    public int TotalPricePaisa { get; set; }
+
+    /// <summary>"no chillies", "extra spicy". Prints on the KOT.</summary>
+    public string? Notes { get; set; }
+
+    // --- Kitchen ticket ---
+
+    /// <summary>Null means the kitchen has not seen this line yet.</summary>
+    public DateTime? KotPrintedAtUtc { get; set; }
+
+    /// <summary>1, 2, 3... per order. Set together with KotPrintedAtUtc.</summary>
+    public int? KotBatchNo { get; set; }
+
+    // --- Void. Only printed lines are voided; unprinted lines are hard-deleted. ---
+
+    public bool IsVoided { get; set; }
+    public DateTime? VoidedAtUtc { get; set; }
+    public string? VoidedByUserId { get; set; }
+    public string? VoidReason { get; set; }
+
+    /// <summary>
+    /// Idempotency guard for inventory deduction. Without it a second KOT batch or a
+    /// crash retry double-deducts.
+    /// </summary>
+    public DateTime? StockDeductedAtUtc { get; set; }
+
+    public DateTime CreatedAtUtc { get; set; }
+
+    public CustomerOrder Order { get; set; } = null!;
+    public OrderItem? Parent { get; set; }
+    public ICollection<OrderItem> Components { get; set; } = new List<OrderItem>();
+    public MenuItem? MenuItem { get; set; }
+    public MenuItemVariant? MenuItemVariant { get; set; }
+    public Deal? Deal { get; set; }
+}
