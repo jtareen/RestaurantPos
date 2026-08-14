@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using MudBlazor.Services;
 using RestaurantPos.Data;
 using RestaurantPos.Data.Identity;
+using RestaurantPos.Data.Seeding;
 using RestaurantPos.Web.Components;
 using RestaurantPos.Web.Components.Account;
 using RestaurantPos.Web.Services;
@@ -62,32 +63,23 @@ var app = builder.Build();
 
 using (var scope = app.Services.CreateScope())
 {
-    var sp = scope.ServiceProvider;
+    // Migrate only when explicitly asked. On a LAN box that reboots unexpectedly, a
+    // schema change should not apply itself while the owner is mid-service.
+    //   dotnet run -- --migrate     (or set Database:AutoMigrate=true)
+    var shouldMigrate = args.Contains("--migrate")
+        || app.Configuration.GetValue<bool>("Database:AutoMigrate");
 
-    await using (var db = await sp.GetRequiredService<IDbContextFactory<AppDbContext>>()
-                                  .CreateDbContextAsync())
+    if (shouldMigrate)
     {
+        await using var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<AppDbContext>>()
+            .CreateDbContextAsync();
         await db.Database.MigrateAsync();
     }
 
-    var roles = sp.GetRequiredService<RoleManager<IdentityRole>>();
-    foreach (var r in new[] { "Owner", "Waiter" })
-        if (!await roles.RoleExistsAsync(r))
-            await roles.CreateAsync(new IdentityRole(r));
-
-    var users = sp.GetRequiredService<UserManager<ApplicationUser>>();
-    if (await users.FindByNameAsync("owner") is null)
-    {
-        var owner = new ApplicationUser
-        {
-            UserName = "owner@localhost",
-            Email = "owner@localhost",
-            EmailConfirmed = true,
-            DisplayName = "Owner"
-        };
-        await users.CreateAsync(owner, "ChangeMe123!");
-        await users.AddToRoleAsync(owner, "Owner");
-    }
+    // Roles, owner account, restaurant settings, first business day.
+    // Idempotent: a no-op once these exist.
+    await DatabaseSeeder.SeedAsync(scope.ServiceProvider);
 }
 
 if (!app.Environment.IsDevelopment())
