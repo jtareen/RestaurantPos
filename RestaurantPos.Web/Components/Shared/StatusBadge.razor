@@ -1,0 +1,16 @@
+﻿@* Active / inactive pill. The users page renders this markup inline; pulling it out means
+   every list in the app says "Inactive" the same way and in the same colour. Once the users
+   page switches to this component, the .state rules can come out of app.css. *@
+
+<span class="state @(Active ? "state-active" : "state-inactive")">
+    @(Active ? ActiveText : InactiveText)
+</span>
+
+@code {
+    [Parameter, EditorRequired] public bool Active { get; set; }
+
+    /// <summary>Some screens say "Hidden" rather than "Inactive" — same state, better word for a table.</summary>
+    [Parameter] public string ActiveText { get; set; } = "Active";
+
+    [Parameter] public string InactiveText { get; set; } = "Inactive";
+}

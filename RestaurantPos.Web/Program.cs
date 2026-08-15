@@ -17,14 +17,30 @@ builder.Services.AddRazorComponents()
 
 builder.Services.AddMudServices();
 
+// Auth services
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddScoped<IdentityRedirectManager>();
-builder.Services.AddSingleton<OrderNotifier>();
-builder.Services.AddScoped<UserAdminService>();
-builder.Services.AddScoped<UserSearchService>();
 builder.Services.AddScoped<CurrentUser>();
 builder.Services.AddScoped<AuthenticationStateProvider,
     IdentityRevalidatingAuthenticationStateProvider>();
+
+// users services
+builder.Services.AddScoped<UserAdminService>();
+builder.Services.AddScoped<UserSearchService>();
+
+
+builder.Services.AddSingleton<OrderNotifier>();
+
+// Table Management Services
+builder.Services.AddScoped<AreaQueryService>();
+builder.Services.AddScoped<TableQueryService>();
+builder.Services.AddScoped<AreaAdminService>();
+builder.Services.AddScoped<TableAdminService>();
+// Swap for the real implementation when customer_order exists. Until then every
+// "is this in use?" gate passes.
+builder.Services.AddScoped<ILiveOrderProbe, NoLiveOrderProbe>();
+
+
 
 builder.Services.AddAuthentication(options =>
 {

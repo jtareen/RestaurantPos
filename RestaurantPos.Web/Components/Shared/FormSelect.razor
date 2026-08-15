@@ -1,0 +1,71 @@
+﻿@using System.Linq.Expressions
+
+@* Dropdown sibling to FormInput. Same .field / label / .input markup on purpose, so a form
+   that mixes text and choice fields still lines up and picks up the same global styles.
+
+   InputSelect rather than a raw <select>, for the same reason FormInput uses InputText: it
+   registers with the surrounding EditContext, which is what applies .invalid and lets
+   ValidationMessage find the field. Must be used inside an EditForm. *@
+
+@typeparam T
+
+<div class="field">
+    <label for="@_id">
+        @Label
+        @if (Required)
+        {
+            <span class="field-req" aria-hidden="true">*</span>
+        }
+    </label>
+
+    <InputSelect id="@_id"
+                 class="input"
+                 TValue="T"
+                 Value="@Value"
+                 ValueChanged="@ValueChanged"
+                 ValueExpression="@For"
+                 disabled="@Disabled">
+
+        @* Sits first and cannot be chosen: it labels the empty state without becoming a
+           selectable value that would then have to be validated away. *@
+        @if (!string.IsNullOrWhiteSpace(Placeholder))
+        {
+            <option value="" disabled selected="@IsEmpty">@Placeholder</option>
+        }
+
+        @ChildContent
+    </InputSelect>
+
+    <ValidationMessage For="@For" />
+
+    @if (!string.IsNullOrWhiteSpace(Hint))
+    {
+        <p class="field-hint">@Hint</p>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    [Parameter] public T? Value { get; set; }
+    [Parameter] public EventCallback<T?> ValueChanged { get; set; }
+
+    /// <summary>Points at the model property, e.g. () => Model.AreaId.</summary>
+    [Parameter, EditorRequired]
+    public Expression<Func<T?>>? For { get; set; }
+
+    /// <summary>Shown as an unselectable first option while nothing is chosen.</summary>
+    [Parameter] public string? Placeholder { get; set; }
+
+    [Parameter] public string? Hint { get; set; }
+    [Parameter] public bool Required { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>The options. Plain &lt;option&gt; elements.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private bool IsEmpty => Value is null || Value.Equals(default(T));
+
+    // Generated once so the label's for= keeps pointing at the same select across re-renders.
+    private readonly string _id = $"f{Guid.NewGuid():N}"[..9];
+}

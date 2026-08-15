@@ -1,0 +1,77 @@
+/* Two panes: areas stay in view while tables change, because almost every action here is
+   "pick an area, then do something to its tables". */
+.tm-layout {
+    display: grid;
+    grid-template-columns: minmax(260px, 320px) 1fr;
+    gap: 1rem;
+    align-items: start;
+}
+
+/* One column below the tablet break — the area list is short, so it sits above the grid
+   rather than becoming a drawer. */
+@media (max-width: 960px) {
+    .tm-layout {
+        grid-template-columns: 1fr;
+    }
+}
+
+.tm-aside,
+.tm-main {
+    min-width: 0;
+}
+
+.tm-grid {
+    display: grid;
+    /* 132px keeps a 4-digit code and its three action buttons on one line. */
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: 0.75rem;
+    padding: 1rem;
+}
+
+.tm-notice {
+    margin: 1rem;
+}
+
+.tm-hint {
+    margin-top: 0.25rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.tm-range {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+}
+
+.tm-waiters {
+    max-height: 20rem;
+    overflow-y: auto;
+    margin: 0 -0.5rem;
+    padding: 0 0.5rem;
+}
+
+.tm-waiter {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.125rem 0;
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+    .tm-waiter:last-child {
+        border-bottom: none;
+    }
+
+    /* The checkbox label takes the room it needs; the code trails it and stays put. */
+    .tm-waiter ::deep .mud-checkbox {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+.tm-waiter-code {
+    flex: 0 0 auto;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--mud-palette-text-secondary);
+}

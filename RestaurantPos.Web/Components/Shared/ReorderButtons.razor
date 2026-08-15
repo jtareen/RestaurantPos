@@ -1,0 +1,26 @@
+﻿@* Up/down instead of drag-and-drop. Deliberate: this runs on tablets behind a counter where
+   drag targets are missed more often than they are hit, it needs no drag library, and it is
+   keyboard reachable for free. Anything with a sort_order column can use it. *@
+
+<div class="reorder">
+    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowUp"
+                   Size="Size.Small" Color="Color.Default"
+                   Disabled="@(Disabled || IsFirst)"
+                   title="Move up"
+                   OnClick="@(() => OnMove.InvokeAsync(true))" />
+
+    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowDown"
+                   Size="Size.Small" Color="Color.Default"
+                   Disabled="@(Disabled || IsLast)"
+                   title="Move down"
+                   OnClick="@(() => OnMove.InvokeAsync(false))" />
+</div>
+
+@code {
+    [Parameter] public bool IsFirst { get; set; }
+    [Parameter] public bool IsLast { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>True for up, false for down.</summary>
+    [Parameter] public EventCallback<bool> OnMove { get; set; }
+}
