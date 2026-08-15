@@ -1,0 +1,79 @@
+﻿@* One table tile. Built to be reused by the POS floor grid: leave ShowActions off, hand it an
+   OnSelect, and the same tile becomes the "tap a table to start an order" control. That is why
+   the live-order flag is on the card and not only in the management screen. *@
+
+@using RestaurantPos.Web.Services
+@using RestaurantPos.Web.Components.Shared
+
+<div class="table-card @(Table.IsActive ? null : "is-hidden") @(Table.HasLiveOrder ? "is-live" : null) @(Clickable ? "is-clickable" : null)"
+     @onclick="HandleSelectAsync">
+
+    <div class="table-card-code">@Table.Code</div>
+
+    @* Bare numbers are the norm, so the label only earns its space when it says something the
+       code does not. *@
+    @if (!string.Equals(Table.Name, Table.Code, StringComparison.Ordinal) && Table.Name.Length > 2)
+    {
+        <div class="table-card-name">@Table.Name</div>
+    }
+
+    <div class="table-card-state">
+        @if (Table.HasLiveOrder)
+        {
+            <span class="table-card-flag">Live order</span>
+        }
+        else if (!Table.IsActive)
+        {
+            <StatusBadge Active="false" InactiveText="Hidden" />
+        }
+    </div>
+
+    @if (ShowActions)
+    {
+        <div class="table-card-actions">
+            @if (Busy)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+            }
+            else
+            {
+                <MudIconButton Icon="@Icons.Material.Outlined.Edit"
+                               Size="Size.Small" Color="Color.Default"
+                               Disabled="@Disabled"
+                               title="Rename"
+                               OnClick="() => OnEdit.InvokeAsync(Table)" />
+
+                <MudIconButton Icon="@(Table.IsActive ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
+                               Size="Size.Small"
+                               Color="@(Table.IsActive ? Color.Default : Color.Success)"
+                               Disabled="@(Disabled || Table.HasLiveOrder)"
+                               title="@ToggleTitle"
+                               OnClick="() => OnToggle.InvokeAsync(Table)" />
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public TableRow Table { get; set; } = default!;
+
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool ShowActions { get; set; } = true;
+
+    [Parameter] public EventCallback<TableRow> OnEdit { get; set; }
+    [Parameter] public EventCallback<TableRow> OnToggle { get; set; }
+
+    /// <summary>Set by the POS floor screen. Unset here — management tiles are not tappable.</summary>
+    [Parameter] public EventCallback<TableRow> OnSelect { get; set; }
+
+    private bool Clickable => OnSelect.HasDelegate && !Disabled;
+
+    private string ToggleTitle =>
+        Table.HasLiveOrder ? "This table has an active order"
+        : Table.IsActive ? "Hide table"
+        : "Restore table";
+
+    private Task HandleSelectAsync() =>
+        Clickable ? OnSelect.InvokeAsync(Table) : Task.CompletedTask;
+}

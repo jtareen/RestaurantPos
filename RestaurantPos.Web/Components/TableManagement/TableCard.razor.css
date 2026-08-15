@@ -1,0 +1,75 @@
+.table-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.125rem;
+    padding: 0.75rem 0.5rem 0.5rem;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.625rem;
+    background: var(--mud-palette-surface);
+}
+
+    .table-card.is-clickable {
+        cursor: pointer;
+    }
+
+        .table-card.is-clickable:hover {
+            border-color: var(--mud-palette-primary);
+        }
+
+    .table-card.is-hidden {
+        border-style: dashed;
+        background: var(--mud-palette-background-gray);
+    }
+
+        .table-card.is-hidden .table-card-code {
+            color: var(--mud-palette-text-secondary);
+        }
+
+    /* A live order is the one piece of state a waiter scans the grid for, so it gets the only
+   colour on the tile. */
+    .table-card.is-live {
+        border-color: var(--mud-palette-warning);
+        box-shadow: inset 0 0 0 1px var(--mud-palette-warning);
+    }
+
+.table-card-code {
+    font-size: 1.125rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    line-height: 1.2;
+}
+
+.table-card-name {
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.table-card-state {
+    min-height: 1.25rem;
+    display: flex;
+    align-items: center;
+}
+
+.table-card-flag {
+    padding: 0.125rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    color: var(--mud-palette-warning);
+    background: color-mix(in srgb, var(--mud-palette-warning) 16%, transparent);
+    white-space: nowrap;
+}
+
+.table-card-actions {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.125rem;
+    min-height: 2rem;
+}
