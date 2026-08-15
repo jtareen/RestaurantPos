@@ -1,0 +1,37 @@
+﻿@* Thin wrapper over AppDialog for the yes/no cases, which are most of them once an app has
+   soft delete. Takes a plain Message, or a ChildContent slot when the confirmation needs an
+   extra control — a checkbox, a warning, a count. *@
+
+<AppDialog Visible="@Visible" VisibleChanged="VisibleChanged"
+           Title="@Title" Subtitle="@Subtitle"
+           ConfirmText="@ConfirmText" ConfirmColor="@ConfirmColor"
+           BusyText="@BusyText" Busy="@Busy"
+           OnConfirm="OnConfirm" OnCancel="OnCancel">
+    @if (ChildContent is not null)
+    {
+        @ChildContent
+    }
+    else if (!string.IsNullOrWhiteSpace(Message))
+    {
+        <MudText Typo="Typo.body2">@Message</MudText>
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    [Parameter] public string Title { get; set; } = "";
+    [Parameter] public string? Subtitle { get; set; }
+    [Parameter] public string? Message { get; set; }
+
+    [Parameter] public string ConfirmText { get; set; } = "Confirm";
+    [Parameter] public Color ConfirmColor { get; set; } = Color.Primary;
+    [Parameter] public string? BusyText { get; set; }
+    [Parameter] public bool Busy { get; set; }
+
+    [Parameter] public EventCallback OnConfirm { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

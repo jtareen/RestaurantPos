@@ -1,0 +1,10 @@
+.reorder {
+    display: inline-flex;
+    flex-direction: column;
+    /* The two arrows read as one control, so they sit tighter than the default icon gap. */
+    gap: 0;
+}
+
+    .reorder ::deep .mud-icon-button {
+        padding: 2px;
+    }

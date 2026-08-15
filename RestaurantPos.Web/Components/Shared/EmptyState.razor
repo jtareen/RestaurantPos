@@ -1,0 +1,28 @@
+﻿@* An empty screen is an invitation to act, so this takes an optional action slot rather
+   than only stating that there is nothing here. *@
+
+<div class="empty">
+    @if (!string.IsNullOrWhiteSpace(Icon))
+    {
+        <MudIcon Icon="@Icon" Size="Size.Large" Class="empty-icon" />
+    }
+
+    <p class="empty-title">@Title</p>
+
+    @if (!string.IsNullOrWhiteSpace(Description))
+    {
+        <p class="empty-text">@Description</p>
+    }
+
+    @if (Action is not null)
+    {
+        <div class="empty-action">@Action</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public string? Description { get; set; }
+    [Parameter] public string? Icon { get; set; }
+    [Parameter] public RenderFragment? Action { get; set; }
+}
