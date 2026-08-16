@@ -1,0 +1,35 @@
+.pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.5;
+    white-space: nowrap;
+}
+
+.pill-neutral {
+    color: var(--mud-palette-text-secondary);
+    background: color-mix(in srgb, var(--mud-palette-text-secondary) 12%, transparent);
+}
+
+.pill-info {
+    color: var(--mud-palette-info);
+    background: color-mix(in srgb, var(--mud-palette-info) 14%, transparent);
+}
+
+.pill-success {
+    color: var(--mud-palette-success);
+    background: color-mix(in srgb, var(--mud-palette-success) 14%, transparent);
+}
+
+.pill-warning {
+    color: var(--mud-palette-warning);
+    background: color-mix(in srgb, var(--mud-palette-warning) 16%, transparent);
+}
+
+.pill-danger {
+    color: var(--mud-palette-error);
+    background: color-mix(in srgb, var(--mud-palette-error) 14%, transparent);
+}

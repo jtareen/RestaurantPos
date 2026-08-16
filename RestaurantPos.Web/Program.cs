@@ -2,6 +2,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Options;
 using MudBlazor.Services;
 using RestaurantPos.Data;
 using RestaurantPos.Data.Identity;
@@ -9,6 +11,7 @@ using RestaurantPos.Data.Seeding;
 using RestaurantPos.Web.Components;
 using RestaurantPos.Web.Components.Account;
 using RestaurantPos.Web.Services;
+using RestaurantPos.Web.Services.Media;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -40,7 +43,23 @@ builder.Services.AddScoped<TableAdminService>();
 // "is this in use?" gate passes.
 builder.Services.AddScoped<ILiveOrderProbe, NoLiveOrderProbe>();
 
+// Menu Management Services
+builder.Services.AddScoped<MenuQueryService>();
+builder.Services.AddScoped<MenuCategoryAdminService>();
+builder.Services.AddScoped<MenuItemAdminService>();
+builder.Services.AddScoped<MenuVariantAdminService>();
+builder.Services.AddScoped<DealQueryService>();
+builder.Services.AddScoped<DealAdminService>();
+// New: only used to pick delete-confirmation wording. Swap when customer_order exists.
+builder.Services.AddScoped<IOrderHistoryProbe, NoOrderHistoryProbe>();
 
+// Media Management Services
+builder.Services.Configure<ImageOptions>(builder.Configuration.GetSection("Images"));
+builder.Services.AddSingleton<ImageStorageService>();
+// One source per place image keys are stored. The company settings page will need its own,
+// or the first sweep after the logo is uploaded deletes the logo.
+builder.Services.AddScoped<IImageReferenceSource, MenuImageReferenceSource>();
+builder.Services.AddScoped<MediaCleanupService>();
 
 builder.Services.AddAuthentication(options =>
 {
@@ -98,6 +117,10 @@ using (var scope = app.Services.CreateScope())
     await DatabaseSeeder.SeedAsync(scope.ServiceProvider);
 }
 
+// Startup work, not middleware: create the media folders before anything can upload into them.
+var images = app.Services.GetRequiredService<IOptions<ImageOptions>>().Value;
+app.Services.GetRequiredService<ImageStorageService>().EnsureFolders();
+
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
@@ -106,6 +129,22 @@ if (!app.Environment.IsDevelopment())
 
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseHttpsRedirection();
+
+// Uploaded images, served from outside the app directory so publishing cannot wipe them.
+//
+// Placed after the exception handler and HTTPS redirect so media requests get both, and before
+// UseAuthentication because this middleware short-circuits: /media never reaches the auth
+// pipeline, which is what keeps the FallbackPolicy from 302'ing image requests to the login
+// page. The trade-off is that these URLs are public — fine for dish photos, so keep everything
+// else out of that folder.
+app.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = new PhysicalFileProvider(images.RootPath),
+    RequestPath = images.RequestPath,
+    // Filenames are a hash of their own contents, so a given URL can never change.
+    OnPrepareResponse = ctx =>
+        ctx.Context.Response.Headers.CacheControl = "public,max-age=31536000,immutable"
+});
 
 app.UseAuthentication();
 app.UseAuthorization();

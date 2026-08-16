@@ -1,0 +1,21 @@
+.ss-item {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.35;
+}
+
+.ss-item-label {
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+
+.ss-item-detail {
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.ss-empty {
+    padding: 0.5rem 0.25rem;
+    font-size: 0.8125rem;
+    color: var(--mud-palette-text-secondary);
+}

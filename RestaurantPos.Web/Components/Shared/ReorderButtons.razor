@@ -2,17 +2,17 @@
    drag targets are missed more often than they are hit, it needs no drag library, and it is
    keyboard reachable for free. Anything with a sort_order column can use it. *@
 
-<div class="reorder">
-    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowUp"
+<div class="reorder @(Horizontal ? "is-horizontal" : null)">
+    <MudIconButton Icon="@(Horizontal ? Icons.Material.Outlined.KeyboardArrowLeft : Icons.Material.Outlined.KeyboardArrowUp)"
                    Size="Size.Small" Color="Color.Default"
                    Disabled="@(Disabled || IsFirst)"
-                   title="Move up"
+                   title="@(Horizontal ? "Move earlier" : "Move up")"
                    OnClick="@(() => OnMove.InvokeAsync(true))" />
 
-    <MudIconButton Icon="@Icons.Material.Outlined.KeyboardArrowDown"
+    <MudIconButton Icon="@(Horizontal ? Icons.Material.Outlined.KeyboardArrowRight : Icons.Material.Outlined.KeyboardArrowDown)"
                    Size="Size.Small" Color="Color.Default"
                    Disabled="@(Disabled || IsLast)"
-                   title="Move down"
+                   title="@(Horizontal ? "Move later" : "Move down")"
                    OnClick="@(() => OnMove.InvokeAsync(false))" />
 </div>
 
@@ -20,6 +20,12 @@
     [Parameter] public bool IsFirst { get; set; }
     [Parameter] public bool IsLast { get; set; }
     [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>
+    /// Side by side instead of stacked. A stacked pair is twice the height of a line of text,
+    /// which forces a gap into any row it shares.
+    /// </summary>
+    [Parameter] public bool Horizontal { get; set; }
 
     /// <summary>True for up, false for down.</summary>
     [Parameter] public EventCallback<bool> OnMove { get; set; }

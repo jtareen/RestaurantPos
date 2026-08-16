@@ -734,3 +734,20 @@ h1:focus {
         padding: 24px 20px;
     }
 }
+
+
+/* SearchSelect dropdown panel. Must be global — MudAutocomplete renders its popover into
+   MudPopoverProvider at the end of the document, so scoped CSS never reaches it. */
+.ss-popover.mud-popover {
+    margin-top: 0.25rem;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.5rem;
+    overflow-y: auto;
+    box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.25), 0 1px 3px rgba(0, 0, 0, 0.06);
+}
+.ss-popover .mud-list,
+.ss-popover .mud-autocomplete-list,
+.ss-popover .mud-popover-content {
+    max-height: none !important;
+    overflow: visible !important;
+}

@@ -1,0 +1,149 @@
+﻿@* Type-to-filter dropdown. Built for pickers that outgrow a plain <select> — the deal
+   composition picker today, and later anything choosing from a long menu: order lines,
+   ingredients, report filters.
+
+   Wraps MudAutocomplete rather than hand-rolling one. A custom dropdown needs blur-versus-click
+   ordering, arrow-key navigation, scroll-into-view, and — inside an EditForm — Enter must select
+   the highlighted row instead of submitting the form. That last one cannot be solved cleanly in
+   Blazor without JS, because @onkeydown:preventDefault is evaluated at render time and applies
+   to every key, typing included. MudAutocomplete already handles all of it.
+
+   Two modes:
+     Form field   — @bind-Value, optionally with For, like FormInput.
+     Picker       — ClearOnSelect="true" and handle ValueChanged. The control empties itself
+                    after each pick, so the same option can be chosen twice in a row. *@
+
+@typeparam TValue
+
+@using System.Linq.Expressions
+
+<div class="field">
+    @if (!string.IsNullOrWhiteSpace(Label))
+    {
+        <label>
+            @Label
+            @if (Required)
+            {
+                <span class="field-req" aria-hidden="true">*</span>
+            }
+        </label>
+    }
+
+    <MudAutocomplete T="TValue" @ref="_control"
+                     Value="@Value"
+                     ValueChanged="HandleChangedAsync"
+                     For="@For"
+                     SearchFunc="SearchAsync"
+                     ToStringFunc="@LabelFor"
+                     Placeholder="@Placeholder"
+                     Disabled="@Disabled"
+                     Variant="Variant.Outlined"
+                     Margin="Margin.Dense"
+                     Dense="true"
+                     Clearable="true"
+                     CoerceText="true"
+                     ResetValueOnEmptyText="true"
+                     OpenOnFocus="true"
+                     MaxItems="@MaxItems"
+                     PopoverClass="ss-popover">
+
+        <ItemTemplate Context="option">
+            <div class="ss-item">
+                <span class="ss-item-label">@LabelFor(option)</span>
+
+                @* The secondary line is what makes a long list usable: two dishes can share a
+                   name across categories, and the price is usually why one is being picked. *@
+                @if (DetailFor(option) is { Length: > 0 } detail)
+                {
+                    <span class="ss-item-detail">@detail</span>
+                }
+            </div>
+        </ItemTemplate>
+
+        <NoItemsTemplate>
+            <div class="ss-empty">@NoResultsText</div>
+        </NoItemsTemplate>
+    </MudAutocomplete>
+
+    @if (!string.IsNullOrWhiteSpace(Hint))
+    {
+        <p class="field-hint">@Hint</p>
+    }
+</div>
+
+@code {
+    /// <summary>Optional. Omit it inside a section that already has a heading.</summary>
+    [Parameter] public string? Label { get; set; }
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<SearchSelectOption<TValue>> Options { get; set; } = [];
+
+    [Parameter] public TValue? Value { get; set; }
+    [Parameter] public EventCallback<TValue?> ValueChanged { get; set; }
+
+    /// <summary>Wires the field to the EditContext, exactly as FormInput's For does.</summary>
+    [Parameter] public Expression<Func<TValue>>? For { get; set; }
+
+    /// <summary>Picker mode: empty the control after each selection.</summary>
+    [Parameter] public bool ClearOnSelect { get; set; }
+
+    [Parameter] public string? Placeholder { get; set; }
+    [Parameter] public string? Hint { get; set; }
+    [Parameter] public bool Required { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    [Parameter] public string NoResultsText { get; set; } = "Nothing matches that";
+
+    /// <summary>
+    /// Caps how many rows render at once. The filter is what the user should be narrowing with;
+    /// a 400-row popup is slow to render and no easier to read than 20.
+    /// </summary>
+    [Parameter] public int MaxItems { get; set; } = 20;
+
+    private MudAutocomplete<TValue>? _control;
+
+    // Rebuilt when Options changes: the templates get a TValue and need its label back.
+    private Dictionary<TValue, SearchSelectOption<TValue>> _byValue = new();
+
+    protected override void OnParametersSet()
+    {
+        _byValue = Options
+            .GroupBy(o => o.Value)
+            .ToDictionary(g => g.Key, g => g.First());
+    }
+
+    private Task<IEnumerable<TValue>> SearchAsync(string? text, CancellationToken ct)
+    {
+        IEnumerable<SearchSelectOption<TValue>> matches = Options;
+
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            // Detail is searched too, so typing a category name narrows to that section even
+            // though the list is not grouped.
+            matches = Options.Where(o =>
+                o.Label.Contains(text, StringComparison.OrdinalIgnoreCase) ||
+                (o.Detail?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false));
+        }
+
+        return Task.FromResult(matches.Take(MaxItems).Select(o => o.Value));
+    }
+
+    private string LabelFor(TValue? value) =>
+        value is not null && _byValue.TryGetValue(value, out var option) ? option.Label : "";
+
+    private string? DetailFor(TValue? value) =>
+        value is not null && _byValue.TryGetValue(value, out var option) ? option.Detail : null;
+
+    private async Task HandleChangedAsync(TValue? value)
+    {
+        Value = value;
+        await ValueChanged.InvokeAsync(value);
+
+        if (!ClearOnSelect || _control is null) return;
+
+        // Back to empty so the next pick starts clean and repeating a choice still raises a
+        // change. Do not two-way bind Value in this mode.
+        Value = default;
+        await _control.ClearAsync();
+    }
+}

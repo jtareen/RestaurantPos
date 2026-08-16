@@ -1,0 +1,6 @@
+/* Everything else comes from the global .field / .input rules. */
+.field ::deep textarea.input {
+    resize: vertical;
+    min-height: 4.5rem;
+    line-height: 1.5;
+}

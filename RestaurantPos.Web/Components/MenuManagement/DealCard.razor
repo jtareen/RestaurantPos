@@ -1,0 +1,103 @@
+﻿@* One deal tile: name, price against what the components cost separately, and the 86 switch. *@
+
+@using RestaurantPos.Web.Services
+@using RestaurantPos.Web.Components.Shared
+
+<div class="deal-card @(Deal.IsAvailable ? null : "is-off")">
+
+    @* Identification first: a small thumbnail beside the name, the same read as the item rows.
+       A full-width photo pushed the price below the fold on a short card. *@
+    <div class="deal-head">
+        <ImageThumb Path="@Deal.ImagePath" Name="@Deal.NameEng" />
+
+        <div class="deal-title">
+            <span class="deal-name">@Deal.NameEng</span>
+
+            @if (!string.IsNullOrWhiteSpace(Deal.NameUr))
+            {
+                <span class="deal-urdu" dir="rtl" lang="ur">@Deal.NameUr</span>
+            }
+        </div>
+    </div>
+
+    @* Reorder sits here rather than beside the name: stacked arrows are twice the height of a
+       line of text, and sharing the title row with them was what opened the gap under it. *@
+    <div class="deal-price">
+        <span class="deal-price-main">@Money.Format(Deal.PricePaisa)</span>
+
+        @* Only worth showing when the bundle actually is a saving. A deal priced at or above
+           its parts is usually a typo, and saying "saves -50" would be a strange way to
+           mention it. *@
+        @if (Deal.SavingPaisa > 0)
+        {
+            <span class="deal-price-was">@Money.Format(Deal.ComponentsValuePaisa)</span>
+            <TagPill Text="@($"Saves {Money.Format(Deal.SavingPaisa)}")" Tone="TagPill.PillTone.Success" />
+        }
+
+        <span class="deal-reorder">
+            @if (Busy)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+            }
+            else
+            {
+                <ReorderButtons Horizontal="true" IsFirst="@IsFirst" IsLast="@IsLast"
+                                Disabled="@Disabled"
+                                OnMove="up => OnMove.InvokeAsync((Deal, up))" />
+            }
+        </span>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Deal.Description))
+    {
+        <p class="deal-desc">@Deal.Description</p>
+    }
+
+    <div class="deal-meta">
+        <TagPill Text="@($"{Deal.ComponentCount} item{(Deal.ComponentCount == 1 ? "" : "s")}")" />
+
+        @if (!Deal.IsAvailable)
+        {
+            <TagPill Text="Off menu" Tone="TagPill.PillTone.Warning" />
+        }
+    </div>
+
+    <div class="deal-actions">
+        <AvailabilityToggle Value="@Deal.IsAvailable"
+                            ValueChanged="on => OnAvailabilityChanged.InvokeAsync((Deal, on))"
+                            Busy="@Busy" Disabled="@Disabled" />
+
+        <div class="deal-buttons">
+            <MudIconButton Icon="@Icons.Material.Outlined.Tune"
+                           Size="Size.Small" Color="Color.Default"
+                           Disabled="@Disabled" title="Edit what's inside"
+                           OnClick="() => OnEditComposition.InvokeAsync(Deal)" />
+
+            <MudIconButton Icon="@Icons.Material.Outlined.Edit"
+                           Size="Size.Small" Color="Color.Default"
+                           Disabled="@Disabled" title="Edit details"
+                           OnClick="() => OnEdit.InvokeAsync(Deal)" />
+
+            @* A real bin, unlike anywhere else in the app: deals hard-delete. *@
+            <MudIconButton Icon="@Icons.Material.Outlined.Delete"
+                           Size="Size.Small" Color="Color.Error"
+                           Disabled="@Disabled" title="Delete deal"
+                           OnClick="() => OnDelete.InvokeAsync(Deal)" />
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DealRow Deal { get; set; } = default!;
+
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool IsFirst { get; set; }
+    [Parameter] public bool IsLast { get; set; }
+
+    [Parameter] public EventCallback<DealRow> OnEdit { get; set; }
+    [Parameter] public EventCallback<DealRow> OnEditComposition { get; set; }
+    [Parameter] public EventCallback<DealRow> OnDelete { get; set; }
+    [Parameter] public EventCallback<(DealRow Deal, bool Available)> OnAvailabilityChanged { get; set; }
+    [Parameter] public EventCallback<(DealRow Deal, bool Up)> OnMove { get; set; }
+}

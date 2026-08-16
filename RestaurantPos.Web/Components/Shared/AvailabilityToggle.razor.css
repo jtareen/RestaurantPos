@@ -1,0 +1,12 @@
+.avail {
+    display: inline-flex;
+    align-items: center;
+    /* Holds the row height steady when the switch swaps for the spinner. */
+    min-width: 6.5rem;
+    min-height: 2rem;
+}
+
+    .avail ::deep .mud-switch-label {
+        font-size: 0.75rem;
+        color: var(--mud-palette-text-secondary);
+    }

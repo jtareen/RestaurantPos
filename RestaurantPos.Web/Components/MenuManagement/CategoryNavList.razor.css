@@ -1,0 +1,131 @@
+.cat-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.cat-row {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding-right: 0.5rem;
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+    .cat-row:last-child {
+        border-bottom: none;
+    }
+
+    .cat-row:hover {
+        background: var(--mud-palette-action-default-hover);
+    }
+
+    .cat-row.is-selected {
+        box-shadow: inset 3px 0 0 0 var(--mud-palette-primary);
+        background: color-mix(in srgb, var(--mud-palette-primary) 6%, transparent);
+    }
+
+    .cat-row.is-hidden .cat-initial,
+    .cat-row.is-hidden .cat-name {
+        color: var(--mud-palette-text-secondary);
+    }
+
+.cat-main {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    /* Everything packs against the start of the row. A button is centred by default in most
+       resets, and the badge at the end must not push the name off the left edge. */
+    justify-content: flex-start;
+    gap: 0.625rem;
+    min-width: 0;
+    padding: 0.625rem 0.5rem 0.625rem 0.75rem;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+    .cat-main:disabled {
+        cursor: default;
+    }
+
+.cat-initial {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 0.5rem;
+    background: var(--mud-palette-background-gray);
+    font-size: 0.875rem;
+    font-weight: 700;
+}
+
+.cat-text {
+    display: flex;
+    flex-direction: column;
+    /* Each line sits at its own natural width against the left edge, rather than being
+       stretched to the column and inheriting whatever alignment is around. */
+    align-items: flex-start;
+    text-align: start;
+    min-width: 0;
+}
+
+.cat-name {
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Urdu sits under the English name at its own direction. Slightly larger because Nastaliq
+   forms lose their joins fast at small sizes. */
+.cat-urdu {
+    /* dir="rtl" makes this line's own start the right edge, so it is aligned explicitly to
+       keep the column flush left with the English name above it. */
+    text-align: left;
+    max-width: 100%;
+    font-size: 0.8125rem;
+    line-height: 1.6;
+    color: var(--mud-palette-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cat-meta {
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: var(--mud-palette-text-secondary);
+}
+
+.cat-actions {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 0.125rem;
+}
+
+@media (hover: hover) {
+    .cat-actions {
+        opacity: 0;
+        transition: opacity 120ms ease;
+    }
+
+    .cat-row:hover .cat-actions,
+    .cat-row.is-selected .cat-actions,
+    .cat-row:focus-within .cat-actions {
+        opacity: 1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .cat-actions {
+        transition: none;
+    }
+}

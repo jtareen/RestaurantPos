@@ -1,0 +1,12 @@
+﻿@* Small labelled pill for a fact about a row: "Default", "Unavailable", "In 2 deals".
+   StatusBadge stays as it is — that one answers active/inactive and nothing else, so it needs
+   no tone parameter and reads better at the call site for it. *@
+
+<span class="pill pill-@Tone.ToString().ToLowerInvariant()">@Text</span>
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+    [Parameter] public PillTone Tone { get; set; } = PillTone.Neutral;
+
+    public enum PillTone { Neutral, Info, Success, Warning, Danger }
+}
