@@ -1,0 +1,35 @@
+.thumb {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    border-radius: 0.5rem;
+    object-fit: cover;
+    background: var(--mud-palette-background-gray);
+    overflow: hidden;
+}
+
+.thumb-empty {
+    font-weight: 700;
+    color: var(--mud-palette-text-secondary);
+}
+
+.thumb-small {
+    width: 2.5rem;
+    height: 2.5rem;
+    font-size: 0.875rem;
+}
+
+.thumb-medium {
+    width: 4rem;
+    height: 4rem;
+    font-size: 1.25rem;
+}
+
+.thumb-large {
+    width: 100%;
+    /* Square, matching how the stored file was cropped. */
+    aspect-ratio: 1 / 1;
+    height: auto;
+    border-radius: 0.5rem;
+    font-size: 2rem;
+}

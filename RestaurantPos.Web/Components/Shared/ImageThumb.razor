@@ -1,0 +1,32 @@
+﻿@* Displays a stored image, or an initial tile when there isn't one. The empty state is the
+   common case — most items will never get a photo — so it is designed rather than left as a
+   broken-image icon. *@
+
+@using RestaurantPos.Web.Services.Media
+@inject ImageStorageService Images
+
+@if (Url is not null)
+{
+    <img class="thumb thumb-@Size.ToString().ToLowerInvariant()"
+         src="@Url" alt="@Name" loading="lazy" decoding="async" />
+}
+else
+{
+    <span class="thumb thumb-@Size.ToString().ToLowerInvariant() thumb-empty" aria-hidden="true">@Initial</span>
+}
+
+@code {
+    [Parameter] public string? Path { get; set; }
+
+    /// <summary>Alt text, and the source of the fallback letter.</summary>
+    [Parameter] public string Name { get; set; } = "";
+
+    [Parameter] public ThumbSize Size { get; set; } = ThumbSize.Small;
+
+    public enum ThumbSize { Small, Medium, Large }
+
+    private string? Url => Images.Url(Path);
+
+    private string Initial =>
+        string.IsNullOrWhiteSpace(Name) ? "?" : Name.Trim()[..1].ToUpperInvariant();
+}
