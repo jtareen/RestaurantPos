@@ -26,6 +26,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Folder Include="Components\Features\Orders\" />
     <Folder Include="wwwroot\fonts\" />
   </ItemGroup>
 

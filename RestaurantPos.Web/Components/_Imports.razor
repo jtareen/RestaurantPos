@@ -1,5 +1,7 @@
 ﻿@using System.Net.Http
 @using System.Net.Http.Json
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Authorization
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.AspNetCore.Components.Forms
 @using Microsoft.AspNetCore.Components.Routing
@@ -10,7 +12,18 @@
 @using RestaurantPos.Web
 @using RestaurantPos.Web.Components
 @using RestaurantPos.Web.Components.Layout
-@using RestaurantPos.Web.Components.Shared
+@using RestaurantPos.Web.Components.Common
+@using RestaurantPos.Web.Components.Common.Dialogs
+@using RestaurantPos.Web.Components.Common.Display
+@using RestaurantPos.Web.Components.Common.Forms
 @using MudBlazor
 @using RestaurantPos.Web.Services
+@using RestaurantPos.Web.Services.Common
+@using RestaurantPos.Web.Services.Menu
+@using RestaurantPos.Web.Services.Deals
+@using RestaurantPos.Web.Services.Tables
+@using RestaurantPos.Web.Services.Users
+@using RestaurantPos.Web.Services.Settings
+@using RestaurantPos.Web.Services.Media
+@using RestaurantPos.Web.Services.Orders
 @using RestaurantPos.Web.Components.Theme

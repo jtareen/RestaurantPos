@@ -11,7 +11,14 @@ using RestaurantPos.Data.Seeding;
 using RestaurantPos.Web.Components;
 using RestaurantPos.Web.Components.Account;
 using RestaurantPos.Web.Services;
+using RestaurantPos.Web.Services.Common;
+using RestaurantPos.Web.Services.Deals;
 using RestaurantPos.Web.Services.Media;
+using RestaurantPos.Web.Services.Menu;
+using RestaurantPos.Web.Services.Orders;
+using RestaurantPos.Web.Services.Settings;
+using RestaurantPos.Web.Services.Tables;
+using RestaurantPos.Web.Services.Users;
 
 var builder = WebApplication.CreateBuilder(args);
 
