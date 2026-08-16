@@ -86,6 +86,23 @@
 
     private List<Crumb> _crumbs = new() { new Crumb("Home") };
 
+    // Maps individual path segments (not whole paths) so the same table
+    // works at any depth, e.g. "menu" resolves the same way in both
+    // "/menu" and "/menu/deals".
+    private static readonly Dictionary<string, string> SegmentLabels = new()
+    {
+        ["orders"] = "Orders",
+        ["my-orders"] = "My orders",
+        ["tables"] = "Tables",
+        ["menu"] = "Menu",
+        ["menu-view"] = "Menu",
+        ["deals"] = "Deals",
+        ["users"] = "Users",
+        ["expenses"] = "Expenses",
+        ["dashboard"] = "Dashboard",
+        ["history"] = "History",
+    };
+
     protected override void OnInitialized()
     {
         Notifier.OrderPlaced += OnOrderPlaced;
@@ -138,30 +155,36 @@
             return new List<Crumb> { new Crumb("Home") };
         }
 
-        var label = path switch
-        {
-            "orders" => "Orders",
-            "my-orders" => "My orders",
-            "tables" => "Tables",
-            "menu" or "menu-view" => "Menu",
-            "users" => "Users",
-            "expenses" => "Expenses",
-            "dashboard" => "Dashboard",
-            "history" => "History",
-            _ => "Home"
-        };
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var crumbs = new List<Crumb> { new Crumb("Home", "/") };
+        var accumulated = "";
+        var matchedAny = false;
 
-        // Unknown routes fall back to Home, so don't render "Home / Home".
-        if (label == "Home")
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var segment = segments[i];
+            accumulated += "/" + segment;
+
+            if (!SegmentLabels.TryGetValue(segment, out var label))
+            {
+                // Unknown segment (e.g. a route param like an order id) -
+                // stop extending crumbs here rather than showing a raw slug.
+                break;
+            }
+
+            matchedAny = true;
+            var isLast = i == segments.Length - 1;
+            crumbs.Add(isLast ? new Crumb(label) : new Crumb(label, accumulated));
+        }
+
+        // No recognized segments at all - fall back to Home only, same as
+        // the old behavior for unknown routes.
+        if (!matchedAny)
         {
             return new List<Crumb> { new Crumb("Home") };
         }
 
-        return new List<Crumb>
-        {
-            new Crumb("Home", "/"),
-            new Crumb(label)
-        };
+        return crumbs;
     }
 
     private static string Initial(string? name) =>

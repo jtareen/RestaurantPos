@@ -5,6 +5,11 @@
     gap: 0;
 }
 
+    /* For rows where a stacked pair would otherwise set the row height. */
+    .reorder.is-horizontal {
+        flex-direction: row;
+    }
+
     .reorder ::deep .mud-icon-button {
         padding: 2px;
     }
