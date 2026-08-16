@@ -1,0 +1,513 @@
+﻿@page "/settings"
+@using System.ComponentModel.DataAnnotations
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@using RestaurantPos.Data.Enums
+@using RestaurantPos.Web.Services
+@using RestaurantPos.Web.Services.Media
+@using RestaurantPos.Web.Components.Shared
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject SettingsQueryService SettingsQuery
+@inject SettingsAdminService SettingsAdmin
+@inject ISnackbar Snackbar
+@inject ILogger<Settings> Logger
+
+@if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (_settings is null)
+{
+    <EmptyState Icon="@Icons.Material.Outlined.ErrorOutline"
+                Title="Settings row missing"
+                Description="The restaurant settings row is seeded at installation. Reseed the database, then reload this page." />
+}
+else
+{
+    <div class="set-layout">
+
+        @* ---------------- receipt header ---------------- *@
+
+        <div class="set-column">
+            <TablePanel Title="Receipt details" Subtitle="@IdentitySubtitle">
+
+                <Actions>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.Save"
+                               Disabled="@_savingIdentity"
+                               OnClick="SaveIdentityAsync">
+                        @(_savingIdentity ? "Saving" : "Save details")
+                    </MudButton>
+                </Actions>
+
+                <ChildContent>
+                    <div class="set-body">
+                        @if (_identityCtx is not null)
+                        {
+                            <EditForm EditContext="_identityCtx" OnValidSubmit="SaveIdentityAsync">
+                                <DataAnnotationsValidator />
+
+                                <FormInput Label="Restaurant name" Required="true" Disabled="@_savingIdentity"
+                                           Placeholder="e.g. Mubarak Hotel &amp; Restaurant"
+                                           @bind-Value="_identity.RestaurantName"
+                                           For="@(() => _identity.RestaurantName)" />
+
+                                <FormInput Label="Phone" Disabled="@_savingIdentity"
+                                           Placeholder="e.g. 081 2820000" InputMode="tel"
+                                           @bind-Value="_identity.Phone"
+                                           For="@(() => _identity.Phone)" />
+
+                                <FormTextArea Label="Address" Disabled="@_savingIdentity"
+                                              Placeholder="Printed under the name on every receipt"
+                                              Rows="2" MaxLength="300"
+                                              @bind-Value="_identity.Address"
+                                              For="@(() => _identity.Address)" />
+
+                                <ImageUploadField Label="Logo" Profile="ImageProfile.Brand"
+                                                  Name="@_identity.RestaurantName"
+                                                  Disabled="@_savingIdentity"
+                                                  Hint="Kept at its own shape rather than cropped square. Thermal printers get a monochrome version rendered at print time, so plain, high-contrast artwork prints best."
+                                                  @bind-Value="_identity.LogoPath" />
+
+                                <EnterSubmit />
+                            </EditForm>
+                        }
+
+                        @* These four are read live off this row at print time rather than copied
+                           onto each order, so a corrected phone number fixes every reprint —
+                           including bills from last month. *@
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="set-note">
+                            Changes here apply to every receipt, including reprints of past bills.
+                        </MudAlert>
+                    </div>
+                </ChildContent>
+            </TablePanel>
+        </div>
+
+        @* ---------------- charges ---------------- *@
+
+        <div class="set-column">
+            <TablePanel Title="Charges" Subtitle="@ChargesSubtitle">
+
+                <Actions>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.Save"
+                               Disabled="@_savingCharges"
+                               OnClick="SaveChargesAsync">
+                        @(_savingCharges ? "Saving" : "Save charges")
+                    </MudButton>
+                </Actions>
+
+                <ChildContent>
+                    <div class="set-body">
+                        @if (_chargesCtx is not null)
+                        {
+                            <EditForm EditContext="_chargesCtx" OnValidSubmit="SaveChargesAsync">
+                                <DataAnnotationsValidator />
+
+                                <p class="set-group-title">Service charge</p>
+
+                                <FormSelect T="ChargeType" Label="How it's charged" Disabled="@_savingCharges"
+                                            @bind-Value="_charges.ServiceChargeType"
+                                            For="@(() => _charges.ServiceChargeType)">
+                                    <option value="@ChargeType.None">Not charged</option>
+                                    <option value="@ChargeType.Percent">Percentage of the bill</option>
+                                    <option value="@ChargeType.Amount">Fixed amount per bill</option>
+                                </FormSelect>
+
+                                @* One input for both shapes: the label and hint change with the
+                                   type, and only one of the two columns is ever written. *@
+                                @if (_charges.ServiceChargeType != ChargeType.None)
+                                {
+                                    <FormInput Label="@ValueLabel(_charges.ServiceChargeType)"
+                                               Required="true" Disabled="@_savingCharges"
+                                               Placeholder="@ValuePlaceholder(_charges.ServiceChargeType)"
+                                               InputMode="decimal" MaxLength="10"
+                                               @bind-Value="_charges.ServiceChargeValue"
+                                               For="@(() => _charges.ServiceChargeValue)" />
+                                }
+
+                                <p class="set-group-title">Tax</p>
+
+                                <FormSelect T="ChargeType" Label="How it's charged" Disabled="@_savingCharges"
+                                            @bind-Value="_charges.TaxType"
+                                            For="@(() => _charges.TaxType)">
+                                    <option value="@ChargeType.None">Not charged</option>
+                                    <option value="@ChargeType.Percent">Percentage of the bill</option>
+                                    <option value="@ChargeType.Amount">Fixed amount per bill</option>
+                                </FormSelect>
+
+                                @if (_charges.TaxType != ChargeType.None)
+                                {
+                                    <FormInput Label="@ValueLabel(_charges.TaxType)"
+                                               Required="true" Disabled="@_savingCharges"
+                                               Placeholder="@ValuePlaceholder(_charges.TaxType)"
+                                               InputMode="decimal" MaxLength="10"
+                                               @bind-Value="_charges.TaxValue"
+                                               For="@(() => _charges.TaxValue)" />
+                                }
+
+                                <EnterSubmit />
+                            </EditForm>
+                        }
+
+                        @* A percentage is hard to feel. Showing it against a round bill turns
+                           "16%" into a number the owner can check against what they expect. *@
+                        <div class="set-preview">
+                            <p class="set-group-title">On a @(Money.Format(PreviewSubtotalPaisa)) bill</p>
+
+                            <div class="set-preview-row">
+                                <span>Items</span>
+                                <span>@Money.Format(PreviewSubtotalPaisa)</span>
+                            </div>
+
+                            @if (_charges.ServiceChargeType != ChargeType.None)
+                            {
+                                <div class="set-preview-row">
+                                    <span>Service charge</span>
+                                    <span>@Money.Format(PreviewServicePaisa)</span>
+                                </div>
+                            }
+
+                            @if (_charges.TaxType != ChargeType.None)
+                            {
+                                <div class="set-preview-row">
+                                    <span>Tax</span>
+                                    <span>@Money.Format(PreviewTaxPaisa)</span>
+                                </div>
+                            }
+
+                            <div class="set-preview-row set-preview-total">
+                                <span>Total</span>
+                                <span>@Money.Format(PreviewTotalPaisa)</span>
+                            </div>
+                        </div>
+
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="set-note">
+                            Charges are copied onto each order as it's created, so this affects
+                            new orders only. Bills already open or closed keep what they were
+                            charged.
+                        </MudAlert>
+                    </div>
+                </ChildContent>
+            </TablePanel>
+        </div>
+    </div>
+}
+
+@code {
+    private RestaurantSettingsRow? _settings;
+    private bool _loading = true;
+    private bool _savingIdentity, _savingCharges;
+
+    private IdentityModel _identity = new();
+    private ChargesModel _charges = new();
+
+    private EditContext? _identityCtx;
+    private EditContext? _chargesCtx;
+    private ValidationMessageStore? _identityErrors;
+    private ValidationMessageStore? _chargesErrors;
+
+    /// <summary>Round number for the worked example. Rs 1,000 in paisa.</summary>
+    private const int PreviewSubtotalPaisa = 100_000;
+
+    // ---- derived ----
+
+    private string IdentitySubtitle => "Printed at the top of every receipt";
+
+    private string ChargesSubtitle =>
+        _settings?.UpdatedAtUtc is { } updated
+            ? $"Last changed {updated.ToLocalTime():d MMM yyyy}"
+            : "Applied to new orders";
+
+    private int PreviewServicePaisa => ChargeOn(
+        PreviewSubtotalPaisa, _charges.ServiceChargeType, _charges.ServiceChargeValue);
+
+    private int PreviewTaxPaisa => ChargeOn(
+        PreviewSubtotalPaisa, _charges.TaxType, _charges.TaxValue);
+
+    private int PreviewTotalPaisa => PreviewSubtotalPaisa + PreviewServicePaisa + PreviewTaxPaisa;
+
+    // Both charges are worked out on the items total here. Whether tax should instead apply to
+    // the items plus service charge is an ordering rule the order module will settle; when it
+    // does, this preview has to follow it or it starts lying.
+    private static int ChargeOn(int subtotalPaisa, ChargeType type, string raw) => type switch
+    {
+        ChargeType.Percent when TryParseRate(raw, out var rate) =>
+            (int)Math.Round(subtotalPaisa * rate / 100m, MidpointRounding.AwayFromZero),
+        ChargeType.Amount when Money.TryParseRupees(raw, out var paisa) => paisa,
+        _ => 0
+    };
+
+    private static string ValueLabel(ChargeType type) =>
+        type == ChargeType.Percent ? "Percentage" : "Amount";
+
+    private static string ValuePlaceholder(ChargeType type) =>
+        type == ChargeType.Percent ? "e.g. 10" : "e.g. 150";
+
+    private static bool TryParseRate(string? raw, out decimal rate) =>
+        decimal.TryParse((raw ?? "").Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out rate);
+
+    // ---- load ----
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+
+        try
+        {
+            _settings = await SettingsQuery.GetAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load restaurant settings");
+            Snackbar.Add("Couldn't load settings. Try again.", Severity.Error);
+            _settings = null;
+        }
+        finally
+        {
+            _loading = false;
+        }
+
+        if (_settings is null) return;
+
+        _identity = new IdentityModel
+        {
+            RestaurantName = _settings.RestaurantName,
+            Address = _settings.Address ?? "",
+            Phone = _settings.Phone ?? "",
+            LogoPath = _settings.LogoPath
+        };
+
+        _charges = new ChargesModel
+        {
+            ServiceChargeType = _settings.ServiceChargeType,
+            ServiceChargeValue = ValueFor(
+                _settings.ServiceChargeType, _settings.ServiceChargeRate, _settings.ServiceChargeAmountPaisa),
+            TaxType = _settings.TaxType,
+            TaxValue = ValueFor(_settings.TaxType, _settings.TaxRate, _settings.TaxAmountPaisa)
+        };
+
+        _identityCtx = StartForm(_identity, store => _identityErrors = store);
+        _chargesCtx = StartForm(_charges, store => _chargesErrors = store);
+    }
+
+    /// <summary>Whichever of the two columns the type says is in use, as the text the box shows.</summary>
+    private static string ValueFor(ChargeType type, decimal? rate, int? amountPaisa) => type switch
+    {
+        ChargeType.Percent => rate?.ToString("0.##", CultureInfo.InvariantCulture) ?? "",
+        ChargeType.Amount => amountPaisa is { } paisa ? Money.ToEditString(paisa) : "",
+        _ => ""
+    };
+
+    private EditContext StartForm(object model, Action<ValidationMessageStore> capture)
+    {
+        var ctx = new EditContext(model);
+        var store = new ValidationMessageStore(ctx);
+
+        capture(store);
+
+        // Server errors are only true for the values that produced them.
+        ctx.OnValidationRequested += (_, _) => store.Clear();
+        ctx.OnFieldChanged += (_, e) => store.Clear(e.FieldIdentifier);
+
+        return ctx;
+    }
+
+    // ---- save ----
+
+    private async Task SaveIdentityAsync()
+    {
+        if (_savingIdentity || _identityCtx is null || !_identityCtx.Validate()) return;
+
+        _savingIdentity = true;
+
+        try
+        {
+            var result = await SettingsAdmin.UpdateIdentityAsync(
+                _identity.RestaurantName, _identity.Address, _identity.Phone, _identity.LogoPath);
+
+            if (!result.Succeeded)
+            {
+                ApplyServerErrors(_identityCtx, _identityErrors, result, IdentityFieldMap);
+                return;
+            }
+
+            Snackbar.Add("Receipt details saved", Severity.Success);
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save receipt details");
+            Snackbar.Add("Couldn't save those details. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _savingIdentity = false;
+        }
+    }
+
+    private async Task SaveChargesAsync()
+    {
+        if (_savingCharges || _chargesCtx is null || !_chargesCtx.Validate()) return;
+
+        _savingCharges = true;
+
+        try
+        {
+            // The service nulls whichever column the type does not use, so a switch from percent
+            // to amount cannot leave the old rate behind and trip the check constraint.
+            var result = await SettingsAdmin.UpdateChargesAsync(
+                _charges.ServiceChargeType,
+                RateOrNull(_charges.ServiceChargeType, _charges.ServiceChargeValue),
+                AmountOrNull(_charges.ServiceChargeType, _charges.ServiceChargeValue),
+                _charges.TaxType,
+                RateOrNull(_charges.TaxType, _charges.TaxValue),
+                AmountOrNull(_charges.TaxType, _charges.TaxValue));
+
+            if (!result.Succeeded)
+            {
+                ApplyServerErrors(_chargesCtx, _chargesErrors, result, ChargesFieldMap);
+                return;
+            }
+
+            Snackbar.Add("Charges saved", Severity.Success);
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save charges");
+            Snackbar.Add("Couldn't save those charges. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _savingCharges = false;
+        }
+    }
+
+    private static decimal? RateOrNull(ChargeType type, string raw) =>
+        type == ChargeType.Percent && TryParseRate(raw, out var rate) ? rate : null;
+
+    private static int? AmountOrNull(ChargeType type, string raw) =>
+        type == ChargeType.Amount && Money.TryParseRupees(raw, out var paisa) ? paisa : null;
+
+    private void ApplyServerErrors(
+        EditContext ctx,
+        ValidationMessageStore? store,
+        OperationResult result,
+        IReadOnlyDictionary<string, string> fieldMap)
+    {
+        foreach (var error in result.Errors)
+        {
+            if (store is not null && fieldMap.TryGetValue(error.Code, out var field))
+            {
+                store.Add(new FieldIdentifier(ctx.Model, field), error.Description);
+                continue;
+            }
+
+            Snackbar.Add(error.Description, Severity.Error);
+        }
+
+        ctx.NotifyValidationStateChanged();
+    }
+
+    private static readonly Dictionary<string, string> IdentityFieldMap = new()
+    {
+        ["NameRequired"] = nameof(IdentityModel.RestaurantName),
+        ["AddressTooLong"] = nameof(IdentityModel.Address),
+        ["PhoneTooLong"] = nameof(IdentityModel.Phone),
+        ["InvalidImage"] = nameof(IdentityModel.LogoPath)
+    };
+
+    private static readonly Dictionary<string, string> ChargesFieldMap = new()
+    {
+        ["ServiceChargeRateRequired"] = nameof(ChargesModel.ServiceChargeValue),
+        ["ServiceChargeAmountRequired"] = nameof(ChargesModel.ServiceChargeValue),
+        ["TaxRateRequired"] = nameof(ChargesModel.TaxValue),
+        ["TaxAmountRequired"] = nameof(ChargesModel.TaxValue)
+    };
+
+    // ---- form models ----
+
+    public sealed class IdentityModel
+    {
+        [Required(ErrorMessage = "Enter the restaurant's name.")]
+        [StringLength(120, ErrorMessage = "Name is too long.")]
+        public string RestaurantName { get; set; } = "";
+
+        [StringLength(300, ErrorMessage = "Address is too long.")]
+        public string Address { get; set; } = "";
+
+        [StringLength(30, ErrorMessage = "Phone is too long.")]
+        public string Phone { get; set; } = "";
+
+        /// <summary>Stored image key, set by the upload field. Nothing here is user-typed.</summary>
+        public string? LogoPath { get; set; }
+    }
+
+    public sealed class ChargesModel : IValidatableObject
+    {
+        public ChargeType ServiceChargeType { get; set; } = ChargeType.None;
+
+        /// <summary>
+        /// Holds a percentage or a rupee amount depending on the type beside it. One box rather
+        /// than two, because only one of them can ever be in play.
+        /// </summary>
+        public string ServiceChargeValue { get; set; } = "";
+
+        public ChargeType TaxType { get; set; } = ChargeType.None;
+
+        public string TaxValue { get; set; } = "";
+
+        // Rules live here rather than in attributes because these boxes disappear when the type
+        // is None. A [Required] on a field that is not on screen fails validation with nothing
+        // to show for it, and the save button just stops working.
+        public IEnumerable<ValidationResult> Validate(ValidationContext context)
+        {
+            foreach (var result in Check(ServiceChargeType, ServiceChargeValue, nameof(ServiceChargeValue)))
+            {
+                yield return result;
+            }
+
+            foreach (var result in Check(TaxType, TaxValue, nameof(TaxValue)))
+            {
+                yield return result;
+            }
+        }
+
+        private static IEnumerable<ValidationResult> Check(ChargeType type, string raw, string field)
+        {
+            if (type == ChargeType.None) yield break;
+
+            var value = (raw ?? "").Trim();
+
+            if (value.Length == 0)
+            {
+                yield return new ValidationResult(
+                    type == ChargeType.Percent ? "Enter a percentage." : "Enter an amount.", [field]);
+                yield break;
+            }
+
+            if (!decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
+            {
+                yield return new ValidationResult("Numbers only.", [field]);
+                yield break;
+            }
+
+            if (parsed < 0)
+            {
+                yield return new ValidationResult("Must be zero or more.", [field]);
+                yield break;
+            }
+
+            // ck_rates_range says the same thing at the database level.
+            if (type == ChargeType.Percent && parsed > 100)
+            {
+                yield return new ValidationResult("A percentage can't be above 100.", [field]);
+            }
+        }
+    }
+}

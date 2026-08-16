@@ -1,0 +1,161 @@
+﻿using Microsoft.EntityFrameworkCore;
+using RestaurantPos.Data;
+using RestaurantPos.Data.Entities;
+using RestaurantPos.Data.Enums;
+using RestaurantPos.Web.Services.Media;
+
+namespace RestaurantPos.Web.Services;
+
+/// <summary>
+/// Writes to the single settings row. Two operations rather than one, because the halves behave
+/// differently: identity is not snapshotted and so rewrites every reprint including old bills,
+/// while charges are snapshotted and so only reach future orders.
+/// </summary>
+public sealed class SettingsAdminService(IDbContextFactory<AppDbContext> factory)
+{
+    /// <summary>
+    /// Receipt header. Changing the phone number updates every reprint, past bills included —
+    /// intended, since a reprint should carry current contact details.
+    /// </summary>
+    public async Task<OperationResult> UpdateIdentityAsync(
+        string restaurantName,
+        string? address,
+        string? phone,
+        string? logoPath,
+        CancellationToken ct = default)
+    {
+        var name = (restaurantName ?? "").Trim();
+        var trimmedAddress = Clean(address);
+        var trimmedPhone = Clean(phone);
+        var logo = Clean(logoPath);
+
+        if (name.Length == 0)
+        {
+            return OperationResult.Fail("NameRequired", "Enter the restaurant's name.");
+        }
+
+        if (name.Length > 120)
+        {
+            return OperationResult.Fail("NameRequired", "Name must be 120 characters or fewer.");
+        }
+
+        if (trimmedAddress is { Length: > 300 })
+        {
+            return OperationResult.Fail("AddressTooLong", "Address must be 300 characters or fewer.");
+        }
+
+        if (trimmedPhone is { Length: > 30 })
+        {
+            return OperationResult.Fail("PhoneTooLong", "Phone must be 30 characters or fewer.");
+        }
+
+        // The key round-trips through the browser like any other form value.
+        if (logo is not null && !ImageStorageService.IsValidKey(logo))
+        {
+            return OperationResult.Fail("InvalidImage", "That logo reference isn't valid. Upload it again.");
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var settings = await LoadAsync(db, ct);
+        if (settings is null) return Missing;
+
+        settings.RestaurantName = name;
+        settings.Address = trimmedAddress;
+        settings.Phone = trimmedPhone;
+        // Reference only. The previous file is left for MediaCleanupService.
+        settings.LogoPath = logo;
+        settings.UpdatedAtUtc = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+
+        return OperationResult.Success;
+    }
+
+    /// <summary>
+    /// Service charge and tax. Affects future orders only — live and completed orders keep the
+    /// values they snapshotted.
+    /// </summary>
+    public async Task<OperationResult> UpdateChargesAsync(
+        ChargeType serviceChargeType,
+        decimal? serviceChargeRate,
+        int? serviceChargeAmountPaisa,
+        ChargeType taxType,
+        decimal? taxRate,
+        int? taxAmountPaisa,
+        CancellationToken ct = default)
+    {
+        var service = Normalise(serviceChargeType, serviceChargeRate, serviceChargeAmountPaisa, "ServiceCharge");
+        if (service.Error is not null) return service.Error;
+
+        var tax = Normalise(taxType, taxRate, taxAmountPaisa, "Tax");
+        if (tax.Error is not null) return tax.Error;
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var settings = await LoadAsync(db, ct);
+        if (settings is null) return Missing;
+
+        settings.ServiceChargeType = serviceChargeType;
+        settings.ServiceChargeRate = service.Rate;
+        settings.ServiceChargeAmountPaisa = service.AmountPaisa;
+
+        settings.TaxType = taxType;
+        settings.TaxRate = tax.Rate;
+        settings.TaxAmountPaisa = tax.AmountPaisa;
+
+        settings.UpdatedAtUtc = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+
+        return OperationResult.Success;
+    }
+
+    // ---- helpers ----
+
+    private static OperationResult Missing =>
+        OperationResult.Fail("SettingsMissing", "The settings row is missing. Reseed the database.");
+
+    private static string? Clean(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static Task<RestaurantSettings?> LoadAsync(AppDbContext db, CancellationToken ct) =>
+        db.Set<RestaurantSettings>().FirstOrDefaultAsync(s => s.Id == 1, ct);
+
+    private readonly record struct ChargeShape(decimal? Rate, int? AmountPaisa, OperationResult? Error);
+
+    /// <summary>
+    /// Forces the pair into the shape ck_service_charge_shape and ck_tax_shape demand: exactly
+    /// one column populated for percent and amount, both null for none.
+    ///
+    /// Returning the nulls rather than trusting the caller is the point. Switching from percent
+    /// to amount while the old rate is still in the row is a check-constraint violation, and the
+    /// page cannot be relied on to clear a field the user never saw.
+    /// </summary>
+    private static ChargeShape Normalise(ChargeType type, decimal? rate, int? amountPaisa, string prefix) =>
+        type switch
+        {
+            ChargeType.Percent when rate is null =>
+                new ChargeShape(null, null, OperationResult.Fail($"{prefix}RateRequired", "Enter a percentage.")),
+
+            ChargeType.Percent when rate < 0 || rate > 100 =>
+                new ChargeShape(null, null, OperationResult.Fail($"{prefix}RateRequired", "Percentage must be between 0 and 100.")),
+
+            // Rounded rather than rejected: the column is decimal(5,2), and someone typing 12.345
+            // means 12.35 — not an error worth showing.
+            ChargeType.Percent =>
+                new ChargeShape(Math.Round(rate!.Value, 2, MidpointRounding.AwayFromZero), null, null),
+
+            ChargeType.Amount when amountPaisa is null =>
+                new ChargeShape(null, null, OperationResult.Fail($"{prefix}AmountRequired", "Enter an amount.")),
+
+            ChargeType.Amount when amountPaisa < 0 =>
+                new ChargeShape(null, null, OperationResult.Fail($"{prefix}AmountRequired", "Amount must be zero or more.")),
+
+            ChargeType.Amount =>
+                new ChargeShape(null, amountPaisa, null),
+
+            // None: both columns cleared.
+            _ => new ChargeShape(null, null, null)
+        };
+}

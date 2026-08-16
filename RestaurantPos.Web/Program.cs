@@ -27,12 +27,25 @@ builder.Services.AddScoped<CurrentUser>();
 builder.Services.AddScoped<AuthenticationStateProvider,
     IdentityRevalidatingAuthenticationStateProvider>();
 
-// users services
+// Media Management Services
+builder.Services.Configure<ImageOptions>(builder.Configuration.GetSection("Images"));
+builder.Services.AddSingleton<ImageStorageService>();
+// One source per place image keys are stored. The company settings page will need its own,
+// or the first sweep after the logo is uploaded deletes the logo.
+builder.Services.AddScoped<IImageReferenceSource, MenuImageReferenceSource>();
+builder.Services.AddScoped<MediaCleanupService>();
+
+// Users services
 builder.Services.AddScoped<UserAdminService>();
 builder.Services.AddScoped<UserSearchService>();
 
-
 builder.Services.AddSingleton<OrderNotifier>();
+
+// Settings Services
+builder.Services.AddScoped<SettingsQueryService>();
+builder.Services.AddScoped<SettingsAdminService>();
+// Without this, the first media sweep after a logo is uploaded deletes the logo.
+builder.Services.AddScoped<IImageReferenceSource, SettingsImageReferenceSource>();
 
 // Table Management Services
 builder.Services.AddScoped<AreaQueryService>();
@@ -53,13 +66,6 @@ builder.Services.AddScoped<DealAdminService>();
 // New: only used to pick delete-confirmation wording. Swap when customer_order exists.
 builder.Services.AddScoped<IOrderHistoryProbe, NoOrderHistoryProbe>();
 
-// Media Management Services
-builder.Services.Configure<ImageOptions>(builder.Configuration.GetSection("Images"));
-builder.Services.AddSingleton<ImageStorageService>();
-// One source per place image keys are stored. The company settings page will need its own,
-// or the first sweep after the logo is uploaded deletes the logo.
-builder.Services.AddScoped<IImageReferenceSource, MenuImageReferenceSource>();
-builder.Services.AddScoped<MediaCleanupService>();
 
 builder.Services.AddAuthentication(options =>
 {
