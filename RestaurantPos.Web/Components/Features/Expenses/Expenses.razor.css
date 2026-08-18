@@ -1,0 +1,29 @@
+.notes-cell {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* SearchBox, MudSelect and MudDatePicker all render at width:100% internally, which
+   the Style="min-width:..." param doesn't override (it appends rather than replaces).
+   Wrapping each in a sized container keeps them from stretching to fill the row.
+   !important because the Toolbar slot appears to apply its own flex-grow to direct
+   children regardless of what we set here. */
+.expenses-search {
+    flex: 1 1 240px !important;
+    max-width: 320px !important;
+    min-width: 200px !important;
+}
+
+.expenses-filter {
+    flex: 0 1 170px !important;
+    max-width: 200px !important;
+    min-width: 140px !important;
+}
+
+.expenses-date {
+    flex: 0 1 150px !important;
+    max-width: 170px !important;
+    min-width: 130px !important;
+}

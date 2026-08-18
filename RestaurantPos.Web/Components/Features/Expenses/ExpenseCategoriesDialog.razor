@@ -1,0 +1,313 @@
+﻿@using RestaurantPos.Web.Services.Expenses
+@inject ExpenseAdminService Admin
+@inject ExpenseQueryService Query
+@inject ISnackbar Snackbar
+@inject ILogger<ExpenseCategoriesDialog> Logger
+
+@* A management list rather than a single-save form, so it follows AccountDialog's
+   HideActions="true" pattern: every row and the add-form below post their own change
+   immediately, there's no single "Save" for the dialog as a whole. *@
+
+<AppDialog Visible="@Visible" VisibleChanged="@VisibleChanged"
+           Title="Expense categories"
+           Subtitle="Owner-managed. English only — these never print on a receipt."
+           ShowCloseButton="true"
+           HideActions="true"
+           MaxWidth="MaxWidth.Small">
+
+    <div class="field">
+        <label for="cat-new-name">New category</label>
+        <div class="btn-row">
+            <input class="input" id="cat-new-name" placeholder="e.g. Utilities"
+                   value="@_newName"
+                   disabled="@_busy"
+                   @oninput="@(e => _newName = e.Value?.ToString() ?? "")" />
+            <button type="button" class="btn-solid btn-solid--auto" disabled="@_busy" @onclick="AddAsync">
+                Add
+            </button>
+        </div>
+        @if (_newNameError is not null)
+        {
+            <p class="validation-message" role="alert">@_newNameError</p>
+        }
+    </div>
+
+    <hr />
+
+    @if (_loading)
+    {
+        <p class="field-hint">Loading categories…</p>
+    }
+    else if (_categories.Count == 0)
+    {
+        <p class="field-hint">No categories yet — add one above.</p>
+    }
+    else
+    {
+        @foreach (var c in _categories)
+        {
+            <div class="category-row" @key="c.Id">
+                @if (_editingId == c.Id)
+                {
+                    <input class="input" value="@_editingName"
+                           disabled="@_busy"
+                           @oninput="@(e => _editingName = e.Value?.ToString() ?? "")" />
+
+                    @if (c.ExpenseCount > 0)
+                    {
+                        <p class="field-hint">
+                            Renaming relabels all @c.ExpenseCount past expense@(c.ExpenseCount == 1 ? "" : "s")
+                            in every report, including closed periods.
+                        </p>
+                    }
+
+                    @if (_editError is not null)
+                    {
+                        <p class="validation-message" role="alert">@_editError</p>
+                    }
+
+                    <div class="btn-row btn-row-end">
+                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="@_busy"
+                                   OnClick="CancelEdit">Cancel</MudButton>
+                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary"
+                                   Disabled="@_busy" OnClick="@(() => SaveRenameAsync(c))">Save</MudButton>
+                    </div>
+                }
+                else
+                {
+                    <div class="category-row-main">
+                        <span class="category-name @(c.IsActive ? "" : "state-inactive")">@c.Name</span>
+                        <span class="field-hint">@c.ExpenseCount used</span>
+                    </div>
+
+                    @if (_confirmDeleteId == c.Id)
+                    {
+                        <p class="validation-message" role="alert">
+                            Delete "@c.Name" permanently? This can't be undone.
+                        </p>
+                        <div class="btn-row btn-row-end">
+                            <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="@_busy"
+                                       OnClick="@(() => _confirmDeleteId = null)">Cancel</MudButton>
+                            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Error"
+                                       Disabled="@_busy" OnClick="@(() => DeleteAsync(c))">Confirm delete</MudButton>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="btn-row btn-row-end">
+                            <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small"
+                                           Disabled="@_busy" title="Rename"
+                                           OnClick="@(() => StartEdit(c))" />
+                            <MudButton Size="Size.Small" Variant="Variant.Text"
+                                       Color="@(c.IsActive ? Color.Error : Color.Success)"
+                                       Disabled="@_busy"
+                                       OnClick="@(() => ToggleActiveAsync(c))">
+                                @(c.IsActive ? "Deactivate" : "Activate")
+                            </MudButton>
+                            @if (c.ExpenseCount == 0)
+                            {
+                                <MudIconButton Icon="@Icons.Material.Outlined.DeleteOutline" Size="Size.Small"
+                                               Color="Color.Error" Disabled="@_busy" title="Delete"
+                                               OnClick="@(() => _confirmDeleteId = c.Id)" />
+                            }
+                        </div>
+                    }
+                }
+            </div>
+        }
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    /// <summary>Fires after any add/rename/activate/delete so the parent can refresh
+    /// its active-category dropdown and re-run its current table search.</summary>
+    [Parameter] public EventCallback OnCategoriesChanged { get; set; }
+
+    private List<ExpenseCategoryListItem> _categories = new();
+    private bool _loading;
+    private bool _busy;
+
+    private string _newName = "";
+    private string? _newNameError;
+
+    private int? _editingId;
+    private string _editingName = "";
+    private string? _editError;
+
+    private int? _confirmDeleteId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Visible && _categories.Count == 0 && !_loading)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        try
+        {
+            _categories = await Query.GetAllCategoriesAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load expense categories");
+            Snackbar.Add("Couldn't load categories. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task AddAsync()
+    {
+        if (_busy) return;
+
+        var name = _newName.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            _newNameError = "Enter a name.";
+            return;
+        }
+
+        _busy = true;
+        _newNameError = null;
+
+        try
+        {
+            var nextSort = _categories.Count == 0 ? 0 : _categories.Max(c => c.SortOrder) + 1;
+            var result = await Admin.CreateCategoryAsync(name, nextSort, CancellationToken.None);
+
+            if (!result.Succeeded)
+            {
+                _newNameError = result.ErrorMessage;
+                return;
+            }
+
+            _newName = "";
+            await LoadAsync();
+            await NotifyChangedAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void StartEdit(ExpenseCategoryListItem c)
+    {
+        _confirmDeleteId = null;
+        _editingId = c.Id;
+        _editingName = c.Name;
+        _editError = null;
+    }
+
+    private void CancelEdit()
+    {
+        _editingId = null;
+        _editError = null;
+    }
+
+    private async Task SaveRenameAsync(ExpenseCategoryListItem c)
+    {
+        if (_busy) return;
+
+        var name = _editingName.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            _editError = "Enter a name.";
+            return;
+        }
+
+        _busy = true;
+        _editError = null;
+
+        try
+        {
+            var result = await Admin.UpdateCategoryAsync(c.Id, name, c.SortOrder, CancellationToken.None);
+
+            if (!result.Succeeded)
+            {
+                _editError = result.ErrorMessage;
+                return;
+            }
+
+            _editingId = null;
+            await LoadAsync();
+            await NotifyChangedAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ToggleActiveAsync(ExpenseCategoryListItem c)
+    {
+        if (_busy) return;
+
+        _busy = true;
+
+        try
+        {
+            var result = await Admin.SetCategoryActiveAsync(c.Id, !c.IsActive, CancellationToken.None);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.ErrorMessage ?? "Couldn't update that category.", Severity.Error);
+                return;
+            }
+
+            await LoadAsync();
+            await NotifyChangedAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteAsync(ExpenseCategoryListItem c)
+    {
+        if (_busy) return;
+
+        _busy = true;
+
+        try
+        {
+            var result = await Admin.DeleteCategoryAsync(c.Id, CancellationToken.None);
+
+            if (!result.Succeeded)
+            {
+                // Most likely raced with a new expense that just started using it —
+                // surface the real reason rather than failing silently.
+                Snackbar.Add(result.ErrorMessage ?? "Couldn't delete that category.", Severity.Error);
+                await LoadAsync();
+                return;
+            }
+
+            Snackbar.Add($"{c.Name} deleted", Severity.Success);
+            _confirmDeleteId = null;
+            await LoadAsync();
+            await NotifyChangedAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task NotifyChangedAsync()
+    {
+        if (OnCategoriesChanged.HasDelegate)
+        {
+            await OnCategoriesChanged.InvokeAsync();
+        }
+    }
+}
