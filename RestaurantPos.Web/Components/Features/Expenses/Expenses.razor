@@ -1,0 +1,570 @@
+@page "/expenses"
+@using RestaurantPos.Data.Enums
+@using RestaurantPos.Web.Services.Expenses
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject ExpenseAdminService Admin
+@inject ExpenseQueryService Query
+@inject CurrentUser CurrentUser
+@inject ISnackbar Snackbar
+@inject ILogger<Expenses> Logger
+
+<TablePanel Title="Expenses" Subtitle="@SubtitleText">
+
+    <Actions>
+        <MudButton Variant="Variant.Text" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Category"
+                   Disabled="@_busy"
+                   OnClick="OpenCategories">Categories</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Add"
+                   Disabled="@_busy"
+                   OnClick="OpenCreate">Add expense</MudButton>
+    </Actions>
+
+    <Toolbar>
+        <div class="expenses-search">
+            <SearchBox @bind-Value="_search"
+                       Placeholder="Search vendor, notes or category"
+                       OnSearch="OnSearchAsync" />
+        </div>
+
+        <div class="expenses-filter">
+            <MudSelect T="int?" @bind-Value="_categoryFilter" @bind-Value:after="ReloadAsync"
+                       Label="Category" Dense="true" Clearable="true" Margin="Margin.Dense">
+                @foreach (var c in _categories)
+                {
+                    <MudSelectItem T="int?" Value="@c.Id">@c.Name</MudSelectItem>
+                }
+            </MudSelect>
+        </div>
+
+        <div class="expenses-filter">
+            <MudSelect T="ExpensePaymentStatus?" @bind-Value="_statusFilter" @bind-Value:after="ReloadAsync"
+                       Label="Status" Dense="true" Clearable="true" Margin="Margin.Dense">
+                <MudSelectItem T="ExpensePaymentStatus?" Value="ExpensePaymentStatus.Paid">Paid</MudSelectItem>
+                <MudSelectItem T="ExpensePaymentStatus?" Value="ExpensePaymentStatus.Unpaid">Unpaid</MudSelectItem>
+            </MudSelect>
+        </div>
+
+        <div class="expenses-date">
+            <MudDatePicker @bind-Date="_fromDate" @bind-Date:after="ReloadAsync"
+                           Label="From" Dense="true" Clearable="true" Margin="Margin.Dense" />
+        </div>
+
+        <div class="expenses-date">
+            <MudDatePicker @bind-Date="_toDate" @bind-Date:after="ReloadAsync"
+                           Label="To" Dense="true" Clearable="true" Margin="Margin.Dense" />
+        </div>
+    </Toolbar>
+
+    <ChildContent>
+        <MudTable T="ExpenseListItem" @ref="_table"
+                  ServerData="LoadServerDataAsync"
+                  Dense="true" Hover="true" Elevation="0"
+                  Breakpoint="Breakpoint.Sm">
+            <HeaderContent>
+                <MudTh><MudTableSortLabel T="ExpenseListItem" SortLabel="date" InitialDirection="SortDirection.Descending">Date</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel T="ExpenseListItem" SortLabel="category">Category</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel T="ExpenseListItem" SortLabel="vendor">Vendor</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="ExpenseListItem" SortLabel="amount">Amount</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel T="ExpenseListItem" SortLabel="status">Status</MudTableSortLabel></MudTh>
+                <MudTh>Notes</MudTh>
+                <MudTh></MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Date">@context.ExpenseDate.ToString("dd MMM yyyy")</MudTd>
+                <MudTd DataLabel="Category">@context.CategoryName</MudTd>
+                <MudTd DataLabel="Vendor">@(context.VendorName ?? "—")</MudTd>
+                <MudTd DataLabel="Amount" Class="text-right">@FormatPaisa(context.AmountPaisa)</MudTd>
+                <MudTd DataLabel="Status">
+                    @* Reflects only what the server last returned — a toggle only changes
+                       this after the save actually commits, same as the waiters table. *@
+                    <span class="state @(context.PaymentStatus == ExpensePaymentStatus.Paid ? "state-active" : "state-inactive")">
+                        @(context.PaymentStatus == ExpensePaymentStatus.Paid ? "Paid" : "Unpaid")
+                    </span>
+                </MudTd>
+                <MudTd DataLabel="Notes" Class="notes-cell">@(context.Notes ?? "—")</MudTd>
+                <MudTd Class="text-right">
+                    @if (_busyExpenseId == context.Id)
+                    {
+                        <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+                    }
+                    else
+                    {
+                        <div class="btn-row btn-row-end">
+                            <MudIconButton Icon="@Icons.Material.Outlined.Edit"
+                                           Size="Size.Small" Color="Color.Default"
+                                           Disabled="@_busy" title="Edit"
+                                           OnClick="() => OpenEdit(context)" />
+                            <MudButton Size="Size.Small" Variant="Variant.Text"
+                                       Color="@(context.PaymentStatus == ExpensePaymentStatus.Paid ? Color.Default : Color.Success)"
+                                       Disabled="@_busy"
+                                       OnClick="() => TogglePaidAsync(context)">
+                                @(context.PaymentStatus == ExpensePaymentStatus.Paid ? "Mark unpaid" : "Mark paid")
+                            </MudButton>
+                            <MudIconButton Icon="@Icons.Material.Outlined.DeleteOutline"
+                                           Size="Size.Small" Color="Color.Error"
+                                           Disabled="@_busy" title="Delete"
+                                           OnClick="() => RequestDeleteAsync(context)" />
+                        </div>
+                    }
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                @if (HasFilters)
+                {
+                    <text>No expense matches those filters.</text>
+                }
+                else
+                {
+                    <text>No expenses yet. Add one to get started.</text>
+                }
+            </NoRecordsContent>
+            <LoadingContent>
+                <text>Loading expenses</text>
+            </LoadingContent>
+            <PagerContent>
+                <div class="panel-footer">
+                    <MudTablePager PageSizeOptions="new[] { 10, 25, 50 }"
+                                   InfoFormat="{first_item}-{last_item} of {all_items}" />
+                </div>
+            </PagerContent>
+        </MudTable>
+    </ChildContent>
+</TablePanel>
+
+@* Dialogs stay mounted; Visible toggles them — same reasoning as Users.razor: removing a
+   visible MudDialog from the tree orphans it in MudDialogProvider. *@
+
+<AppDialog Visible="@_formOpen" VisibleChanged="HandleVisibleChanged"
+           Title="@(_editingId is null ? "Add expense" : "Edit expense")"
+           ConfirmText="@(_editingId is null ? "Add expense" : "Save changes")"
+           BusyText="Saving"
+           Busy="@_saving" OnConfirm="SaveAsync" OnCancel="CloseDialogs">
+    @if (_ctx is not null && _formOpen)
+    {
+        <EditForm EditContext="_ctx" OnValidSubmit="SaveAsync">
+            <DataAnnotationsValidator />
+
+            <MudSelect T="int?" @bind-Value="_formCategoryId" Label="Category" Required="true"
+                       Disabled="@_saving" For="@(() => _formCategoryId)">
+                @foreach (var c in _categories)
+                {
+                    <MudSelectItem T="int?" Value="@c.Id">@c.Name</MudSelectItem>
+                }
+            </MudSelect>
+
+            <MudDatePicker @bind-Date="_formDate" Label="Date" Required="true" Disabled="@_saving"
+                           Editable="true" Placeholder="Backdating is fine" />
+
+            <MudNumericField T="decimal" @bind-Value="_formAmountRupees" Label="Amount (Rs)"
+                             Required="true" Disabled="@_saving" Min="0" Format="N2"
+                             For="@(() => _formAmountRupees)" />
+
+            <MudSelect T="ExpensePaymentStatus" @bind-Value="_formStatus" Label="Payment status"
+                       Disabled="@_saving">
+                <MudSelectItem T="ExpensePaymentStatus" Value="ExpensePaymentStatus.Paid">Paid</MudSelectItem>
+                <MudSelectItem T="ExpensePaymentStatus" Value="ExpensePaymentStatus.Unpaid">Unpaid</MudSelectItem>
+            </MudSelect>
+
+            <FormInput Label="Vendor" Disabled="@_saving"
+                       Placeholder="Optional"
+                       @bind-Value="_formVendorName"
+                       For="@(() => _formVendorName)" />
+
+            <FormTextArea Label="Notes" Disabled="@_saving"
+                          Placeholder="Optional"
+                          @bind-Value="_formNotes"
+                          For="@(() => _formNotes)" />
+
+            <EnterSubmit />
+        </EditForm>
+    }
+</AppDialog>
+
+<AppDialog Visible="@_deleteOpen" VisibleChanged="HandleVisibleChanged"
+           Title="Delete this expense?"
+           ConfirmText="Delete" ConfirmColor="Color.Error"
+           Busy="@_saving" BusyText="Deleting"
+           OnConfirm="ConfirmDeleteAsync" OnCancel="CloseDialogs">
+    <MudText Typo="Typo.body2">
+        This removes it permanently — there's no undo and nothing kept for audit.
+        @if (_deleteTarget is not null)
+        {
+            <text><br />@_deleteTarget.CategoryName · @FormatPaisa(_deleteTarget.AmountPaisa) · @_deleteTarget.ExpenseDate.ToString("dd MMM yyyy")</text>
+        }
+    </MudText>
+</AppDialog>
+
+<ExpenseCategoriesDialog @ref="_categoriesDialog"
+                         Visible="@_categoriesOpen"
+                         VisibleChanged="HandleCategoriesVisibleChanged"
+                         OnCategoriesChanged="ReloadCategoriesAndTableAsync" />
+
+@code {
+    private MudTable<ExpenseListItem>? _table;
+    private ExpenseCategoriesDialog? _categoriesDialog;
+
+    private List<ExpenseCategoryListItem> _categories = new();
+
+    // ---- filters ----
+    private string _search = "";
+    private int? _categoryFilter;
+    private ExpensePaymentStatus? _statusFilter;
+    private DateTime? _fromDate;
+    private DateTime? _toDate;
+    private int _total;
+
+    private bool HasFilters =>
+        !string.IsNullOrWhiteSpace(_search) || _categoryFilter is not null ||
+        _statusFilter is not null || _fromDate is not null || _toDate is not null;
+
+    private string SubtitleText =>
+        HasFilters ? $"{_total} matching" : $"{_total} recorded";
+
+    // ---- busy state ----
+    private int? _busyExpenseId;
+    private bool _busy => _busyExpenseId is not null;
+    private bool _saving;
+
+    // ---- form dialog ----
+    private bool _formOpen, _deleteOpen, _categoriesOpen;
+    private int? _editingId;
+    private ExpenseListItem? _deleteTarget;
+
+    private EditContext? _ctx;
+    private ValidationMessageStore? _serverErrors;
+
+    private int? _formCategoryId;
+    private DateTime? _formDate;
+    private decimal _formAmountRupees;
+    private ExpensePaymentStatus _formStatus;
+    private string? _formVendorName;
+    private string? _formNotes;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await ReloadCategoriesAsync();
+    }
+
+    // ---- load ----
+
+    private async Task<TableData<ExpenseListItem>> LoadServerDataAsync(TableState state, CancellationToken ct)
+    {
+        try
+        {
+            var filter = new ExpenseFilter
+            {
+                Search = _search,
+                CategoryId = _categoryFilter,
+                PaymentStatus = _statusFilter,
+                From = _fromDate is { } f ? DateOnly.FromDateTime(f) : null,
+                To = _toDate is { } t ? DateOnly.FromDateTime(t) : null
+            };
+
+            var result = await Query.SearchExpensesAsync(
+                filter, state.Page, state.PageSize, state.SortLabel,
+                state.SortDirection == SortDirection.Descending, ct);
+
+            await SetTotalAsync(result.Total);
+
+            return new TableData<ExpenseListItem> { Items = result.Items, TotalItems = result.Total };
+        }
+        catch (OperationCanceledException)
+        {
+            throw; // superseded by a newer load; not an error
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load expenses");
+            Snackbar.Add("Couldn't load expenses. Try again.", Severity.Error);
+            await SetTotalAsync(0);
+            return new TableData<ExpenseListItem> { Items = [], TotalItems = 0 };
+        }
+    }
+
+    private async Task SetTotalAsync(int total)
+    {
+        if (_total == total) return;
+        _total = total;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ReloadCategoriesAsync()
+    {
+        _categories = await Query.GetActiveCategoriesAsync(CancellationToken.None);
+    }
+
+    private async Task ReloadCategoriesAndTableAsync()
+    {
+        await ReloadCategoriesAsync();
+        await ReloadAsync();
+    }
+
+    private async Task OnSearchAsync(string _) => await ReloadAsync();
+
+    private async Task ReloadAsync()
+    {
+        if (_table is not null)
+        {
+            await _table.ReloadServerData();
+        }
+    }
+
+    // ---- form dialog plumbing ----
+
+    private void StartForm()
+    {
+        // A tiny anchor object just so EditContext/ValidationMessageStore have something
+        // to attach to — the actual fields live as page state above, since some of them
+        // (the DateOnly/DateTime mismatch, the rupees-vs-paisa conversion) don't map onto
+        // the entity model 1:1.
+        _ctx = new EditContext(new object());
+        _serverErrors = new ValidationMessageStore(_ctx);
+    }
+
+    private void HandleVisibleChanged(bool visible)
+    {
+        if (!visible) CloseDialogs();
+    }
+
+    private void HandleCategoriesVisibleChanged(bool visible)
+    {
+        _categoriesOpen = visible;
+    }
+
+    private void CloseDialogs()
+    {
+        _formOpen = _deleteOpen = false;
+        _editingId = null;
+        _deleteTarget = null;
+        _ctx = null;
+        _serverErrors = null;
+    }
+
+    private void OpenCreate()
+    {
+        CloseDialogs();
+        StartForm();
+
+        _formCategoryId = _categories.FirstOrDefault()?.Id;
+        _formDate = DateTime.Today;
+        _formAmountRupees = 0;
+        _formStatus = ExpensePaymentStatus.Paid;
+        _formVendorName = null;
+        _formNotes = null;
+
+        _formOpen = true;
+    }
+
+    private void OpenEdit(ExpenseListItem e)
+    {
+        CloseDialogs();
+        StartForm();
+
+        _editingId = e.Id;
+        _formCategoryId = e.ExpenseCategoryId;
+        _formDate = e.ExpenseDate.ToDateTime(TimeOnly.MinValue);
+        _formAmountRupees = e.AmountPaisa / 100m;
+        _formStatus = e.PaymentStatus;
+        _formVendorName = e.VendorName;
+        _formNotes = e.Notes;
+
+        _formOpen = true;
+    }
+
+    private void OpenCategories()
+    {
+        CloseDialogs();
+        _categoriesOpen = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving || _ctx is null) return;
+
+        // The custom fields above the anchor object aren't wired to DataAnnotations
+        // through the anchor, so validate them directly against the same rules the
+        // create/edit models carry.
+        var errors = ValidateForm();
+        if (errors.Count > 0)
+        {
+            _serverErrors!.Clear();
+            foreach (var (field, message) in errors)
+            {
+                _serverErrors.Add(new FieldIdentifier(_ctx.Model, field), message);
+            }
+            _ctx.NotifyValidationStateChanged();
+            return;
+        }
+
+        _saving = true;
+
+        try
+        {
+            var dateOnly = DateOnly.FromDateTime(_formDate ?? DateTime.Today);
+
+            // CurrentUser exposes an async GetAsync() -> (Id, IsOwner), not a UserId property.
+            var (userId, _) = await CurrentUser.GetAsync();
+
+            if (userId is null)
+            {
+                Snackbar.Add("Your session has expired. Please sign in again.", Severity.Error);
+                return;
+            }
+
+            SaveResult result = _editingId is null
+                ? await Admin.CreateExpenseAsync(new CreateExpenseModel
+                {
+                    ExpenseCategoryId = _formCategoryId,
+                    ExpenseDate = dateOnly,
+                    AmountRupees = _formAmountRupees,
+                    PaymentStatus = _formStatus,
+                    VendorName = _formVendorName,
+                    Notes = _formNotes
+                }, userId, CancellationToken.None)
+                : await Admin.UpdateExpenseAsync(new EditExpenseModel
+                {
+                    Id = _editingId.Value,
+                    ExpenseCategoryId = _formCategoryId,
+                    ExpenseDate = dateOnly,
+                    AmountRupees = _formAmountRupees,
+                    PaymentStatus = _formStatus,
+                    VendorName = _formVendorName,
+                    Notes = _formNotes
+                }, CancellationToken.None);
+
+            if (!result.Succeeded)
+            {
+                if (result.FieldName is not null)
+                {
+                    _serverErrors!.Add(new FieldIdentifier(_ctx.Model, result.FieldName), result.ErrorMessage!);
+                    _ctx.NotifyValidationStateChanged();
+                }
+                else
+                {
+                    Snackbar.Add(result.ErrorMessage ?? "Couldn't save that expense.", Severity.Error);
+                }
+                return;
+            }
+
+            Snackbar.Add(_editingId is null ? "Expense added" : "Changes saved", Severity.Success);
+            CloseDialogs();
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save expense");
+            Snackbar.Add("Couldn't save that expense. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private Dictionary<string, string> ValidateForm()
+    {
+        var errors = new Dictionary<string, string>();
+
+        if (_formCategoryId is null)
+        {
+            errors["Category"] = "Choose a category.";
+        }
+
+        if (_formAmountRupees <= 0)
+        {
+            errors["Amount"] = "Enter an amount greater than zero.";
+        }
+
+        if (_formDate is null)
+        {
+            errors["Date"] = "Choose a date.";
+        }
+
+        return errors;
+    }
+
+    // ---- delete ----
+
+    private async Task RequestDeleteAsync(ExpenseListItem e)
+    {
+        if (_busy) return;
+
+        CloseDialogs();
+        _deleteTarget = e;
+        _deleteOpen = true;
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (_deleteTarget is null || _saving) return;
+
+        _saving = true;
+
+        try
+        {
+            var result = await Admin.DeleteExpenseAsync(_deleteTarget.Id, CancellationToken.None);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.ErrorMessage ?? "Couldn't delete that expense.", Severity.Error);
+                return;
+            }
+
+            Snackbar.Add("Expense deleted", Severity.Success);
+            CloseDialogs();
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to delete expense {ExpenseId}", _deleteTarget.Id);
+            Snackbar.Add("Couldn't delete that expense. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    // ---- quick paid/unpaid toggle from the row ----
+
+    private async Task TogglePaidAsync(ExpenseListItem e)
+    {
+        if (_busy) return;
+
+        _busyExpenseId = e.Id;
+
+        try
+        {
+            var newStatus = e.PaymentStatus == ExpensePaymentStatus.Paid
+                ? ExpensePaymentStatus.Unpaid
+                : ExpensePaymentStatus.Paid;
+
+            var result = await Admin.SetPaymentStatusAsync(e.Id, newStatus, CancellationToken.None);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.ErrorMessage ?? "Couldn't update that expense.", Severity.Error);
+                return;
+            }
+
+            Snackbar.Add(newStatus == ExpensePaymentStatus.Paid ? "Marked paid" : "Marked unpaid", Severity.Success);
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to toggle payment status for {ExpenseId}", e.Id);
+            Snackbar.Add("Couldn't update that expense. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busyExpenseId = null;
+        }
+    }
+
+    // ---- formatting ----
+
+    private static string FormatPaisa(int paisa) => $"Rs {paisa / 100m:N0}";
+}
