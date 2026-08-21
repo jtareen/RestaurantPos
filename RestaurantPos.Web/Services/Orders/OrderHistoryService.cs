@@ -17,7 +17,12 @@ public sealed record OrderHistoryFilter(
     string? Search = null,
     bool IncludeVoided = true,
     int Page = 1,
-    int PageSize = 50);
+    int PageSize = 50,
+    int? AreaId = null,
+    bool VoidedOnly = false);
+
+/// <summary>One entry in a filter dropdown.</summary>
+public sealed record FilterOption(string Id, string Label, string? Detail = null);
 
 public sealed record HistoryRow(
     int Id,
@@ -116,8 +121,10 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
         await using var db = await factory.CreateDbContextAsync(ct);
 
         // Voided orders are counted in, not filtered out — the whole point of these cards is
-        // that the reversal is visible next to the gross.
-        var query = Filtered(db, filter with { IncludeVoided = true });
+        // that the reversal is visible next to the gross. VoidedOnly is dropped for the same
+        // reason: cards describing only the reversals cannot show what they were reversed
+        // against, which is the one comparison they exist to make.
+        var query = Filtered(db, filter with { IncludeVoided = true, VoidedOnly = false });
 
         var rows = await query
             .Select(o => new { o.TotalPaisa, o.DiscountPaisa, o.IsVoided })
@@ -132,8 +139,12 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
     }
 
     /// <summary>
-    /// Everything reversed during a given day — a different question from "what did this day
-    /// sell", and the screen where the owner reconciles a summary they printed before a void.
+    /// Everything reversed *during* a given day, keyed on <c>voided_business_day_id</c>.
+    ///
+    /// A different question from what the history table's "voided only" toggle answers — that
+    /// narrows the current filter to voided sales, keyed on the sale's own day. This one is the
+    /// audit view: the screen where an owner reconciles a summary they printed before a void.
+    /// Not wired to a page yet.
     /// </summary>
     public async Task<IReadOnlyList<HistoryRow>> ListVoidsAsync(
         int? voidedOnBusinessDayId, CancellationToken ct = default)
@@ -181,6 +192,59 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
             .ToList();
     }
 
+    /// <summary>
+    /// Waiters who actually appear in the history, newest activity first. Listing every user
+    /// instead would fill the picker with people who have never taken an order.
+    /// </summary>
+    public async Task<IReadOnlyList<FilterOption>> ListWaitersAsync(CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var rows = await db.Set<CustomerOrder>().AsNoTracking()
+            .Where(o => o.Status == OrderStatus.Completed)
+            .GroupBy(o => o.TakenByUserId)
+            .Select(g => new { UserId = g.Key, Orders = g.Count() })
+            .ToListAsync(ct);
+
+        if (rows.Count == 0) return [];
+
+        var ids = rows.Select(r => r.UserId).ToList();
+
+        var names = await db.Users.AsNoTracking()
+            .Where(u => ids.Contains(u.Id))
+            .Select(u => new { u.Id, u.UserName })
+            .ToListAsync(ct);
+
+        var byId = names.ToDictionary(u => u.Id, u => u.UserName ?? "");
+
+        return rows
+            .Select(r => new FilterOption(
+                r.UserId,
+                byId.GetValueOrDefault(r.UserId, "Unknown"),
+                $"{r.Orders} {(r.Orders == 1 ? "bill" : "bills")}"))
+            .OrderByDescending(o => o.Detail)
+            .ThenBy(o => o.Label)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Every area, inactive ones included: history keeps pointing at an area long after it has
+    /// been hidden, and filtering it out would make those bills unreachable.
+    /// </summary>
+    public async Task<IReadOnlyList<FilterOption>> ListAreasAsync(CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<Area>().AsNoTracking()
+            .OrderBy(a => a.SortOrder)
+            .ThenBy(a => a.Name)
+            .Select(a => new FilterOption(
+                a.Id.ToString(),
+                a.Name,
+                a.IsActive ? a.Prefix : a.Prefix + " · hidden"))
+            .ToListAsync(ct);
+    }
+
     /// <summary>Days with at least one order, newest first, for the day filter.</summary>
     public async Task<IReadOnlyList<(int Id, DateOnly Date, bool IsOpen)>> ListDaysAsync(
         int take = 60, CancellationToken ct = default)
@@ -225,6 +289,18 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
         if (filter.OrderType is not null)
         {
             query = query.Where(o => o.OrderType == filter.OrderType);
+        }
+
+        // Where the order *ended up*, not where it started — a table move reattributes it, and
+        // sales-by-area has to agree with this screen.
+        if (filter.AreaId is not null)
+        {
+            query = query.Where(o => o.AreaId == filter.AreaId);
+        }
+
+        if (filter.VoidedOnly)
+        {
+            query = query.Where(o => o.IsVoided);
         }
 
         if (!string.IsNullOrWhiteSpace(filter.TakenByUserId))

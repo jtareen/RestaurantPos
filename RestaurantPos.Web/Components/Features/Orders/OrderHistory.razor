@@ -17,28 +17,56 @@
 <TablePanel Title="Order history" Subtitle="@Subtitle">
 
     <Actions>
+        @if (HasFilters)
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Default" Size="Size.Small"
+                       StartIcon="@Icons.Material.Outlined.FilterAltOff"
+                       Disabled="@_busy"
+                       OnClick="ClearFiltersAsync">Clear filters</MudButton>
+        }
+
         <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
                    StartIcon="@Icons.Material.Outlined.ViewKanban"
                    OnClick="@(() => Nav.NavigateTo("/orders"))">Live orders</MudButton>
     </Actions>
 
     <Toolbar>
+        @* The only free-text filter. The three dropdowns beside it narrow by a chosen value,
+           nothing more — keeping that distinction sharp is what stops the toolbar reading as
+           four search boxes that behave differently. *@
         <SearchBox @bind-Value="_search" Placeholder="Bill number or dish" OnSearch="OnSearchAsync" />
 
-        @* MudSelect rather than the app's FormSelect: FormSelect renders a ValidationMessage,
-           which needs a cascading EditContext, and this toolbar is not a form. *@
-        <MudSelect T="int" Value="_dayId" ValueChanged="OnDayChangedAsync"
-                   Label="Day" Dense="true" Margin="Margin.Dense"
-                   Variant="Variant.Outlined" Class="oh-day">
-            <MudSelectItem T="int" Value="0">All days</MudSelectItem>
+        <div class="oh-filters">
+            <MudSelect T="string" Value="@_dayId" ValueChanged="OnDayChangedAsync"
+                       Label="Day" Dense="true" Margin="Margin.Dense"
+                       Variant="Variant.Outlined" PopoverClass="app-popover"
+                       Disabled="@_busy">
+                @foreach (var option in _dayOptions)
+                {
+                    <MudSelectItem T="string" Value="@option.Id">@option.Label</MudSelectItem>
+                }
+            </MudSelect>
 
-            @foreach (var day in _days)
-            {
-                <MudSelectItem T="int" Value="@day.Id">
-                    @day.Date.ToString("dd MMM yyyy")@(day.IsOpen ? " (today)" : "")
-                </MudSelectItem>
-            }
-        </MudSelect>
+            <MudSelect T="string" Value="@_waiterId" ValueChanged="OnWaiterChangedAsync"
+                       Label="Waiter" Dense="true" Margin="Margin.Dense"
+                       Variant="Variant.Outlined" PopoverClass="app-popover"
+                       Disabled="@_busy">
+                @foreach (var option in _waiterOptions)
+                {
+                    <MudSelectItem T="string" Value="@option.Id">@option.Label</MudSelectItem>
+                }
+            </MudSelect>
+
+            <MudSelect T="string" Value="@_areaId" ValueChanged="OnAreaChangedAsync"
+                       Label="Area" Dense="true" Margin="Margin.Dense"
+                       Variant="Variant.Outlined" PopoverClass="app-popover"
+                       Disabled="@_busy">
+                @foreach (var option in _areaOptions)
+                {
+                    <MudSelectItem T="string" Value="@option.Id">@option.Label</MudSelectItem>
+                }
+            </MudSelect>
+        </div>
 
         <MudSwitch T="bool" Value="_voidsOnly" ValueChanged="OnVoidsOnlyChangedAsync"
                    Color="Color.Primary" Size="Size.Small" Label="Voided only" />
@@ -80,20 +108,48 @@
         else if (_rows.Count == 0)
         {
             <EmptyState Icon="@Icons.Material.Outlined.ReceiptLong"
-                        Title="@(_voidsOnly ? "Nothing has been voided" : "No orders yet")"
-                        Description="@(_voidsOnly ? "Reversed sales will be listed here." : "Paid orders appear here as they're settled.")" />
+                        Title="@EmptyTitle"
+                        Description="@EmptyDescription">
+                <Action>
+                    @if (HasFilters)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Outlined.FilterAltOff"
+                                   OnClick="ClearFiltersAsync">Clear filters</MudButton>
+                    }
+                </Action>
+            </EmptyState>
         }
         else
         {
+            @* Sorting is client-side over the rows already loaded, which the page caps at 100.
+               Below that it is instant and costs no round trip; past it, the day filter is the
+               right tool rather than a deeper sort. *@
             <MudTable T="HistoryRow" Items="_rows" Dense="true" Hover="true"
-                      Elevation="0" Breakpoint="Breakpoint.Sm">
+                      Elevation="0" Breakpoint="Breakpoint.Sm"
+                      AllowUnsorted="false">
                 <HeaderContent>
-                    <MudTh>Bill</MudTh>
-                    <MudTh>Where</MudTh>
-                    <MudTh>Waiter</MudTh>
-                    <MudTh>Items</MudTh>
-                    <MudTh>Total</MudTh>
-                    <MudTh>When</MudTh>
+                    <MudTh>
+                        <MudTableSortLabel T="HistoryRow" SortBy="@(x => x.OrderNum)">Bill</MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel T="HistoryRow" SortBy="@(x => x.PlacementLabel)">Where</MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel T="HistoryRow" SortBy="@(x => x.TakenByName)">Waiter</MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel T="HistoryRow" SortBy="@(x => x.LineCount)">Items</MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel T="HistoryRow" SortBy="@(x => x.TotalPaisa)">Total</MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        @* Newest first by default: the bill someone is asking about at the
+                           counter is nearly always the last one printed. *@
+                        <MudTableSortLabel T="HistoryRow" SortBy="@(x => x.CompletedAtUtc)"
+                                           InitialDirection="SortDirection.Descending">When</MudTableSortLabel>
+                    </MudTh>
                     <MudTh></MudTh>
                 </HeaderContent>
 
@@ -193,11 +249,20 @@
 
 @code {
     private IReadOnlyList<HistoryRow> _rows = [];
-    private IReadOnlyList<(int Id, DateOnly Date, bool IsOpen)> _days = [];
     private SalesSummary _summary = new(0, 0, 0, 0, 0);
 
+    private IReadOnlyList<FilterOption> _dayOptions = [];
+    private IReadOnlyList<FilterOption> _waiterOptions = [];
+    private IReadOnlyList<FilterOption> _areaOptions = [];
+
     private string _search = "";
-    private int _dayId;
+
+    // Ids are held as strings so all three dropdowns close over the same type — the day and
+    // area ids are ints underneath. Empty means "no filter".
+    private string _dayId = "";
+    private string _waiterId = "";
+    private string _areaId = "";
+
     private bool _voidsOnly;
 
     private bool _loading = true;
@@ -208,30 +273,97 @@
     private HistoryRow? _voidTarget;
     private string? _voidReason;
 
-    private string Subtitle =>
-        _dayId == 0
-            ? $"{_summary.OrderCount} paid {(_summary.OrderCount == 1 ? "order" : "orders")}"
-            : _days.FirstOrDefault(d => d.Id == _dayId) is { Date: var date }
-                ? date.ToString("dd MMM yyyy")
-                : "";
+    private const string AllDays = "";
+    private const string EveryWaiter = "";
+    private const string Everywhere = "";
+
+    private bool HasFilters =>
+        _dayId.Length > 0 || _waiterId.Length > 0 || _areaId.Length > 0
+        || _voidsOnly || !string.IsNullOrWhiteSpace(_search);
+
+    private string Subtitle
+    {
+        get
+        {
+            var parts = new List<string>
+            {
+                $"{_summary.OrderCount} paid {(_summary.OrderCount == 1 ? "order" : "orders")}"
+            };
+
+            // Naming the active filters in the subtitle is what stops an empty table reading as
+            // a broken page when the real answer is "that waiter worked Tuesday, not today".
+            if (Label(_dayOptions, _dayId) is { Length: > 0 } day) parts.Add(day);
+            if (Label(_waiterOptions, _waiterId) is { Length: > 0 } waiter) parts.Add(waiter);
+            if (Label(_areaOptions, _areaId) is { Length: > 0 } area) parts.Add(area);
+            if (_voidsOnly) parts.Add("voided only");
+
+            return string.Join(" · ", parts);
+        }
+    }
+
+    private string EmptyTitle => _voidsOnly ? "Nothing has been voided" : "No orders here";
+
+    private string EmptyDescription =>
+        HasFilters
+            ? "Nothing matches these filters. Widen them, or clear them to see everything."
+            : "Paid orders appear here as they're settled.";
+
+    private static string Label(IReadOnlyList<FilterOption> options, string id) =>
+        id.Length == 0 ? "" : options.FirstOrDefault(o => o.Id == id)?.Label ?? "";
 
     private OrderHistoryFilter Filter => new(
-        BusinessDayId: _dayId == 0 ? null : _dayId,
+        BusinessDayId: _dayId.Length == 0 ? null : int.Parse(_dayId),
+        TakenByUserId: _waiterId.Length == 0 ? null : _waiterId,
+        AreaId: _areaId.Length == 0 ? null : int.Parse(_areaId),
         Search: _search,
+        VoidedOnly: _voidsOnly,
         PageSize: 100);
+
+    // ---- load ----
 
     protected override async Task OnInitializedAsync()
     {
+        await LoadOptionsAsync();
+        await LoadAsync();
+    }
+
+    /// <summary>
+    /// Loaded once. These change only when a day rolls over or a waiter is added, neither of
+    /// which happens while someone is reading last week's bills.
+    /// </summary>
+    private async Task LoadOptionsAsync()
+    {
         try
         {
-            _days = await History.ListDaysAsync();
+            var days = await History.ListDaysAsync();
+
+            // The "all" row leads each list. Its empty value is what the filter treats as no
+            // filter, so picking it and never touching the control are the same state.
+            _dayOptions =
+            [
+                new FilterOption(AllDays, "All days"),
+                .. days.Select(d => new FilterOption(
+                    d.Id.ToString(),
+                    d.Date.ToString("dd MMM yyyy") + (d.IsOpen ? " (today)" : "")))
+            ];
+
+            _waiterOptions =
+            [
+                new FilterOption(EveryWaiter, "Everyone"),
+                .. await History.ListWaitersAsync()
+            ];
+
+            _areaOptions =
+            [
+                new FilterOption(Everywhere, "Everywhere"),
+                .. await History.ListAreasAsync()
+            ];
         }
         catch (Exception ex)
         {
-            Logger.LogError(ex, "Failed to load business days");
+            Logger.LogError(ex, "Failed to load history filter options");
+            Snackbar.Add("Couldn't load the filters. Try again.", Severity.Error);
         }
-
-        await LoadAsync();
     }
 
     private async Task LoadAsync()
@@ -240,13 +372,10 @@
 
         try
         {
-            // The cards always describe the whole filtered period, voided sales included, because
-            // that is the comparison they exist to make.
+            // The cards always describe the whole filtered period, voided sales included,
+            // because that is the comparison they exist to make.
             _summary = await History.SummariseAsync(Filter);
-
-            _rows = _voidsOnly
-                ? await History.ListVoidsAsync(_dayId == 0 ? null : _dayId)
-                : (await History.ListAsync(Filter)).Items;
+            _rows = (await History.ListAsync(Filter)).Items;
         }
         catch (Exception ex)
         {
@@ -260,11 +389,25 @@
         }
     }
 
+    // ---- filters ----
+
     private async Task OnSearchAsync(string _) => await LoadAsync();
 
-    private async Task OnDayChangedAsync(int dayId)
+    private async Task OnDayChangedAsync(string? id)
     {
-        _dayId = dayId;
+        _dayId = id ?? "";
+        await LoadAsync();
+    }
+
+    private async Task OnWaiterChangedAsync(string? id)
+    {
+        _waiterId = id ?? "";
+        await LoadAsync();
+    }
+
+    private async Task OnAreaChangedAsync(string? id)
+    {
+        _areaId = id ?? "";
         await LoadAsync();
     }
 
@@ -273,6 +416,17 @@
         _voidsOnly = value;
         await LoadAsync();
     }
+
+    private async Task ClearFiltersAsync()
+    {
+        _dayId = _waiterId = _areaId = "";
+        _search = "";
+        _voidsOnly = false;
+
+        await LoadAsync();
+    }
+
+    // ---- row actions ----
 
     private async Task ReprintAsync(HistoryRow row)
     {

@@ -2,7 +2,7 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
     gap: 0.75rem;
-    padding: 1rem 1rem 0;
+    padding: 0.5rem 1rem 0.5rem;
 }
 
 .oh-card {
@@ -84,7 +84,31 @@
     color: var(--mud-palette-text-secondary);
 }
 
-/* MudSelect collapses to its label width inside a flex toolbar without this. */
-.oh-day {
-    min-width: 12rem;
+/* ---- filter row ---- */
+
+.oh-filters {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+    /* One width across all three so the row reads as a set rather than three unrelated controls,
+   and wide enough for a full date or name without truncating. The global .mud-select floor is
+   narrower than a date needs. */
+    .oh-filters ::deep .mud-select {
+        min-width: 11rem;
+        flex: 1 1 11rem;
+        max-width: 15rem;
+    }
+
+/* Below a tablet they stack, and a half-width picker is harder to read than a full one. */
+@media (max-width: 720px) {
+    .oh-filters {
+        width: 100%;
+    }
+
+        .oh-filters ::deep .mud-select {
+            max-width: none;
+        }
 }
