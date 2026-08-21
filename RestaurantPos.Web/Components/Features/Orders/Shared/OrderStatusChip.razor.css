@@ -1,0 +1,52 @@
+.ost {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.125rem 0.5rem 0.125rem 0.375rem;
+    border-radius: 999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.6;
+    white-space: nowrap;
+}
+
+.ost-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: currentColor;
+    flex: 0 0 auto;
+}
+
+/* Pending is the only one that asks the owner for something, so it is the only one that
+   carries a saturated fill. The rest are progress, not a prompt. */
+.ost-pending {
+    background: #FDECEC;
+    color: #B42318;
+}
+
+.ost-preparing {
+    background: #FFF4E5;
+    color: #B54708;
+}
+
+.ost-ready {
+    background: #E7F5F6;
+    color: #0E7C86;
+}
+
+.ost-served {
+    background: #EEF2F6;
+    color: #475467;
+}
+
+.ost-completed {
+    background: #E9F7EF;
+    color: #027A48;
+}
+
+.ost-cancelled {
+    background: #F2F4F7;
+    color: #667085;
+    text-decoration: line-through;
+}

@@ -1,0 +1,700 @@
+﻿using Microsoft.EntityFrameworkCore;
+using RestaurantPos.Data;
+using RestaurantPos.Data.Entities;
+using RestaurantPos.Data.Enums;
+using RestaurantPos.Web.Services.BusinessDays;
+using RestaurantPos.Web.Services.Common;
+
+namespace RestaurantPos.Web.Services.Orders;
+
+/// <summary>What a save did, so the caller knows whether the kitchen needs telling.</summary>
+public sealed record SaveLinesOutcome(
+    OperationResult Result, int OrderId, int Added, int Updated, int Removed)
+{
+    public bool Changed => Added > 0 || Updated > 0 || Removed > 0;
+}
+
+/// <summary>
+/// Creating orders and changing what is on them.
+///
+/// The rule that shapes this whole file: **a line the kitchen has seen can only be voided; a
+/// line it has not can be edited or deleted outright.** Deleting unprinted lines is what keeps
+/// bills readable — if every fat-finger correction left a struck-through row, the receipt would
+/// be unusable.
+/// </summary>
+public sealed class OrderAdminService(
+    IDbContextFactory<AppDbContext> factory,
+    BusinessDayService businessDays,
+    CurrentUser currentUser,
+    ILogger<OrderAdminService> logger)
+{
+    // ---- creation ----
+
+    /// <summary>
+    /// Creates an order and its first lines in one transaction. The order does not exist until
+    /// this is called, so a cart abandoned halfway leaves nothing behind.
+    /// </summary>
+    public async Task<(OperationResult Result, int OrderId)> CreateAsync(
+        OrderPlacement placement,
+        IReadOnlyList<CartLine> lines,
+        string? notes = null,
+        CancellationToken ct = default)
+    {
+        var (userId, _) = await currentUser.GetAsync();
+
+        if (userId is null)
+        {
+            return (OperationResult.Fail("Forbidden", "You're not signed in."), 0);
+        }
+
+        if (lines.Count == 0)
+        {
+            return (OperationResult.Fail("EmptyOrder", "Add at least one item first."), 0);
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        var day = await db.Set<BusinessDay>()
+            .FirstOrDefaultAsync(d => d.Status == BusinessDayStatus.Open, ct);
+
+        if (day is null)
+        {
+            return (OperationResult.Fail(
+                "NoOpenDay", "No business day is open. Start a new day first."), 0);
+        }
+
+        var placementCheck = await ValidatePlacementAsync(db, placement, null, ct);
+        if (!placementCheck.Succeeded) return (placementCheck, 0);
+
+        var settings = await db.Set<RestaurantSettings>().AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Id == 1, ct);
+
+        if (settings is null)
+        {
+            return (OperationResult.Fail("NoSettings", "Restaurant settings are missing."), 0);
+        }
+
+        var orderNum = await NextOrderNumAsync(db, day.Id, ct);
+
+        var order = new CustomerOrder
+        {
+            BusinessDayId = day.Id,
+            OrderNum = orderNum,
+            OrderType = placement.OrderType,
+            Status = OrderStatus.Pending,
+            AreaId = placement.AreaId,
+            DiningTableId = placement.TableId,
+            TakenByUserId = userId,
+            Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim(),
+            CreatedAtUtc = DateTime.UtcNow,
+
+            // Charges are snapshotted at creation. Changing the tax rate at 6pm never touches
+            // a bill opened at 5pm, which is the entire point of storing them here.
+            ServiceChargeType = settings.ServiceChargeType,
+            ServiceChargeRate = settings.ServiceChargeRate,
+            ServiceChargePaisa = settings.ServiceChargeType == ChargeType.Amount
+                ? settings.ServiceChargeAmountPaisa ?? 0
+                : 0,
+            TaxType = settings.TaxType,
+            TaxRate = settings.TaxRate,
+            TaxPaisa = settings.TaxType == ChargeType.Amount ? settings.TaxAmountPaisa ?? 0 : 0
+        };
+
+        db.Set<CustomerOrder>().Add(order);
+
+        var built = await BuildLinesAsync(db, lines, startLineNo: 1, ct);
+        if (!built.Result.Succeeded) return (built.Result, 0);
+
+        foreach (var line in built.Lines)
+        {
+            order.Items.Add(line);
+
+            // A deal's components hang off the header's navigation, which fixes up
+            // ParentOrderItemId but not OrderId. They have to be in the order's own collection
+            // too, or they insert with order_id 0 and the foreign key rejects them.
+            foreach (var component in line.Components)
+            {
+                order.Items.Add(component);
+            }
+        }
+
+        OrderTotals.Apply(order, OrderTotals.Subtotal(order.Items));
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+
+            return (OperationResult.Success, order.Id);
+        }
+        catch (DbUpdateException ex)
+        {
+            logger.LogError(ex, "Failed to create order");
+
+            // ux_open_order_per_table is the one that realistically fires here: two devices
+            // opened the same table in the same second.
+            return (OperationResult.Fail(
+                "CreateFailed", "Couldn't place that order. The table may have just been taken."), 0);
+        }
+    }
+
+    /// <summary>
+    /// Takes the row lock rather than reading MAX(order_num) + 1 — two tablets saving at the
+    /// same moment would both read the same max and collide. Concurrent transactions serialise
+    /// on this UPDATE.
+    /// </summary>
+    private static async Task<int> NextOrderNumAsync(AppDbContext db, int dayId, CancellationToken ct)
+    {
+        var rows = await db.Database
+            .SqlQuery<int>($"""
+                UPDATE business_day
+                SET next_order_num = next_order_num + 1
+                WHERE id = {dayId}
+                RETURNING next_order_num - 1 AS "Value"
+                """)
+            .ToListAsync(ct);
+
+        return rows[0];
+    }
+
+    // ---- editing lines ----
+
+    /// <summary>
+    /// Reconciles the unprinted part of an order against the cart.
+    ///
+    /// Printed lines are untouched here by design — they are not in scope for this call at all.
+    /// Removing one is <see cref="VoidLineAsync"/>, which is a different operation with a
+    /// different consequence: a cancellation slip has to reach the kitchen.
+    /// </summary>
+    public async Task<SaveLinesOutcome> SaveLinesAsync(
+        int orderId, IReadOnlyList<CartLine> cart, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null)
+        {
+            return new SaveLinesOutcome(
+                OperationResult.Fail("Forbidden", "You're not signed in."), orderId, 0, 0, 0);
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        var order = await db.Set<CustomerOrder>()
+            .Include(o => o.Items)
+            .FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+        if (order is null)
+        {
+            return new SaveLinesOutcome(
+                OperationResult.Fail("NotFound", "That order no longer exists."), orderId, 0, 0, 0);
+        }
+
+        if (order.Status is OrderStatus.Completed or OrderStatus.Cancelled)
+        {
+            return new SaveLinesOutcome(
+                OperationResult.Fail("Closed", "That order is closed."), orderId, 0, 0, 0);
+        }
+
+        // A waiter may edit their own orders throughout — a table asking for two more rotis
+        // after the food arrives is completely normal, not an exception.
+        if (!isOwner && order.TakenByUserId != userId)
+        {
+            return new SaveLinesOutcome(
+                OperationResult.Fail("Forbidden", "That's another waiter's order."), orderId, 0, 0, 0);
+        }
+
+        var editable = order.Items
+            .Where(l => l.KotPrintedAtUtc is null && !l.IsVoided && l.ParentOrderItemId is null)
+            .ToList();
+
+        var keptIds = cart.Where(c => c.OrderItemId is not null).Select(c => c.OrderItemId!.Value).ToHashSet();
+
+        var removed = 0;
+        var updated = 0;
+
+        foreach (var line in editable.Where(l => !keptIds.Contains(l.Id)))
+        {
+            // Hard delete: no flag, no reason, no audit. It is as if it was never tapped.
+            // Components cascade with their header.
+            db.Set<OrderItem>().Remove(line);
+            removed++;
+        }
+
+        foreach (var draft in cart.Where(c => c.OrderItemId is not null))
+        {
+            var line = editable.FirstOrDefault(l => l.Id == draft.OrderItemId);
+            if (line is null) continue;
+
+            if (line.Quantity == draft.Quantity && (line.Notes ?? "") == (draft.Notes ?? "")) continue;
+
+            line.Quantity = draft.Quantity;
+            line.TotalPricePaisa = line.UnitPricePaisa * draft.Quantity;
+            line.Notes = string.IsNullOrWhiteSpace(draft.Notes) ? null : draft.Notes.Trim();
+
+            // A deal header's components scale with it, so the kitchen ticket stays truthful.
+            foreach (var component in order.Items.Where(c => c.ParentOrderItemId == line.Id))
+            {
+                var perDeal = component.Quantity / Math.Max(line.Quantity, 1);
+                component.Quantity = Math.Max(perDeal, 1) * draft.Quantity;
+            }
+
+            updated++;
+        }
+
+        var nextLineNo = order.Items.Count == 0 ? 1 : order.Items.Max(l => l.LineNo) + 1;
+        var fresh = cart.Where(c => c.OrderItemId is null).ToList();
+
+        var built = await BuildLinesAsync(db, fresh, nextLineNo, ct);
+
+        if (!built.Result.Succeeded)
+        {
+            return new SaveLinesOutcome(built.Result, orderId, 0, 0, 0);
+        }
+
+        foreach (var line in built.Lines)
+        {
+            order.Items.Add(line);
+
+            // Same reason as on create: the header's navigation sets ParentOrderItemId, but
+            // only the order's own collection gives a component its OrderId.
+            foreach (var component in line.Components)
+            {
+                order.Items.Add(component);
+            }
+        }
+
+        var remaining = order.Items
+            .Where(l => !db.Entry(l).State.Equals(EntityState.Deleted))
+            .ToList();
+
+        OrderTotals.Apply(order, OrderTotals.Subtotal(remaining));
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+
+            return new SaveLinesOutcome(
+                OperationResult.Success, orderId, built.Lines.Count(l => l.ParentOrderItemId is null),
+                updated, removed);
+        }
+        catch (DbUpdateException ex)
+        {
+            logger.LogError(ex, "Failed to save lines on order {OrderId}", orderId);
+
+            return new SaveLinesOutcome(
+                OperationResult.Fail("SaveFailed", "Couldn't save those changes. Try again."),
+                orderId, 0, 0, 0);
+        }
+    }
+
+    /// <summary>
+    /// Voids a line the kitchen has already printed. The row stays, struck through and out of
+    /// the subtotal, and the caller must print the cancellation slip that comes back — that slip
+    /// is the difference between the software working and the food still arriving.
+    ///
+    /// Voiding a deal header voids its components with it, in the same transaction. Voiding a
+    /// single component is refused: that is not a cancellation, it is redefining the deal.
+    /// </summary>
+    public async Task<OperationResult> VoidLineAsync(
+        int orderItemId, string? reason, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null) return OperationResult.Fail("Forbidden", "You're not signed in.");
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        var line = await db.Set<OrderItem>()
+            .Include(l => l.Order).ThenInclude(o => o.Items)
+            .FirstOrDefaultAsync(l => l.Id == orderItemId, ct);
+
+        if (line is null) return OperationResult.Fail("NotFound", "That line no longer exists.");
+
+        var order = line.Order;
+
+        if (order.Status is OrderStatus.Completed or OrderStatus.Cancelled)
+        {
+            return OperationResult.Fail("Closed", "That order is closed.");
+        }
+
+        if (!isOwner && order.TakenByUserId != userId)
+        {
+            return OperationResult.Fail("Forbidden", "That's another waiter's order.");
+        }
+
+        if (line.LineType == LineType.DealComponent)
+        {
+            return OperationResult.Fail(
+                "ComponentVoid",
+                "You can't remove one part of a deal. Void the whole deal and order the items separately.");
+        }
+
+        if (line.IsVoided) return OperationResult.Success;
+
+        if (line.KotPrintedAtUtc is null)
+        {
+            return OperationResult.Fail(
+                "NotPrinted", "The kitchen hasn't seen this yet — remove it from the cart instead.");
+        }
+
+        var now = DateTime.UtcNow;
+
+        Void(line, now, userId, reason);
+
+        foreach (var component in order.Items.Where(c => c.ParentOrderItemId == line.Id && !c.IsVoided))
+        {
+            Void(component, now, userId, reason);
+        }
+
+        OrderTotals.Apply(order, OrderTotals.Subtotal(order.Items));
+
+        // An order with nothing billable left should not sit at zero waiting to be paid.
+        if (order.Items.All(l => l.IsVoided) && order.Items.Count > 0)
+        {
+            order.Status = OrderStatus.Cancelled;
+            order.CancelledAtUtc = now;
+            order.CancelledByUserId = userId;
+            order.CancelReason = "All items voided";
+        }
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        return OperationResult.Success;
+
+        static void Void(OrderItem item, DateTime now, string userId, string? reason)
+        {
+            item.IsVoided = true;
+            item.VoidedAtUtc = now;
+            item.VoidedByUserId = userId;
+            item.VoidReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
+        }
+    }
+
+    // ---- order-level edits ----
+
+    /// <summary>Owner only. Discount is applied per order, never per line.</summary>
+    public async Task<OperationResult> SetDiscountAsync(
+        int orderId, ChargeType type, decimal? rate, int amountPaisa, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null || !isOwner)
+        {
+            return OperationResult.Fail("Forbidden", "Only the owner can apply a discount.");
+        }
+
+        if (type == ChargeType.Percent && rate is not (>= 0 and <= 100))
+        {
+            return OperationResult.Fail("InvalidDiscount", "Enter a percentage between 0 and 100.");
+        }
+
+        if (type == ChargeType.Amount && amountPaisa < 0)
+        {
+            return OperationResult.Fail("InvalidDiscount", "Enter a valid amount.");
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var order = await db.Set<CustomerOrder>()
+            .Include(o => o.Items)
+            .FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+        if (order is null) return OperationResult.Fail("NotFound", "That order no longer exists.");
+
+        if (order.Status is OrderStatus.Completed or OrderStatus.Cancelled)
+        {
+            return OperationResult.Fail("Closed", "That order is closed.");
+        }
+
+        order.DiscountType = type;
+
+        // The shape check constraint wants a rate exactly when the type is percent.
+        order.DiscountRate = type == ChargeType.Percent ? rate : null;
+        order.DiscountPaisa = type == ChargeType.Amount ? amountPaisa : 0;
+
+        OrderTotals.Apply(order, OrderTotals.Subtotal(order.Items));
+
+        await db.SaveChangesAsync(ct);
+
+        return OperationResult.Success;
+    }
+
+    public async Task<OperationResult> SetNotesAsync(
+        int orderId, string? notes, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var order = await db.Set<CustomerOrder>().FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+        if (order is null) return OperationResult.Fail("NotFound", "That order no longer exists.");
+
+        if (order.Status is OrderStatus.Completed or OrderStatus.Cancelled)
+        {
+            return OperationResult.Fail("Closed", "That order is closed.");
+        }
+
+        order.Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
+        await db.SaveChangesAsync(ct);
+
+        return OperationResult.Success;
+    }
+
+    /// <summary>
+    /// Moves a live order to another table, another area, or to area-level.
+    ///
+    /// Area and table always move together in one transaction — the composite FK rejects a
+    /// mismatch. <c>TakenByUserId</c> never changes: the waiter who took the order keeps it,
+    /// even if they are not assigned to the new area.
+    /// </summary>
+    public async Task<OperationResult> MoveAsync(
+        int orderId, int areaId, int? tableId, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null) return OperationResult.Fail("Forbidden", "You're not signed in.");
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var order = await db.Set<CustomerOrder>().FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+        if (order is null) return OperationResult.Fail("NotFound", "That order no longer exists.");
+
+        if (order.Status is OrderStatus.Completed or OrderStatus.Cancelled)
+        {
+            return OperationResult.Fail("Closed", "That order is closed.");
+        }
+
+        if (!isOwner && order.TakenByUserId != userId)
+        {
+            return OperationResult.Fail("Forbidden", "That's another waiter's order.");
+        }
+
+        // Take-away cannot become dine-in. Order type is immutable.
+        if (order.OrderType == OrderType.TakeAway)
+        {
+            return OperationResult.Fail("TakeAway", "A take-away order can't be moved to a table.");
+        }
+
+        var check = await ValidatePlacementAsync(
+            db, new OrderPlacement(OrderType.DineIn, areaId, tableId), orderId, ct);
+
+        if (!check.Succeeded) return check;
+
+        order.AreaId = areaId;
+        order.DiningTableId = tableId;
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return OperationResult.Success;
+        }
+        catch (DbUpdateException ex)
+        {
+            logger.LogWarning(ex, "Move failed for order {OrderId}", orderId);
+            return OperationResult.Fail("MoveFailed", "That table was taken a moment ago.");
+        }
+    }
+
+    // ---- helpers ----
+
+    private static async Task<OperationResult> ValidatePlacementAsync(
+        AppDbContext db, OrderPlacement placement, int? excludeOrderId, CancellationToken ct)
+    {
+        if (placement.OrderType == OrderType.TakeAway)
+        {
+            return placement.AreaId is null && placement.TableId is null
+                ? OperationResult.Success
+                : OperationResult.Fail("BadPlacement", "A take-away order can't have a table.");
+        }
+
+        if (placement.AreaId is null)
+        {
+            return OperationResult.Fail("BadPlacement", "Pick an area first.");
+        }
+
+        var areaActive = await db.Set<Area>().AsNoTracking()
+            .AnyAsync(a => a.Id == placement.AreaId && a.IsActive, ct);
+
+        if (!areaActive) return OperationResult.Fail("AreaInactive", "That area isn't available.");
+
+        if (placement.TableId is null) return OperationResult.Success;
+
+        var table = await db.Set<DiningTable>().AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == placement.TableId, ct);
+
+        if (table is null || !table.IsActive)
+        {
+            return OperationResult.Fail("TableInactive", "That table isn't available.");
+        }
+
+        if (table.AreaId != placement.AreaId)
+        {
+            return OperationResult.Fail("TableAreaMismatch", "That table is in a different area.");
+        }
+
+        var occupied = await db.Set<CustomerOrder>().AsNoTracking()
+            .AnyAsync(o => o.DiningTableId == placement.TableId
+                && o.Id != excludeOrderId
+                && o.Status != OrderStatus.Completed
+                && o.Status != OrderStatus.Cancelled, ct);
+
+        return occupied
+            ? OperationResult.Fail("TableOccupied", "That table already has an open order.")
+            : OperationResult.Success;
+    }
+
+    /// <summary>
+    /// Turns cart drafts into ledger rows, snapshotting every field the row will ever need.
+    /// Prices come from the catalog *now*; from this point the line stands alone and a later
+    /// price change can never rewrite it.
+    /// </summary>
+    private static async Task<(OperationResult Result, List<OrderItem> Lines)> BuildLinesAsync(
+        AppDbContext db, IReadOnlyList<CartLine> cart, int startLineNo, CancellationToken ct)
+    {
+        var result = new List<OrderItem>();
+
+        if (cart.Count == 0) return (OperationResult.Success, result);
+
+        var now = DateTime.UtcNow;
+        var lineNo = startLineNo;
+
+        var variantIds = cart.Where(c => c.Kind == CartLineKind.Item && c.VariantId is not null)
+            .Select(c => c.VariantId!.Value).Distinct().ToList();
+
+        var dealIds = cart.Where(c => c.Kind == CartLineKind.Deal && c.DealId is not null)
+            .Select(c => c.DealId!.Value).Distinct().ToList();
+
+        var variants = await db.Set<MenuItemVariant>().AsNoTracking()
+            .Where(v => variantIds.Contains(v.Id))
+            .Select(v => new
+            {
+                v.Id,
+                v.NameEng,
+                v.PricePaisa,
+                v.IsAvailable,
+                v.MenuItemId,
+                ItemName = v.MenuItem.NameEng,
+                ItemNameUr = v.MenuItem.NameUr,
+                ItemLive = v.MenuItem.IsActive && v.MenuItem.IsAvailable
+            })
+            .ToDictionaryAsync(v => v.Id, ct);
+
+        var deals = await db.Set<Deal>().AsNoTracking()
+            .Where(d => dealIds.Contains(d.Id))
+            .Select(d => new
+            {
+                d.Id,
+                d.NameEng,
+                d.PricePaisa,
+                d.IsAvailable,
+                Components = d.DealItems.Select(c => new
+                {
+                    c.MenuItemVariantId,
+                    c.Quantity,
+                    VariantName = c.MenuItemVariant.NameEng,
+                    c.MenuItemVariant.MenuItemId,
+                    ItemName = c.MenuItemVariant.MenuItem.NameEng,
+                    ItemNameUr = c.MenuItemVariant.MenuItem.NameUr
+                }).ToList()
+            })
+            .ToDictionaryAsync(d => d.Id, ct);
+
+        foreach (var draft in cart)
+        {
+            if (draft.Quantity < 1)
+            {
+                return (OperationResult.Fail("BadQuantity", "Quantity must be at least 1."), []);
+            }
+
+            var notes = string.IsNullOrWhiteSpace(draft.Notes) ? null : draft.Notes.Trim();
+
+            if (draft.Kind == CartLineKind.Item)
+            {
+                if (draft.VariantId is null || !variants.TryGetValue(draft.VariantId.Value, out var v))
+                {
+                    return (OperationResult.Fail(
+                        "ItemGone", "Something in the cart is no longer on the menu. Refresh and try again."), []);
+                }
+
+                if (!v.IsAvailable || !v.ItemLive)
+                {
+                    return (OperationResult.Fail(
+                        "ItemUnavailable", $"{v.ItemName} isn't available right now."), []);
+                }
+
+                result.Add(new OrderItem
+                {
+                    LineNo = lineNo++,
+                    LineType = LineType.Item,
+                    MenuItemId = v.MenuItemId,
+                    MenuItemVariantId = v.Id,
+                    ItemNameSnapshot = v.ItemName,
+                    ItemNameUrSnapshot = v.ItemNameUr,
+                    VariantNameSnapshot = v.NameEng,
+                    Quantity = draft.Quantity,
+                    UnitPricePaisa = v.PricePaisa,
+                    TotalPricePaisa = v.PricePaisa * draft.Quantity,
+                    Notes = notes,
+                    CreatedAtUtc = now
+                });
+
+                continue;
+            }
+
+            if (draft.DealId is null || !deals.TryGetValue(draft.DealId.Value, out var deal))
+            {
+                return (OperationResult.Fail(
+                    "DealGone", "A deal in the cart is no longer on the menu. Refresh and try again."), []);
+            }
+
+            if (!deal.IsAvailable || deal.Components.Count == 0)
+            {
+                return (OperationResult.Fail(
+                    "DealUnavailable", $"{deal.NameEng} isn't available right now."), []);
+            }
+
+            // One header carrying the bundle price, plus N zero-priced component rows. The
+            // components must be real rows: inventory deduction walks every row carrying a
+            // variant, and a deal that is later hard-deleted stays fully reconstructable.
+            var header = new OrderItem
+            {
+                LineNo = lineNo++,
+                LineType = LineType.DealHeader,
+                DealId = deal.Id,
+                DealNameSnapshot = deal.NameEng,
+                Quantity = draft.Quantity,
+                UnitPricePaisa = deal.PricePaisa,
+                TotalPricePaisa = deal.PricePaisa * draft.Quantity,
+                Notes = notes,
+                CreatedAtUtc = now
+            };
+
+            foreach (var component in deal.Components)
+            {
+                header.Components.Add(new OrderItem
+                {
+                    LineNo = lineNo++,
+                    LineType = LineType.DealComponent,
+                    MenuItemId = component.MenuItemId,
+                    MenuItemVariantId = component.MenuItemVariantId,
+                    ItemNameSnapshot = component.ItemName,
+                    ItemNameUrSnapshot = component.ItemNameUr,
+                    VariantNameSnapshot = component.VariantName,
+                    Quantity = component.Quantity * draft.Quantity,
+                    UnitPricePaisa = 0,
+                    TotalPricePaisa = 0,
+                    CreatedAtUtc = now
+                });
+            }
+
+            result.Add(header);
+        }
+
+        return (OperationResult.Success, result);
+    }
+}

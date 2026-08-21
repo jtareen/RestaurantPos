@@ -1,0 +1,100 @@
+﻿@* Which size. Only opens for a dish that has more than one available — a single-size dish adds
+   on the tap and never sees this.
+
+   The default size is preselected, so the common case is tap, tap, done. *@
+
+<AppDialog Visible="@Visible" VisibleChanged="OnVisibleChanged"
+           Title="@(Item?.NameEng ?? "Pick a size")"
+           Subtitle="Pick a size to add."
+           ConfirmText="Add to order"
+           OnConfirm="ConfirmAsync" OnCancel="CancelAsync">
+    @if (Visible)
+    {
+        <ul class="vp-list">
+            @foreach (var variant in Variants)
+            {
+                var selected = _selectedId == variant.Id;
+
+                <li @key="variant.Id">
+                    <button type="button" class="vp-row @(selected ? "is-on" : null)"
+                            @onclick="() => _selectedId = variant.Id">
+
+                        <span class="vp-text">
+                            <span class="vp-name">
+                                @variant.NameEng
+
+                                @if (variant.IsDefault)
+                                {
+                                    <TagPill Text="Default" Tone="TagPill.PillTone.Info" />
+                                }
+                            </span>
+
+                            @if (!string.IsNullOrWhiteSpace(variant.NameUr))
+                            {
+                                <span class="vp-urdu" dir="rtl" lang="ur">@variant.NameUr</span>
+                            }
+                        </span>
+
+                        <span class="vp-price">@variant.PriceText</span>
+                    </button>
+                </li>
+            }
+        </ul>
+
+        <div class="vp-qty">
+            <span class="vp-qty-label">How many</span>
+            <QuantityStepper Value="@_quantity" ValueChanged="q => _quantity = q" />
+        </div>
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    [Parameter] public MenuTile? Item { get; set; }
+    [Parameter] public IReadOnlyList<VariantChoice> Variants { get; set; } = [];
+
+    /// <summary>The chosen size and how many of it.</summary>
+    [Parameter] public EventCallback<(VariantChoice Variant, int Quantity)> OnPicked { get; set; }
+
+    private int? _selectedId;
+    private int _quantity = 1;
+
+    protected override void OnParametersSet()
+    {
+        if (!Visible)
+        {
+            return;
+        }
+
+        // Reset whenever the dialog is opened against a different dish, but leave a selection
+        // alone during the re-renders that follow a tap.
+        if (_selectedId is null || Variants.All(v => v.Id != _selectedId))
+        {
+            _selectedId = Variants.FirstOrDefault(v => v.IsDefault)?.Id ?? Variants.FirstOrDefault()?.Id;
+            _quantity = 1;
+        }
+    }
+
+    private async Task ConfirmAsync()
+    {
+        var variant = Variants.FirstOrDefault(v => v.Id == _selectedId);
+
+        if (variant is null) return;
+
+        await OnPicked.InvokeAsync((variant, Math.Max(_quantity, 1)));
+        await CloseAsync();
+    }
+
+    private Task CancelAsync() => CloseAsync();
+
+    private Task OnVisibleChanged(bool visible) => visible ? Task.CompletedTask : CloseAsync();
+
+    private async Task CloseAsync()
+    {
+        _selectedId = null;
+        _quantity = 1;
+        await VisibleChanged.InvokeAsync(false);
+    }
+}

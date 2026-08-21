@@ -1,0 +1,543 @@
+﻿@page "/order"
+@page "/order/{OrderId:int}"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner,Waiter")]
+@implements IDisposable
+@inject OrderQueryService OrderQuery
+@inject OrderAdminService OrderAdmin
+ @inject OrderStatusService StatusService
+@inject OrderPrintService Printing
+@inject OrderNotifier Notifier
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+@inject ILogger<OrderTaking> Logger
+
+@* Two screens, one route. Which one shows depends only on whether a placement has been chosen,
+   which keeps the back button honest: leaving the menu returns to the tables, and leaving the
+   tables leaves the page.
+
+   Nothing is written until Send is pressed. A cart abandoned at a table leaves no row behind,
+   no held table, and nothing for the owner to clean up. *@
+
+@if (_placement is null && OrderId is null)
+{
+    <TablePanel Title="New order" Subtitle="Pick a table, an area, or take-away.">
+        <ChildContent>
+            <PlacementPicker @ref="_picker"
+                             Disabled="@_busy"
+                             OnPick="StartAsync"
+                             OnOpenOrder="OpenExistingAsync" />
+        </ChildContent>
+    </TablePanel>
+}
+else
+{
+    <div class="ot">
+        <div class="ot-bar">
+            <MudIconButton Icon="@Icons.Material.Outlined.ArrowBack" Size="Size.Medium"
+                           Disabled="@_busy" title="Back" OnClick="BackAsync" />
+
+            <div class="ot-where">
+                <span class="ot-place">@PlacementLabel</span>
+
+                @if (_detail is not null)
+                {
+                    <span class="ot-meta">Order #@_detail.OrderNum</span>
+                }
+                else
+                {
+                    <span class="ot-meta">New order</span>
+                }
+            </div>
+
+            @if (_detail is not null)
+            {
+                <OrderStatusChip Status="_detail.Status" />
+            }
+        </div>
+
+        <div class="ot-body">
+            <MenuBrowser @ref="_menu" Cart="_cart" Disabled="@_busy"
+                         OnAddItem="AddItemAsync" OnAddDeal="AddDealAsync" />
+        </div>
+
+        @* The bar that is always reachable with a thumb: what is in the cart, what it costs, and
+           the one action that matters. *@
+        <div class="ot-foot">
+            <button type="button" class="ot-view" disabled="@_busy" @onclick="() => _cartOpen = true">
+                <MudIcon Icon="@Icons.Material.Outlined.ShoppingCart" Size="Size.Small" />
+                <span>View cart</span>
+
+                @if (_cart.ItemCount > 0)
+                {
+                    <span class="ot-count">@_cart.ItemCount</span>
+                }
+            </button>
+
+            <div class="ot-total">
+                <span class="ot-total-label">Total</span>
+                <span class="ot-total-value">@Money.Format(_cart.SubtotalPaisa)</span>
+            </div>
+
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Large"
+                       StartIcon="@Icons.Material.Outlined.Send"
+                       Disabled="@(_busy || !CanSend)"
+                       OnClick="SendAsync">@SendLabel</MudButton>
+        </div>
+
+        <CartPanel Cart="_cart" AsSheet="true"
+                   Open="@_cartOpen" OpenChanged="v => _cartOpen = v"
+                   Title="@PlacementLabel"
+                   Disabled="@_busy"
+                   OnChanged="OnCartChangedAsync"
+                   OnVoidLine="RequestVoidAsync">
+            <Actions>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true"
+                           Disabled="@(_busy || !CanSend)"
+                           OnClick="SendAsync">@SendLabel</MudButton>
+
+                @if (_detail is { Status: OrderStatus.Ready })
+                {
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" FullWidth="true"
+                               StartIcon="@Icons.Material.Outlined.RoomService"
+                               Disabled="@_busy"
+                               OnClick="MarkServedAsync">Mark as served</MudButton>
+                }
+            </Actions>
+        </CartPanel>
+    </div>
+}
+
+<VariantPickerDialog Visible="@_pickerOpen" VisibleChanged="v => _pickerOpen = v"
+                     Item="_pickerItem" Variants="_pickerVariants"
+                     OnPicked="OnVariantPickedAsync" />
+
+<AppDialog Visible="@_voidOpen" VisibleChanged="v => { if (!v) CloseVoid(); }"
+           Title="@($"Remove {_voidTarget?.DisplayName}?")"
+           Subtitle="The kitchen has already started this."
+           ConfirmText="Void and tell the kitchen" Busy="@_busy" BusyText="Voiding"
+           OnConfirm="ConfirmVoidAsync" OnCancel="CloseVoid">
+    @if (_voidOpen)
+    {
+        <MudText Typo="Typo.body2">
+            The line stays on the bill, struck through and not charged, and a cancellation slip
+            prints in the kitchen so the cook stops.
+        </MudText>
+
+        <ReasonChips @bind-Value="_voidReason" Disabled="@_busy" />
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public int? OrderId { get; set; }
+
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private readonly Cart _cart = new();
+
+    private PlacementPicker? _picker;
+    private MenuBrowser? _menu;
+
+    private OrderPlacement? _placement;
+    private OrderDetail? _detail;
+
+    private bool _busy;
+    private bool _cartOpen;
+
+    private bool _pickerOpen;
+    private MenuTile? _pickerItem;
+    private IReadOnlyList<VariantChoice> _pickerVariants = [];
+
+    private bool _voidOpen;
+    private CartLine? _voidTarget;
+    private string? _voidReason;
+
+    private string _userId = "";
+
+    private string PlacementLabel =>
+        _detail?.PlacementLabel
+        ?? (_placement?.OrderType == OrderType.TakeAway ? "Take-away"
+            : _placement?.TableId is not null ? "Table"
+            : "Area order");
+
+    private string SendLabel => _detail is null ? "Send to counter" : "Send changes";
+
+    // A new order needs something in it; an existing one needs something to have changed.
+    // Without the second test, "Send changes" on an untouched order would fire a pointless
+    // notification at the owner mid-service.
+    private bool CanSend => _detail is null ? !_cart.IsEmpty : _cart.IsDirty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthState;
+        _userId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "";
+
+        Notifier.BoardChanged += OnBoardChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (OrderId is { } id && _detail?.Id != id)
+        {
+            await LoadOrderAsync(id);
+        }
+    }
+
+    private void OnBoardChanged() => InvokeAsync(async () =>
+    {
+        // Only the table grid needs refreshing from someone else's activity. Reloading the cart
+        // out from under a waiter mid-edit would throw away what they have tapped.
+        if (_placement is null && OrderId is null && _picker is not null)
+        {
+            await _picker.RefreshAsync();
+        }
+    });
+
+    // ---- opening ----
+
+    private Task StartAsync(OrderPlacement placement)
+    {
+        _placement = placement;
+        _detail = null;
+        _cart.Load([]);
+
+        return Task.CompletedTask;
+    }
+
+    private void OpenExisting(int orderId) => Nav.NavigateTo($"/order/{orderId}");
+
+    private Task OpenExistingAsync(int orderId)
+    {
+        OpenExisting(orderId);
+        return Task.CompletedTask;
+    }
+
+    private async Task LoadOrderAsync(int orderId)
+    {
+        _busy = true;
+
+        try
+        {
+            var detail = await OrderQuery.GetDetailAsync(orderId);
+
+            if (detail is null)
+            {
+                Snackbar.Add("That order no longer exists.", Severity.Error);
+                Nav.NavigateTo("/my-orders");
+                return;
+            }
+
+            if (!detail.IsLive)
+            {
+                Snackbar.Add("That order is closed.", Severity.Info);
+                Nav.NavigateTo("/my-orders");
+                return;
+            }
+
+            _detail = detail;
+            _placement = new OrderPlacement(detail.OrderType, detail.AreaId, detail.TableId);
+            _cart.Load(Cart.FromOrderLines(detail.Lines));
+            _menu?.Refresh();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to open order {OrderId}", orderId);
+            Snackbar.Add("Couldn't open that order. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task BackAsync()
+    {
+        // Leaving an edit goes back to where it was opened from, not to the table grid — the
+        // waiter came from their own list and expects to land there again.
+        if (_detail is not null)
+        {
+            Nav.NavigateTo("/my-orders");
+            return Task.CompletedTask;
+        }
+
+        _placement = null;
+        _cart.Clear();
+
+        return Task.CompletedTask;
+    }
+
+    // ---- adding ----
+
+    private async Task AddItemAsync(MenuTile item)
+    {
+        if (item.NeedsVariantPicker)
+        {
+            try
+            {
+                _pickerVariants = await OrderQuery.ListVariantChoicesAsync(item.Id);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Failed to load sizes for item {ItemId}", item.Id);
+                Snackbar.Add("Couldn't load the sizes. Try again.", Severity.Error);
+                return;
+            }
+
+            if (_pickerVariants.Count == 0)
+            {
+                Snackbar.Add($"{item.NameEng} has no sizes available right now.", Severity.Info);
+                return;
+            }
+
+            _pickerItem = item;
+            _pickerOpen = true;
+            return;
+        }
+
+        _cart.Add(new CartLine
+        {
+            Kind = CartLineKind.Item,
+            VariantId = item.DefaultVariantId,
+            MenuItemId = item.Id,
+            DisplayName = item.NameEng,
+            NameUr = item.NameUr,
+            UnitPricePaisa = item.DefaultPricePaisa,
+            Quantity = 1
+        });
+
+        await OnCartChangedAsync();
+    }
+
+    private async Task OnVariantPickedAsync((VariantChoice Variant, int Quantity) picked)
+    {
+        if (_pickerItem is null) return;
+
+        _cart.Add(new CartLine
+        {
+            Kind = CartLineKind.Item,
+            VariantId = picked.Variant.Id,
+            MenuItemId = _pickerItem.Id,
+            DisplayName = _pickerItem.NameEng,
+            NameUr = _pickerItem.NameUr,
+            VariantName = picked.Variant.NameEng,
+            UnitPricePaisa = picked.Variant.PricePaisa,
+            Quantity = picked.Quantity
+        });
+
+        _pickerItem = null;
+        await OnCartChangedAsync();
+    }
+
+    private async Task AddDealAsync(DealTile deal)
+    {
+        _cart.Add(new CartLine
+        {
+            Kind = CartLineKind.Deal,
+            DealId = deal.Id,
+            DisplayName = deal.NameEng,
+            NameUr = deal.NameUr,
+            UnitPricePaisa = deal.PricePaisa,
+            Quantity = 1,
+            ComponentLabels = deal.ComponentLabels
+        });
+
+        await OnCartChangedAsync();
+    }
+
+    private Task OnCartChangedAsync()
+    {
+        // Badges live on the menu but are derived from the cart, and the cart is mutated in
+        // place, so nothing else would tell the grid to re-render.
+        _menu?.Refresh();
+        StateHasChanged();
+
+        return Task.CompletedTask;
+    }
+
+    // ---- sending ----
+
+    private async Task SendAsync()
+    {
+        if (_busy || !CanSend) return;
+
+        _busy = true;
+
+        try
+        {
+            if (_detail is null)
+            {
+                await CreateAsync();
+                return;
+            }
+
+            await SaveChangesAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to send order");
+            Snackbar.Add("Couldn't send that order. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        if (_placement is null) return;
+
+        var (result, orderId) = await OrderAdmin.CreateAsync(_placement, _cart.Lines.ToList());
+
+        if (!result.Succeeded)
+        {
+            Snackbar.Add(result.FirstMessage("Couldn't place that order."), Severity.Error);
+            return;
+        }
+
+        var row = await OrderQuery.GetRowAsync(orderId);
+
+        if (row is not null)
+        {
+            Notifier.NotifyPlaced(new OrderEvent(
+                row.Id, row.OrderNum, row.Status, row.PlacementLabel, row.TakenByUserId,
+                $"New order #{row.OrderNum} — {row.PlacementLabel}"));
+        }
+
+        Snackbar.Add("Order sent to the counter.", Severity.Success);
+
+        _cart.Clear();
+        _cartOpen = false;
+        _placement = null;
+
+        Nav.NavigateTo("/my-orders");
+    }
+
+    private async Task SaveChangesAsync()
+    {
+        if (_detail is null) return;
+
+        var outcome = await OrderAdmin.SaveLinesAsync(_detail.Id, _cart.Lines.ToList());
+
+        if (!outcome.Result.Succeeded)
+        {
+            Snackbar.Add(outcome.Result.FirstMessage("Couldn't save those changes."), Severity.Error);
+            return;
+        }
+
+        _cart.MarkSaved();
+
+        // Only worth telling the owner once the kitchen has already seen the order. Edits while
+        // it is still pending are ordinary order-taking, not a change of plan.
+        if (outcome.Changed && _detail.Status != OrderStatus.Pending)
+        {
+            Notifier.NotifyModified(new OrderEvent(
+                _detail.Id, _detail.OrderNum, _detail.Status, _detail.PlacementLabel, _detail.TakenByUserId,
+                $"Order #{_detail.OrderNum} changed — {_detail.PlacementLabel}"));
+        }
+        else
+        {
+            Notifier.NotifyBoardChanged();
+        }
+
+        Snackbar.Add("Changes sent.", Severity.Success);
+        _cartOpen = false;
+
+        Nav.NavigateTo("/my-orders");
+    }
+
+    private async Task MarkServedAsync()
+    {
+        if (_detail is null || _busy) return;
+
+        _busy = true;
+
+        try
+        {
+            var result = await StatusService.MarkServedAsync(_detail.Id);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't mark that as served."), Severity.Error);
+                return;
+            }
+
+            Notifier.NotifyStatusChanged(new OrderEvent(
+                _detail.Id, _detail.OrderNum, OrderStatus.Served, _detail.PlacementLabel,
+                _detail.TakenByUserId, $"Order #{_detail.OrderNum} served"));
+
+            Snackbar.Add("Marked as served.", Severity.Success);
+            Nav.NavigateTo("/my-orders");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // ---- voiding a printed line ----
+
+    private Task RequestVoidAsync(CartLine line)
+    {
+        if (_busy) return Task.CompletedTask;
+
+        _voidTarget = line;
+        _voidReason = null;
+        _voidOpen = true;
+
+        return Task.CompletedTask;
+    }
+
+    private void CloseVoid()
+    {
+        _voidOpen = false;
+        _voidTarget = null;
+        _voidReason = null;
+    }
+
+    private async Task ConfirmVoidAsync()
+    {
+        if (_detail is null || _voidTarget?.OrderItemId is not { } lineId) return;
+
+        _busy = true;
+
+        try
+        {
+            var result = await OrderAdmin.VoidLineAsync(lineId, _voidReason);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't void that line."), Severity.Error);
+                return;
+            }
+
+            // The data is already correct at this point. A printer that does not answer is
+            // worth saying out loud, but it must not undo the void.
+            var print = await Printing.PrintCancellationAsync(_detail.Id, [lineId]);
+
+            Snackbar.Add(
+                print.Succeeded
+                    ? "Voided. Cancellation slip sent to the kitchen."
+                    : $"Voided, but the kitchen printer didn't answer — tell them directly. ({print.Error})",
+                print.Succeeded ? Severity.Success : Severity.Warning);
+
+            Notifier.NotifyModified(new OrderEvent(
+                _detail.Id, _detail.OrderNum, _detail.Status, _detail.PlacementLabel,
+                _detail.TakenByUserId, $"Order #{_detail.OrderNum} — item voided"));
+
+            CloseVoid();
+            await LoadOrderAsync(_detail.Id);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to void line {LineId}", lineId);
+            Snackbar.Add("Couldn't void that line. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    public void Dispose() => Notifier.BoardChanged -= OnBoardChanged;
+}

@@ -7,21 +7,28 @@
 
                 <div class="nav-divider"></div>
 
+                <div class="nav-section">Service</div>
+                <MudNavLink Href="/orders" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.ViewKanban">Live orders</MudNavLink>
+                <MudNavLink Href="/pos" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.PointOfSale">Point of sale</MudNavLink>
+                <MudNavLink Href="/orders/history" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.History">History</MudNavLink>
+
+                <div class="nav-divider"></div>
+
                 <div class="nav-section">Manage</div>
-                <MudNavLink Href="/menu" Icon="@Icons.Material.Outlined.RestaurantMenu">Menu</MudNavLink>
-                <MudNavLink Href="/tables" Icon="@Icons.Material.Outlined.TableRestaurant">Tables</MudNavLink>
-                <MudNavLink Href="/expenses" Icon="@Icons.Material.Outlined.ReceiptLong">Expenses</MudNavLink>
-                <MudNavLink Href="/users" Icon="@Icons.Material.Outlined.Group">Users</MudNavLink>
-                <MudNavLink Href="/settings" Icon="@Icons.Material.Outlined.Settings">Settings</MudNavLink>
+                <MudNavLink Href="/menu" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.RestaurantMenu">Menu</MudNavLink>
+                <MudNavLink Href="/tables" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.TableRestaurant">Tables</MudNavLink>
+                <MudNavLink Href="/expenses" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.ReceiptLong">Expenses</MudNavLink>
+                <MudNavLink Href="/users" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.Group">Users</MudNavLink>
+                <MudNavLink Href="/settings" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.Settings">Settings</MudNavLink>
 
 
             </AuthorizeView>
 
             <AuthorizeView Roles="Waiter">
                 <div class="nav-section">Service</div>
-                <MudNavLink Href="/tables" Icon="@Icons.Material.Outlined.TableRestaurant">Tables</MudNavLink>
-                <MudNavLink Href="/my-orders" Icon="@Icons.Material.Outlined.ReceiptLong">My orders</MudNavLink>
-                <MudNavLink Href="/menu-view" Icon="@Icons.Material.Outlined.MenuBook">Menu</MudNavLink>
+                <MudNavLink Href="/order" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.AddShoppingCart">Take order</MudNavLink>
+                <MudNavLink Href="/my-orders" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.ReceiptLong">My orders</MudNavLink>
+                <MudNavLink Href="/menu-view" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.MenuBook">Menu</MudNavLink>
             </AuthorizeView>
         </MudNavMenu>
     </div>

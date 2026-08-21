@@ -1,0 +1,471 @@
+﻿@page "/orders"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@implements IDisposable
+@inject OrderQueryService OrderQuery
+@inject OrderStatusService Status
+@inject OrderPrintService Printing
+@inject OrderNotifier Notifier
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+@inject ILogger<LiveOrders> Logger
+
+@* The screen the owner lives on during service.
+
+   Four columns, one per live status, because the question this board answers all evening is
+   "what is waiting on me" — and that is a column, not a filter. Orders arrive in Pending without
+   a refresh: a waiter's phone and this PC are separate circuits sharing one singleton notifier. *@
+
+<TablePanel Title="Live orders" Subtitle="@Subtitle">
+
+    <Actions>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.History"
+                   OnClick="@(() => Nav.NavigateTo("/orders/history"))">History</MudButton>
+
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.PointOfSale"
+                   OnClick="@(() => Nav.NavigateTo("/pos"))">New order</MudButton>
+    </Actions>
+
+    <ChildContent>
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (_orders.Count == 0)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.RoomService"
+                        Title="Nothing on right now"
+                        Description="Orders sent from the floor land here the moment they're placed.">
+                <Action>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.PointOfSale"
+                               OnClick="@(() => Nav.NavigateTo("/pos"))">Take an order</MudButton>
+                </Action>
+            </EmptyState>
+        }
+        else
+        {
+            <div class="lo-board">
+                @foreach (var column in Columns)
+                {
+                    var rows = _orders.Where(o => o.Status == column.Status).ToList();
+
+                    <section class="lo-col" @key="column.Status">
+                        <header class="lo-col-head">
+                            <OrderStatusChip Status="column.Status" />
+                            <span class="lo-col-count">@rows.Count</span>
+                        </header>
+
+                        <p class="lo-col-hint">@column.Hint</p>
+
+                        <div class="lo-col-body">
+                            @if (rows.Count == 0)
+                            {
+                                <p class="lo-col-empty">Nothing here.</p>
+                            }
+                            else
+                            {
+                                @foreach (var order in rows)
+                                {
+                                    <LiveOrderCard @key="order.Id"
+                                                   Order="order"
+                                                   Expanded="@(_expandedId == order.Id)"
+                                                   Lines="@(_expandedId == order.Id ? _lines : [])"
+                                                   Disabled="@_busy"
+                                                   OnToggle="ToggleAsync"
+                                                   OnConfirm="ConfirmAsync"
+                                                   OnReady="MarkReadyAsync"
+                                                   OnServed="MarkServedAsync"
+                                                   OnPay="OpenPayment"
+                                                   OnCancel="RequestCancel"
+                                                   OnPrintBill="PrintBillAsync"
+                                                   OnPrintNewItems="PrintNewItemsAsync" />
+                                }
+                            }
+                        </div>
+                    </section>
+                }
+            </div>
+        }
+    </ChildContent>
+</TablePanel>
+
+<PaymentDialog Visible="@_payOpen" VisibleChanged="v => { if (!v) ClosePayment(); }"
+               OrderId="@_payTarget?.Id" Busy="@_busy"
+               OnConfirm="ConfirmPaymentAsync"
+               OnDiscountChanged="LoadAsync" />
+
+<AppDialog Visible="@_cancelOpen" VisibleChanged="v => { if (!v) CloseCancel(); }"
+           Title="@($"Cancel order #{_cancelTarget?.OrderNum}?")"
+           Subtitle="@(_cancelTarget?.PlacementLabel ?? "")"
+           ConfirmText="Cancel order" Busy="@_busy" BusyText="Cancelling"
+           OnConfirm="ConfirmCancelAsync" OnCancel="CloseCancel">
+    @if (_cancelOpen && _cancelTarget is not null)
+    {
+        <MudText Typo="Typo.body2">
+            Nothing is charged and the table is freed straight away. This order won't appear in
+            any sales total.
+            @if (_cancelTarget.Status is OrderStatus.Preparing or OrderStatus.Ready)
+            {
+                <text>A cancellation slip prints in the kitchen.</text>
+            }
+        </MudText>
+
+        <ReasonChips @bind-Value="_cancelReason" Disabled="@_busy" />
+    }
+</AppDialog>
+
+@code {
+    private sealed record Column(OrderStatus Status, string Hint);
+
+    private static readonly Column[] Columns =
+    [
+        new(OrderStatus.Pending, "Waiting for you to send to the kitchen"),
+        new(OrderStatus.Preparing, "Being cooked"),
+        new(OrderStatus.Ready, "Waiting to go out"),
+        new(OrderStatus.Served, "On the table, not paid")
+    ];
+
+    private IReadOnlyList<LiveOrderRow> _orders = [];
+    private IReadOnlyList<OrderLineRow> _lines = [];
+
+    private int? _expandedId;
+    private bool _loading = true;
+    private bool _busy;
+
+    private bool _payOpen;
+    private LiveOrderRow? _payTarget;
+
+    private bool _cancelOpen;
+    private LiveOrderRow? _cancelTarget;
+    private string? _cancelReason;
+
+    private string Subtitle
+    {
+        get
+        {
+            if (_orders.Count == 0) return "Nothing live";
+
+            var waiting = _orders.Count(o => o.Status == OrderStatus.Pending);
+            var changed = _orders.Count(o => o.HasNewItems);
+
+            var parts = new List<string> { $"{_orders.Count} live" };
+
+            if (waiting > 0) parts.Add($"{waiting} waiting on you");
+            if (changed > 0) parts.Add($"{changed} changed");
+
+            return string.Join(" · ", parts);
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        Notifier.OrderPlaced += OnPlaced;
+        Notifier.OrderModified += OnModified;
+        Notifier.BoardChanged += OnBoardChanged;
+
+        await LoadAsync();
+    }
+
+    // Handlers run on the publisher's thread, not this circuit's renderer.
+    private void OnPlaced(OrderEvent e) => InvokeAsync(() =>
+    {
+        Snackbar.Add(e.Message, Severity.Info);
+        StateHasChanged();
+    });
+
+    private void OnModified(OrderEvent e) => InvokeAsync(() =>
+    {
+        // Modified orders are the quiet failure mode of a kitchen — worth a louder toast than a
+        // new one, because nothing else on the board would draw the eye to it.
+        Snackbar.Add(e.Message, Severity.Warning);
+        StateHasChanged();
+    });
+
+    private void OnBoardChanged() => InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+
+        try
+        {
+            var rows = await OrderQuery.ListLiveAsync();
+            _orders = await OrderQuery.WithNamesAsync(rows);
+
+            if (_expandedId is not null)
+            {
+                if (_orders.All(o => o.Id != _expandedId))
+                {
+                    _expandedId = null;
+                    _lines = [];
+                }
+                else
+                {
+                    _lines = await OrderQuery.ListLinesAsync(_expandedId.Value);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load the live board");
+            Snackbar.Add("Couldn't load live orders. Try again.", Severity.Error);
+            _orders = [];
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task ToggleAsync(LiveOrderRow order)
+    {
+        if (_expandedId == order.Id)
+        {
+            _expandedId = null;
+            _lines = [];
+            return;
+        }
+
+        _expandedId = order.Id;
+
+        // Fetched on expand: a busy evening is thirty cards, and pulling every line for all of
+        // them to render four columns would be wasteful.
+        try
+        {
+            _lines = await OrderQuery.ListLinesAsync(order.Id);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load lines for order {OrderId}", order.Id);
+            _lines = [];
+        }
+    }
+
+    // ---- transitions ----
+
+    private async Task ConfirmAsync(LiveOrderRow order) =>
+        await RunAsync(order, async () =>
+        {
+            var (result, print) = await Status.ConfirmAsync(order.Id);
+
+            if (!result.Succeeded) return result.FirstMessage("Couldn't confirm that order.");
+
+            Notify(order, OrderStatus.Preparing, $"Order #{order.OrderNum} is in the kitchen");
+
+            // The status is already committed. A silent printer is worth saying out loud but
+            // must never undo the transition.
+            return print.Succeeded
+                ? null
+                : $"Confirmed, but the KOT didn't print — {print.Error} Use Print new items to retry.";
+        });
+
+    private async Task MarkReadyAsync(LiveOrderRow order) =>
+        await RunAsync(order, async () =>
+        {
+            var result = await Status.MarkReadyAsync(order.Id);
+
+            if (!result.Succeeded) return result.FirstMessage("Couldn't mark that ready.");
+
+            Notify(order, OrderStatus.Ready, $"Order #{order.OrderNum} is ready — {order.PlacementLabel}");
+            return null;
+        });
+
+    private async Task MarkServedAsync(LiveOrderRow order) =>
+        await RunAsync(order, async () =>
+        {
+            var result = await Status.MarkServedAsync(order.Id);
+
+            if (!result.Succeeded) return result.FirstMessage("Couldn't mark that served.");
+
+            Notify(order, OrderStatus.Served, $"Order #{order.OrderNum} served");
+            return null;
+        });
+
+    private async Task PrintNewItemsAsync(LiveOrderRow order) =>
+        await RunAsync(order, async () =>
+        {
+            var (result, kot) = await Status.PrintNewItemsAsync(order.Id);
+
+            if (!result.Succeeded) return result.FirstMessage("Couldn't send those to the kitchen.");
+
+            if (kot.NothingToPrint) return "The kitchen already has everything on this order.";
+
+            return kot.Print.Succeeded
+                ? null
+                : $"Couldn't reach the kitchen printer — {kot.Print.Error}";
+        });
+
+    private async Task PrintBillAsync(LiveOrderRow order) =>
+        await RunAsync(order, async () =>
+        {
+            // A bill printed before payment. Marked on the paper as not a receipt, so it can
+            // never double as proof of payment.
+            var print = await Printing.PrintBillAsync(order.Id, isProforma: true);
+
+            return print.Succeeded ? null : $"Couldn't print that bill — {print.Error}";
+        });
+
+    // ---- payment ----
+
+    private void OpenPayment(LiveOrderRow order)
+    {
+        if (_busy) return;
+
+        _payTarget = order;
+        _payOpen = true;
+    }
+
+    private void ClosePayment()
+    {
+        _payOpen = false;
+        _payTarget = null;
+    }
+
+    private async Task ConfirmPaymentAsync()
+    {
+        if (_payTarget is null || _busy) return;
+
+        var order = _payTarget;
+        _busy = true;
+
+        try
+        {
+            var (result, print) = await Status.CompleteAsync(order.Id);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't take that payment."), Severity.Error);
+                return;
+            }
+
+            Notify(order, OrderStatus.Completed, $"Order #{order.OrderNum} paid");
+
+            Snackbar.Add(
+                print.Succeeded
+                    ? $"#{order.OrderNum} paid."
+                    : $"#{order.OrderNum} paid, but the receipt didn't print — {print.Error} Reprint from History.",
+                print.Succeeded ? Severity.Success : Severity.Warning);
+
+            ClosePayment();
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to complete order {OrderId}", order.Id);
+            Snackbar.Add("Couldn't take that payment. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // ---- cancellation ----
+
+    private void RequestCancel(LiveOrderRow order)
+    {
+        if (_busy) return;
+
+        _cancelTarget = order;
+        _cancelReason = null;
+        _cancelOpen = true;
+    }
+
+    private void CloseCancel()
+    {
+        _cancelOpen = false;
+        _cancelTarget = null;
+        _cancelReason = null;
+    }
+
+    private async Task ConfirmCancelAsync()
+    {
+        if (_cancelTarget is null) return;
+
+        var order = _cancelTarget;
+        _busy = true;
+
+        try
+        {
+            var (result, print) = await Status.CancelAsync(order.Id, _cancelReason);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't cancel that order."), Severity.Error);
+                return;
+            }
+
+            Notify(order, OrderStatus.Cancelled, $"Order #{order.OrderNum} cancelled");
+
+            Snackbar.Add(
+                print.Succeeded
+                    ? $"#{order.OrderNum} cancelled."
+                    : $"#{order.OrderNum} cancelled, but the kitchen slip didn't print — tell them directly.",
+                print.Succeeded ? Severity.Success : Severity.Warning);
+
+            CloseCancel();
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to cancel order {OrderId}", order.Id);
+            Snackbar.Add("Couldn't cancel that order. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // ---- shared ----
+
+    /// <summary>
+    /// Runs an action, reloads, and reports. A returned string is a warning worth showing even
+    /// though the operation itself succeeded — which is nearly always a printer that went quiet.
+    /// </summary>
+    private async Task RunAsync(LiveOrderRow order, Func<Task<string?>> action)
+    {
+        if (_busy) return;
+
+        _busy = true;
+
+        try
+        {
+            var message = await action();
+
+            if (message is not null)
+            {
+                Snackbar.Add(message, Severity.Warning);
+            }
+
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Board action failed for order {OrderId}", order.Id);
+            Snackbar.Add("That didn't work. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Notify(LiveOrderRow order, OrderStatus status, string message) =>
+        Notifier.NotifyStatusChanged(new OrderEvent(
+            order.Id, order.OrderNum, status, order.PlacementLabel, order.TakenByUserId, message));
+
+    public void Dispose()
+    {
+        Notifier.OrderPlaced -= OnPlaced;
+        Notifier.OrderModified -= OnModified;
+        Notifier.BoardChanged -= OnBoardChanged;
+    }
+}

@@ -1,0 +1,45 @@
+﻿@* One order status, everywhere it appears. Colour carries the meaning, so the four live states
+   read at a glance across a room — which is the actual use: the owner scanning a board, not
+   reading a label. *@
+
+<span class="ost ost-@Key" title="@Title">
+    <span class="ost-dot" aria-hidden="true"></span>
+    @Label
+</span>
+
+@code {
+    [Parameter, EditorRequired] public OrderStatus Status { get; set; }
+
+    /// <summary>Shown alongside the status when an order has picked up items since its last KOT.</summary>
+    [Parameter] public bool HasNewItems { get; set; }
+
+    private string Key => Status switch
+    {
+        OrderStatus.Pending => "pending",
+        OrderStatus.Preparing => "preparing",
+        OrderStatus.Ready => "ready",
+        OrderStatus.Served => "served",
+        OrderStatus.Completed => "completed",
+        _ => "cancelled"
+    };
+
+    private string Label => Status switch
+    {
+        OrderStatus.Pending => "Pending",
+        OrderStatus.Preparing => "Preparing",
+        OrderStatus.Ready => "Ready",
+        OrderStatus.Served => "Served",
+        OrderStatus.Completed => "Paid",
+        _ => "Cancelled"
+    };
+
+    private string Title => Status switch
+    {
+        OrderStatus.Pending => "Waiting for the owner to confirm",
+        OrderStatus.Preparing => "In the kitchen",
+        OrderStatus.Ready => "Ready to take out",
+        OrderStatus.Served => "On the table, not paid yet",
+        OrderStatus.Completed => "Paid",
+        _ => "Cancelled"
+    };
+}

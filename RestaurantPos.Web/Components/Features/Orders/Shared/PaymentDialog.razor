@@ -1,0 +1,262 @@
+﻿@* Taking payment. The bill, a discount box, and one button.
+
+   Every figure here comes back from the server after each change rather than being worked out on
+   screen. That is deliberate: the totals helper is the single place an order total is computed,
+   and a dialog that did its own arithmetic would be the second place — which is exactly how a
+   POS ends up printing a bill that disagrees with its own daily report. *@
+
+@inject OrderQueryService OrderQuery
+@inject OrderAdminService OrderAdmin
+@inject ILogger<PaymentDialog> Logger
+
+<AppDialog Visible="@Visible" VisibleChanged="OnVisibleChanged"
+           Title="@(Detail is null ? "Payment" : $"Bill #{Detail.OrderNum}")"
+           Subtitle="@(Detail?.PlacementLabel ?? "")"
+           ConfirmText="Confirm payment"
+           BusyText="Taking payment" Busy="@Busy"
+           OnConfirm="() => OnConfirm.InvokeAsync()" OnCancel="CloseAsync">
+    @if (Visible)
+    {
+        @if (Detail is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <div class="pay-lines">
+                @foreach (var line in Detail.Lines.Where(l => !l.IsComponent))
+                {
+                    <div class="pay-line @(line.IsVoided ? "is-void" : null)" @key="line.Id">
+                        <span class="pay-qty">@line.Quantity</span>
+
+                        <span class="pay-name">
+                            @line.DisplayName
+
+                            @if (!string.IsNullOrWhiteSpace(line.VariantName))
+                            {
+                                <span class="pay-variant">@line.VariantName</span>
+                            }
+                        </span>
+
+                        <span class="pay-amount">@line.PriceText</span>
+                    </div>
+                }
+            </div>
+
+            <div class="pay-discount">
+                <p class="pay-label">Discount</p>
+
+                <div class="pay-discount-row">
+                    <MudButtonGroup Variant="Variant.Outlined" Size="Size.Small">
+                        <MudButton Color="@(_type == ChargeType.None ? Color.Primary : Color.Default)"
+                                   Disabled="@Busy"
+                                   OnClick="() => SetTypeAsync(ChargeType.None)">None</MudButton>
+
+                        <MudButton Color="@(_type == ChargeType.Percent ? Color.Primary : Color.Default)"
+                                   Disabled="@Busy"
+                                   OnClick="() => SetTypeAsync(ChargeType.Percent)">%</MudButton>
+
+                        <MudButton Color="@(_type == ChargeType.Amount ? Color.Primary : Color.Default)"
+                                   Disabled="@Busy"
+                                   OnClick="() => SetTypeAsync(ChargeType.Amount)">Rs</MudButton>
+                    </MudButtonGroup>
+
+                    @if (_type != ChargeType.None)
+                    {
+                        <input class="pay-input" inputmode="decimal" maxlength="10"
+                               disabled="@Busy"
+                               value="@_value"
+                               @onchange="OnValueChangedAsync"
+                               aria-label="Discount value" />
+
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                                   Disabled="@Busy" OnClick="ApplyAsync">Apply</MudButton>
+                    }
+                </div>
+
+                @if (_error is not null)
+                {
+                    <p class="pay-error">@_error</p>
+                }
+            </div>
+
+            <div class="pay-totals">
+                <div class="pay-total-row">
+                    <span>Subtotal</span>
+                    <span>@Money.Format(Detail.SubtotalPaisa)</span>
+                </div>
+
+                @if (Detail.DiscountPaisa > 0)
+                {
+                    <div class="pay-total-row">
+                        <span>@Detail.DiscountLabel</span>
+                        <span>-@Money.Format(Detail.DiscountPaisa)</span>
+                    </div>
+                }
+
+                @if (Detail.ServiceChargePaisa > 0)
+                {
+                    <div class="pay-total-row">
+                        <span>@Detail.ServiceChargeLabel</span>
+                        <span>@Money.Format(Detail.ServiceChargePaisa)</span>
+                    </div>
+                }
+
+                @if (Detail.TaxPaisa > 0)
+                {
+                    <div class="pay-total-row">
+                        <span>@Detail.TaxLabel</span>
+                        <span>@Money.Format(Detail.TaxPaisa)</span>
+                    </div>
+                }
+
+                @* Always shown, even at zero. The total is rounded up to the whole rupee so the
+                   drawer reconciles exactly, and the customer should be able to see where the
+                   difference came from. *@
+                <div class="pay-total-row is-muted">
+                    <span>Rounding</span>
+                    <span>+@Money.Format(Detail.RoundingAdjustmentPaisa)</span>
+                </div>
+
+                <div class="pay-total-row is-grand">
+                    <span>Total</span>
+                    <span>@Money.Format(Detail.TotalPaisa)</span>
+                </div>
+            </div>
+        }
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    [Parameter] public int? OrderId { get; set; }
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>Raised when the owner confirms. The page completes the order and prints.</summary>
+    [Parameter] public EventCallback OnConfirm { get; set; }
+
+    /// <summary>Raised after a discount lands, so the page can refresh its board.</summary>
+    [Parameter] public EventCallback OnDiscountChanged { get; set; }
+
+    private OrderDetail? Detail { get; set; }
+
+    private ChargeType _type = ChargeType.None;
+    private string _value = "";
+    private string? _error;
+
+    private int? _loadedId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible)
+        {
+            _loadedId = null;
+            Detail = null;
+            return;
+        }
+
+        if (OrderId is { } id && _loadedId != id)
+        {
+            _loadedId = id;
+            await LoadAsync(id);
+        }
+    }
+
+    private async Task LoadAsync(int orderId)
+    {
+        try
+        {
+            Detail = await OrderQuery.GetDetailAsync(orderId);
+
+            if (Detail is not null)
+            {
+                _type = Detail.DiscountType;
+                _value = Detail.DiscountType switch
+                {
+                    ChargeType.Percent => Detail.DiscountRate?.ToString("0.##") ?? "",
+                    ChargeType.Amount => Money.ToEditString(Detail.DiscountPaisa),
+                    _ => ""
+                };
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load order {OrderId} for payment", orderId);
+            Detail = null;
+        }
+    }
+
+    private async Task SetTypeAsync(ChargeType type)
+    {
+        _type = type;
+        _error = null;
+
+        // Clearing the discount is worth doing immediately — it is the "undo" of this box, and
+        // making someone type a zero and press Apply to undo a mis-tap is unkind at a till.
+        if (type == ChargeType.None)
+        {
+            _value = "";
+            await ApplyAsync();
+        }
+    }
+
+    private void OnValueChangedAsync(ChangeEventArgs e) => _value = e.Value?.ToString() ?? "";
+
+    private async Task ApplyAsync()
+    {
+        if (Detail is null) return;
+
+        _error = null;
+
+        decimal? rate = null;
+        var amountPaisa = 0;
+
+        if (_type == ChargeType.Percent)
+        {
+            if (!decimal.TryParse(_value, out var parsed) || parsed is < 0 or > 100)
+            {
+                _error = "Enter a percentage between 0 and 100.";
+                return;
+            }
+
+            rate = parsed;
+        }
+        else if (_type == ChargeType.Amount)
+        {
+            if (!Money.TryParseRupees(_value, out amountPaisa))
+            {
+                _error = "Numbers only, up to two decimal places.";
+                return;
+            }
+
+            if (amountPaisa > Detail.SubtotalPaisa)
+            {
+                _error = "A discount can't be more than the bill.";
+                return;
+            }
+        }
+
+        var result = await OrderAdmin.SetDiscountAsync(Detail.Id, _type, rate, amountPaisa);
+
+        if (!result.Succeeded)
+        {
+            _error = result.FirstMessage("Couldn't apply that discount.");
+            return;
+        }
+
+        await LoadAsync(Detail.Id);
+        await OnDiscountChanged.InvokeAsync();
+    }
+
+    private Task OnVisibleChanged(bool visible) => visible ? Task.CompletedTask : CloseAsync();
+
+    private async Task CloseAsync()
+    {
+        _loadedId = null;
+        Detail = null;
+        _error = null;
+        await VisibleChanged.InvokeAsync(false);
+    }
+}

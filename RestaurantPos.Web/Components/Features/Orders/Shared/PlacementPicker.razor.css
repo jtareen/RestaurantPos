@@ -1,0 +1,182 @@
+.pick {
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+    padding: 0.875rem;
+}
+
+/* Two equal columns: take-away and area orders are peers, and both are reached far more often
+   than any single table. */
+.pick-top {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+}
+
+.pick-areas {
+    display: flex;
+    gap: 0.375rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+    .pick-areas::-webkit-scrollbar {
+        display: none;
+    }
+
+.pick-area {
+    flex: 0 0 auto;
+    padding: 0.5rem 0.875rem;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 999px;
+    background: var(--mud-palette-surface);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--mud-palette-text-secondary);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+    .pick-area.is-on {
+        border-color: var(--mud-palette-primary);
+        background: var(--mud-palette-primary);
+        color: #fff;
+    }
+
+    .pick-area:focus-visible {
+        outline: 2px solid var(--mud-palette-primary);
+        outline-offset: 2px;
+    }
+
+.pick-section {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.pick-label {
+    margin: 0;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--mud-palette-text-secondary);
+}
+
+.pick-open {
+    display: flex;
+    gap: 0.5rem;
+    overflow-x: auto;
+    padding-bottom: 0.25rem;
+}
+
+.pick-open-card {
+    flex: 0 0 auto;
+    min-width: 9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.625rem 0.75rem;
+    border: 1px solid var(--mud-palette-primary);
+    border-radius: 0.625rem;
+    background: color-mix(in srgb, var(--mud-palette-primary) 6%, transparent);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.pick-open-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.pick-open-num {
+    font-size: 0.875rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.pick-open-meta {
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.pick-open-total {
+    font-size: 0.875rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.pick-grid {
+    display: grid;
+    /* 5.5rem gives four across on a narrow phone. A table tile is a target first and a card
+       second: the code has to be readable at arm's length while walking. */
+    grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr));
+    gap: 0.5rem;
+}
+
+.tbl {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    min-height: 5.5rem;
+    padding: 0.5rem 0.375rem;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.75rem;
+    background: var(--mud-palette-surface);
+    font: inherit;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+}
+
+    .tbl:active {
+        transform: scale(0.97);
+    }
+
+    .tbl.is-busy {
+        border-color: var(--mud-palette-primary);
+        background: color-mix(in srgb, var(--mud-palette-primary) 8%, transparent);
+    }
+
+    .tbl:focus-visible {
+        outline: 2px solid var(--mud-palette-primary);
+        outline-offset: 2px;
+    }
+
+@media (prefers-reduced-motion: reduce) {
+    .tbl:active {
+        transform: none;
+    }
+}
+
+.tbl-code {
+    font-size: 1.125rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.tbl-free {
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.tbl-total {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.tbl-who {
+    max-width: 100%;
+    font-size: 0.6875rem;
+    color: var(--mud-palette-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

@@ -1,0 +1,403 @@
+﻿@page "/my-orders"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner,Waiter")]
+@implements IDisposable
+@inject OrderQueryService OrderQuery
+@inject OrderStatusService StatusService
+@inject OrderAdminService OrderAdmin
+@inject OrderPrintService Printing
+@inject OrderNotifier Notifier
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+@inject ILogger<MyOrders> Logger
+
+@* Everything this waiter currently has open. Live orders only — a completed bill is the owner's
+   history screen, not a waiter's working list.
+
+   The list reorders itself so what needs doing sits at the top: ready first, because a plate
+   waiting under the heat lamp is the only thing on this screen with a deadline. *@
+
+<TablePanel Title="My orders" Subtitle="@Subtitle">
+
+    <Actions>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Add"
+                   Disabled="@_busy"
+                   OnClick="@(() => Nav.NavigateTo("/order"))">New order</MudButton>
+    </Actions>
+
+    <ChildContent>
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (_orders.Count == 0)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.ReceiptLong"
+                        Title="Nothing open"
+                        Description="Orders you take will stay here until they're paid.">
+                <Action>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.Add"
+                               OnClick="@(() => Nav.NavigateTo("/order"))">New order</MudButton>
+                </Action>
+            </EmptyState>
+        }
+        else
+        {
+            <ul class="mo-list">
+                @foreach (var order in _orders)
+                {
+                    var expanded = _expandedId == order.Id;
+
+                    <li class="mo-card @(order.Status == OrderStatus.Ready ? "is-ready" : null)"
+                        @key="order.Id">
+
+                        <button type="button" class="mo-main" disabled="@_busy"
+                                @onclick="() => Open(order)">
+
+                            <span class="mo-head">
+                                <span class="mo-place">@order.PlacementLabel</span>
+                                <OrderStatusChip Status="order.Status" />
+
+                                @if (order.HasNewItems)
+                                {
+                                    <TagPill Text="New items" Tone="TagPill.PillTone.Warning" />
+                                }
+                            </span>
+
+                            <span class="mo-meta">
+                                #@order.OrderNum · @order.LineCount
+                                @(order.LineCount == 1 ? "item" : "items") · @Ago(order.CreatedAtUtc)
+                            </span>
+
+                            <span class="mo-total">@order.TotalText</span>
+                        </button>
+
+                        <div class="mo-side">
+                            <MudIconButton Icon="@(expanded ? Icons.Material.Outlined.ExpandLess : Icons.Material.Outlined.ExpandMore)"
+                                           Size="Size.Small"
+                                           Disabled="@_busy"
+                                           title="@(expanded ? "Hide items" : "Show items")"
+                                           OnClick="() => ToggleAsync(order.Id)" />
+
+                            <MudIconButton Icon="@Icons.Material.Outlined.Edit"
+                                           Size="Size.Small" Color="Color.Primary"
+                                           Disabled="@_busy" title="Add or change items"
+                                           OnClick="() => Open(order)" />
+                        </div>
+
+                        @if (expanded)
+                        {
+                            <div class="mo-lines">
+                                @if (_lines.Count == 0)
+                                {
+                                    <p class="mo-empty">Nothing on this order yet.</p>
+                                }
+                                else
+                                {
+                                    @foreach (var line in _lines.Where(l => !l.IsComponent))
+                                    {
+                                        <div class="mo-line @(line.IsVoided ? "is-void" : null)" @key="line.Id">
+                                            <span class="mo-line-qty">@line.Quantity</span>
+
+                                            <span class="mo-line-name">
+                                                @line.DisplayName
+
+                                                @if (!string.IsNullOrWhiteSpace(line.VariantName))
+                                                {
+                                                    <span class="mo-line-variant">@line.VariantName</span>
+                                                }
+
+                                                @if (!line.IsVoided && !line.IsPrinted)
+                                                {
+                                                    <TagPill Text="Not sent yet" Tone="TagPill.PillTone.Warning" />
+                                                }
+                                            </span>
+
+                                            <span class="mo-line-amount">@line.PriceText</span>
+                                        </div>
+                                    }
+                                }
+                            </div>
+                        }
+
+                        <div class="mo-actions">
+                            @if (order.Status == OrderStatus.Ready)
+                            {
+                                @* The one action on this screen with a deadline attached. *@
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                                           StartIcon="@Icons.Material.Outlined.RoomService"
+                                           Disabled="@_busy"
+                                           OnClick="() => MarkServedAsync(order)">Mark as served</MudButton>
+                            }
+
+                            @if (CanCancel(order))
+                            {
+                                <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small"
+                                           Disabled="@_busy"
+                                           OnClick="() => RequestCancel(order)">Cancel</MudButton>
+                            }
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+    </ChildContent>
+</TablePanel>
+
+<AppDialog Visible="@_cancelOpen" VisibleChanged="v => { if (!v) CloseCancel(); }"
+           Title="@($"Cancel order #{_cancelTarget?.OrderNum}?")"
+           Subtitle="@CancelSubtitle"
+           ConfirmText="Cancel order" Busy="@_busy" BusyText="Cancelling"
+           OnConfirm="ConfirmCancelAsync" OnCancel="CloseCancel">
+    @if (_cancelOpen)
+    {
+        <MudText Typo="Typo.body2">
+            Nothing is charged and the table is freed straight away.
+            @if (_cancelTarget is { Status: OrderStatus.Preparing or OrderStatus.Ready })
+            {
+                <text>A cancellation slip prints in the kitchen.</text>
+            }
+        </MudText>
+
+        <ReasonChips @bind-Value="_cancelReason" Disabled="@_busy" />
+    }
+</AppDialog>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    private IReadOnlyList<LiveOrderRow> _orders = [];
+    private IReadOnlyList<OrderLineRow> _lines = [];
+
+    private int? _expandedId;
+    private bool _loading = true;
+    private bool _busy;
+
+    private bool _cancelOpen;
+    private LiveOrderRow? _cancelTarget;
+    private string? _cancelReason;
+
+    private string _userId = "";
+    private bool _isOwner;
+
+    private string Subtitle =>
+        _orders.Count == 0
+            ? "Nothing open"
+            : $"{_orders.Count} open · {_orders.Count(o => o.Status == OrderStatus.Ready)} ready to serve";
+
+    private string CancelSubtitle =>
+        _cancelTarget is null ? "" : _cancelTarget.PlacementLabel;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthState;
+        _userId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "";
+        _isOwner = state.User.IsInRole("Owner");
+
+        Notifier.BoardChanged += OnBoardChanged;
+        Notifier.OrderStatusChanged += OnStatusChanged;
+
+        await LoadAsync();
+    }
+
+    // Handlers run on the publisher's thread, not this circuit's renderer, so everything has to
+    // come back through InvokeAsync.
+    private void OnBoardChanged() => InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    private void OnStatusChanged(OrderEvent e) => InvokeAsync(() =>
+    {
+        // Only worth a toast on this screen when it is this waiter's order and the kitchen is
+        // telling them to come and get it.
+        if (e.TakenByUserId == _userId && e.Status == OrderStatus.Ready)
+        {
+            Snackbar.Add($"Order #{e.OrderNum} is ready — {e.PlacementLabel}", Severity.Success);
+        }
+
+        StateHasChanged();
+    });
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+
+        try
+        {
+            // The owner sees their own orders here too; the full board is a different screen.
+            var rows = await OrderQuery.ListLiveAsync(_userId);
+            rows = await OrderQuery.WithNamesAsync(rows);
+
+            _orders = rows
+                .OrderBy(o => o.Status switch
+                {
+                    OrderStatus.Ready => 0,
+                    OrderStatus.Served => 1,
+                    OrderStatus.Preparing => 2,
+                    _ => 3
+                })
+                .ThenBy(o => o.CreatedAtUtc)
+                .ToList();
+
+            if (_expandedId is not null && _orders.All(o => o.Id != _expandedId))
+            {
+                _expandedId = null;
+                _lines = [];
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load my orders");
+            Snackbar.Add("Couldn't load your orders. Try again.", Severity.Error);
+            _orders = [];
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void Open(LiveOrderRow order) => Nav.NavigateTo($"/order/{order.Id}");
+
+    private async Task ToggleAsync(int orderId)
+    {
+        if (_expandedId == orderId)
+        {
+            _expandedId = null;
+            _lines = [];
+            return;
+        }
+
+        _expandedId = orderId;
+
+        // Lines are fetched on expand rather than with the list: a waiter with eight tables open
+        // would otherwise pull a hundred rows to render eight cards.
+        try
+        {
+            _lines = await OrderQuery.ListLinesAsync(orderId);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load lines for order {OrderId}", orderId);
+            _lines = [];
+        }
+    }
+
+    private bool CanCancel(LiveOrderRow order) =>
+        // Waiter authority runs through ready — that is a customer changing their mind, and the
+        // waiter is the one standing there. Served means food was delivered and payment is being
+        // waived, which is the owner's call.
+        _isOwner || order.Status != OrderStatus.Served;
+
+    private async Task MarkServedAsync(LiveOrderRow order)
+    {
+        if (_busy) return;
+
+        _busy = true;
+
+        try
+        {
+            var result = await StatusService.MarkServedAsync(order.Id);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't mark that as served."), Severity.Error);
+                return;
+            }
+
+            Notifier.NotifyStatusChanged(new OrderEvent(
+                order.Id, order.OrderNum, OrderStatus.Served, order.PlacementLabel,
+                order.TakenByUserId, $"Order #{order.OrderNum} served"));
+
+            Snackbar.Add($"#{order.OrderNum} marked as served.", Severity.Success);
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to mark order {OrderId} served", order.Id);
+            Snackbar.Add("Couldn't mark that as served. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void RequestCancel(LiveOrderRow order)
+    {
+        if (_busy) return;
+
+        _cancelTarget = order;
+        _cancelReason = null;
+        _cancelOpen = true;
+    }
+
+    private void CloseCancel()
+    {
+        _cancelOpen = false;
+        _cancelTarget = null;
+        _cancelReason = null;
+    }
+
+    private async Task ConfirmCancelAsync()
+    {
+        if (_cancelTarget is null) return;
+
+        var order = _cancelTarget;
+        _busy = true;
+
+        try
+        {
+            var (result, print) = await StatusService.CancelAsync(order.Id, _cancelReason);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't cancel that order."), Severity.Error);
+                return;
+            }
+
+            Notifier.NotifyStatusChanged(new OrderEvent(
+                order.Id, order.OrderNum, OrderStatus.Cancelled, order.PlacementLabel,
+                order.TakenByUserId, $"Order #{order.OrderNum} cancelled"));
+
+            Snackbar.Add(
+                print.Succeeded
+                    ? $"#{order.OrderNum} cancelled."
+                    : $"#{order.OrderNum} cancelled, but the kitchen printer didn't answer — tell them directly.",
+                print.Succeeded ? Severity.Success : Severity.Warning);
+
+            CloseCancel();
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to cancel order {OrderId}", order.Id);
+            Snackbar.Add("Couldn't cancel that order. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Ago(DateTime utc)
+    {
+        var span = DateTime.UtcNow - utc;
+
+        // Minutes are what matters on a live board. Anything past an hour is already a problem
+        // someone is dealing with, so the precision stops being useful.
+        return span.TotalMinutes < 1 ? "just now"
+            : span.TotalHours < 1 ? $"{(int)span.TotalMinutes} min ago"
+            : $"{(int)span.TotalHours} hr ago";
+    }
+
+    public void Dispose()
+    {
+        Notifier.BoardChanged -= OnBoardChanged;
+        Notifier.OrderStatusChanged -= OnStatusChanged;
+    }
+}

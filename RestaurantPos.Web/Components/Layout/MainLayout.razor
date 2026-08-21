@@ -34,6 +34,9 @@
         <MudSpacer />
 
         <div class="app-bar-right">
+            @* Renders nothing for a waiter — the component authorizes itself. *@
+            <BusinessDayButton />
+
             <MudIconButton Icon="@Icons.Material.Outlined.NotificationsNone"
                            Size="Size.Medium" Class="app-bar-icon" />
             <MudIconButton Icon="@Icons.Material.Outlined.MailOutline"
@@ -79,8 +82,11 @@
 </MudLayout>
 
 @code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
     private bool _drawer = true;
     private string _query = "";
+    private bool _isOwner;
 
     private sealed record Crumb(string Label, string? Href = null);
 
@@ -89,10 +95,16 @@
     // Maps individual path segments (not whole paths) so the same table
     // works at any depth, e.g. "menu" resolves the same way in both
     // "/menu" and "/menu/deals".
+    //
+    // Keys must be unique - a repeated key in a collection initializer throws
+    // ArgumentException while this static field is being constructed, which
+    // takes the whole layout down on first render.
     private static readonly Dictionary<string, string> SegmentLabels = new()
     {
         ["orders"] = "Orders",
         ["my-orders"] = "My orders",
+        ["order"] = "Take order",
+        ["pos"] = "Point of sale",
         ["expenses"] = "Expenses",
         ["dashboard"] = "Dashboard",
         ["history"] = "History",
@@ -104,10 +116,20 @@
         ["settings"] = "Settings",
     };
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
+        // Read once here rather than per notification: an order arriving mid-service should not
+        // cost an auth state round trip before it can raise a toast.
+        if (AuthState is not null)
+        {
+            var state = await AuthState;
+            _isOwner = state.User.IsInRole("Owner");
+        }
+
         Notifier.OrderPlaced += OnOrderPlaced;
+        Notifier.OrderModified += OnOrderModified;
         Nav.LocationChanged += OnLocationChanged;
+
         _crumbs = CrumbsFor(Nav.Uri);
     }
 
@@ -138,8 +160,27 @@
         await Task.CompletedTask;
     }
 
-    private void OnOrderPlaced(string message) =>
-        InvokeAsync(() => Snackbar.Add(message, Severity.Info));
+    // Living in the layout rather than on the live-orders board is deliberate: the owner has to
+    // hear about a new order while sitting on Menu or Expenses, which is most of the evening.
+    // The board itself subscribes only to BoardChanged, so nothing is announced twice.
+    //
+    // Owner-only, because a waiter cannot act on another table's order and the noise would
+    // train them to ignore every toast, including the one telling them their own food is ready.
+    private void OnOrderPlaced(OrderEvent e)
+    {
+        if (!_isOwner) return;
+
+        InvokeAsync(() => Snackbar.Add(e.Message, Severity.Info));
+    }
+
+    // An order changed after the kitchen already saw it. Louder than a new one, because nothing
+    // else would draw the eye to it - the card is already sitting on the board looking normal.
+    private void OnOrderModified(OrderEvent e)
+    {
+        if (!_isOwner) return;
+
+        InvokeAsync(() => Snackbar.Add(e.Message, Severity.Warning));
+    }
 
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
     {
@@ -194,6 +235,7 @@
     public void Dispose()
     {
         Notifier.OrderPlaced -= OnOrderPlaced;
+        Notifier.OrderModified -= OnOrderModified;
         Nav.LocationChanged -= OnLocationChanged;
     }
 }
