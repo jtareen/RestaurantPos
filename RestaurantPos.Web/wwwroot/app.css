@@ -736,18 +736,113 @@ h1:focus {
 }
 
 
-/* SearchSelect dropdown panel. Must be global — MudAutocomplete renders its popover into
-   MudPopoverProvider at the end of the document, so scoped CSS never reaches it. */
+/* ---- Dropdown panels ----
+   Global, not scoped: both panels are rendered outside the component that owns them —
+   FormSelect appends its panel to <body> to escape overflow clipping, and MudBlazor renders
+   every popover into MudPopoverProvider at the end of the document. A .razor.css rule reaches
+   neither.
+
+   None of this can help a native <select>. Its option list is drawn by the operating system,
+   outside the page, which is exactly why FormSelect suppresses that popup and draws its own. */
+.fs-popover {
+    position: fixed;
+    z-index: 1400;
+    max-height: 16rem;
+    overflow-y: auto;
+    padding: 4px;
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 9px;
+    box-shadow: 0 8px 24px -10px rgba(0, 0, 0, .25), 0 1px 3px rgba(0, 0, 0, .06);
+}
+
+.fs-option {
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: .875rem;
+    line-height: 1.4;
+    color: var(--ink);
+    cursor: pointer;
+    /* A row is chosen on pointerdown, so text selection during the press is only ever noise. */
+    user-select: none;
+}
+
+    /* Hover and keyboard share one look. Two different highlights on one list makes it
+       ambiguous which row Enter would take. */
+    .fs-option:hover,
+    .fs-option.is-active {
+        background: #F1F4F7;
+    }
+
+    /* Brand tint: the selected row is a reminder of what is already chosen, not a thing
+       being pointed at. */
+    .fs-option.is-selected {
+        background: var(--brand-50);
+        color: var(--brand-600);
+        font-weight: 600;
+    }
+
+    .fs-option.is-disabled {
+        color: var(--muted);
+        cursor: default;
+    }
+
+        .fs-option.is-disabled:hover {
+            background: none;
+        }
+
+/* MudSelect popovers, opted in per select with PopoverClass="app-popover". */
+.app-popover.mud-popover {
+    margin-top: 0.25rem;
+    border: 1px solid var(--hairline);
+    border-radius: 0.5rem;
+    box-shadow: 0 8px 24px -10px rgba(0, 0, 0, .25), 0 1px 3px rgba(0, 0, 0, .06);
+    /* Clips the first and last rows to the rounded corners, which is what makes the panel
+       read as one object rather than a list behind a frame. */
+    overflow: hidden;
+}
+
+.app-popover .mud-list-item {
+    padding: 8px 14px;
+    font-size: .875rem;
+}
+
+    .app-popover .mud-list-item:hover {
+        background: #F1F4F7;
+    }
+
+    .app-popover .mud-selected-item,
+    .app-popover .mud-list-item.mud-selected-item:hover {
+        background: var(--brand-50);
+        color: var(--brand-600);
+    }
+
+/* SearchSelect layers on top: MudAutocomplete caps its inner list's height, which fights the
+   popover's own scrolling and strands results mid-panel. */
 .ss-popover.mud-popover {
     margin-top: 0.25rem;
-    border: 1px solid var(--mud-palette-lines-default);
+    border: 1px solid var(--hairline);
     border-radius: 0.5rem;
     overflow-y: auto;
-    box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.25), 0 1px 3px rgba(0, 0, 0, 0.06);
+    box-shadow: 0 8px 24px -10px rgba(0, 0, 0, .25), 0 1px 3px rgba(0, 0, 0, .06);
 }
+
 .ss-popover .mud-list,
 .ss-popover .mud-autocomplete-list,
 .ss-popover .mud-popover-content {
     max-height: none !important;
     overflow: visible !important;
 }
+
+/* A select with a short label collapses to the width of that label inside a flex toolbar.
+   min() rather than a flat floor so it still shrinks inside a narrow dialog. */
+.mud-select {
+    min-width: min(12rem, 100%);
+}
+
+    /* Full-width is an explicit choice on forms, and has to win over the floor. */
+    .mud-select.mud-width-full,
+    .mud-input-control-full-width .mud-select {
+        min-width: 0;
+        width: 100%;
+    }

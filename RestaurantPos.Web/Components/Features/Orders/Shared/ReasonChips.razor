@@ -12,21 +12,32 @@
 
         <button type="button" class="chip @(Value == value ? "is-on" : null)"
                 disabled="@Disabled"
-                @onclick="() => PickAsync(value)">@value</button>
+                @onclick="() => PickAsync(value)">
+            @value
+        </button>
     }
 
     <button type="button" class="chip @(_other ? "is-on" : null)"
             disabled="@Disabled"
-            @onclick="OtherAsync">Other</button>
+            @onclick="OtherAsync">
+        Other
+    </button>
 </div>
 
 @if (_other)
 {
-    <FormTextArea Label="Reason" Placeholder="Optional" MaxLength="200"
-                  Disabled="@Disabled"
-                  Value="@Value"
-                  ValueChanged="OnTypedAsync"
-                  ValueExpression="() => Value" />
+    @* A plain textarea rather than FormTextArea: that component renders a ValidationMessage,
+       which needs a cascading EditContext, and none of the dialogs hosting these chips is a
+       form. Same .field and .input classes, so it looks identical either way. *@
+    <div class="field">
+        <label for="@_id">Reason</label>
+
+        <textarea id="@_id" class="input" rows="2" maxlength="200"
+                  placeholder="Optional"
+                  disabled="@Disabled"
+                  value="@Value"
+                  @onchange="OnTypedAsync"></textarea>
+    </div>
 }
 
 @code {
@@ -35,12 +46,16 @@
 
     [Parameter] public bool Disabled { get; set; }
 
-    [Parameter] public IReadOnlyList<string> Options { get; set; } =
+    [Parameter]
+    public IReadOnlyList<string> Options { get; set; } =
     [
         "Out of stock", "Kitchen error", "Customer changed mind", "Customer left"
     ];
 
     private bool _other;
+
+    // Generated once so the label's for= keeps pointing at the same box across re-renders.
+    private readonly string _id = $"r{Guid.NewGuid():N}"[..9];
 
     private async Task PickAsync(string value)
     {
@@ -68,5 +83,6 @@
         }
     }
 
-    private Task OnTypedAsync(string? value) => ValueChanged.InvokeAsync(value);
+    private Task OnTypedAsync(ChangeEventArgs e) =>
+        ValueChanged.InvokeAsync(e.Value?.ToString());
 }

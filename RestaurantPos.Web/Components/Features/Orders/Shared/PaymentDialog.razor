@@ -63,7 +63,10 @@
 
                     @if (_type != ChargeType.None)
                     {
-                        <input class="pay-input" inputmode="decimal" maxlength="10"
+                        @* The app's own .input class rather than a one-off, so the focus ring
+                           and disabled state match every other box. Not a FormInput: that
+                           renders a ValidationMessage, and this dialog is not a form. *@
+                        <input class="input pay-input" inputmode="decimal" maxlength="10"
                                disabled="@Busy"
                                value="@_value"
                                @onchange="OnValueChangedAsync"

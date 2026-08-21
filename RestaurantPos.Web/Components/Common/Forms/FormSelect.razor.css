@@ -14,3 +14,12 @@
     .field ::deep select.input:disabled {
         cursor: default;
     }
+
+/* Anchor for the dropdown panel. Deliberately layout-neutral — the select still fills the
+   field exactly as it did when it was a direct child. */
+.fs-host {
+    display: block;
+}
+
+/* The panel itself is appended to <body>, so its styles cannot live here — scoped CSS only
+   matches markup this component renders. They are in app.css under .fs-popover. */
