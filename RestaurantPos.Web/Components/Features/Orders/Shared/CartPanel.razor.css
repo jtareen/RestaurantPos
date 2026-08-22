@@ -128,23 +128,59 @@
     color: var(--mud-palette-text-secondary);
 }
 
-.cart-urdu {
-    text-align: left;
-    font-size: 0.8125rem;
-    line-height: 1.7;
-    color: var(--mud-palette-text-secondary);
+/* Nastaliq needs more vertical room than Latin at the same size, and loses its joins if set
+   smaller. The size pill after it stays left-to-right. */
+.cart-name.is-urdu {
+    font-size: 0.9375rem;
+    line-height: 1.9;
 }
 
-.cart-parts,
 .cart-note {
     font-size: 0.75rem;
     line-height: 1.4;
     color: var(--mud-palette-text-secondary);
 }
 
-    .cart-note::before {
-        content: "> ";
+.cart-parts-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.125rem;
+    align-self: flex-start;
+    margin-top: 0.125rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: var(--mud-palette-text-secondary);
+    cursor: pointer;
+}
+
+    .cart-parts-toggle:hover {
+        color: var(--mud-palette-primary);
     }
+
+    .cart-parts-toggle:focus-visible {
+        outline: 2px solid var(--mud-palette-primary);
+        outline-offset: 2px;
+        border-radius: 4px;
+    }
+
+.cart-parts-list {
+    list-style: none;
+    margin: 0.125rem 0 0;
+    /* Indented to the width of the toggle's chevron, so the contents hang off it rather than
+       looking like more lines of the order. */
+    padding: 0 0 0 1.125rem;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    color: var(--mud-palette-text-secondary);
+}
+
+.cart-note::before {
+    content: "> ";
+}
 
 .cart-locked-note {
     display: inline-flex;

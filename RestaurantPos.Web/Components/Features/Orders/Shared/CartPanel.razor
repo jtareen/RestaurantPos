@@ -46,8 +46,15 @@
                     <li class="cart-row @(line.IsPrinted ? "is-locked" : null)" @key="RowKey(line)">
 
                         <div class="cart-main">
-                            <span class="cart-name">
-                                @line.DisplayName
+                            @* One name, matching whatever the menu tiles are showing. A waiter
+                               reading Urdu tiles and an English cart is worse than either being
+                               consistent — the two halves of the screen stop describing the same
+                               dish. The size stays English: "Half" and "Full" are what the
+                               variants are actually called. *@
+                            <span class="cart-name @(UseUrdu(line.NameUr) ? "is-urdu" : null)"
+                                  dir="@(UseUrdu(line.NameUr) ? "rtl" : null)"
+                                  lang="@(UseUrdu(line.NameUr) ? "ur" : null)">
+                                @(UseUrdu(line.NameUr) ? line.NameUr : line.DisplayName)
 
                                 @if (!string.IsNullOrWhiteSpace(line.VariantName))
                                 {
@@ -55,14 +62,33 @@
                                 }
                             </span>
 
-                            @if (!string.IsNullOrWhiteSpace(line.NameUr))
-                            {
-                                <span class="cart-urdu" dir="rtl" lang="ur">@line.NameUr</span>
-                            }
-
+                            @* A deal is one thing on the bill, so it reads as one line. Its
+                               contents matter when someone asks what is in it, which is not
+                               often enough to spend three lines of a cart on by default. *@
                             @if (line.ComponentLabels.Count > 0)
                             {
-                                <span class="cart-parts">@string.Join(" + ", line.ComponentLabels)</span>
+                                var key = RowKey(line);
+                                var openParts = _openDeals.Contains(key);
+
+                                <button type="button" class="cart-parts-toggle"
+                                        @onclick="() => ToggleParts(key)"
+                                        aria-expanded="@openParts">
+                                    <MudIcon Icon="@(openParts ? Icons.Material.Outlined.ExpandLess : Icons.Material.Outlined.ExpandMore)"
+                                             Size="Size.Small" />
+                                    @(openParts
+                                        ? "Hide items"
+                                        : $"{line.ComponentLabels.Count} item{(line.ComponentLabels.Count == 1 ? "" : "s")}")
+                                </button>
+
+                                @if (openParts)
+                                {
+                                    <ul class="cart-parts-list">
+                                        @foreach (var part in line.ComponentLabels)
+                                        {
+                                            <li>@part</li>
+                                        }
+                                    </ul>
+                                }
                             }
 
                             @if (!string.IsNullOrWhiteSpace(line.Notes))
@@ -159,6 +185,13 @@
 
     [Parameter] public bool Disabled { get; set; }
 
+    /// <summary>
+    /// Which name to show, passed down from the page so the cart and the menu beside it always
+    /// agree. A display choice only — the line's snapshots are untouched, so what prints and
+    /// what a report says are unaffected.
+    /// </summary>
+    [Parameter] public DisplayLanguage Language { get; set; } = DisplayLanguage.English;
+
     /// <summary>Voiding a printed line is an owner-or-waiter action, but not always offered.</summary>
     [Parameter] public bool CanVoid { get; set; } = true;
 
@@ -176,9 +209,22 @@
 
     [Parameter] public EventCallback<CartLine> OnVoidLine { get; set; }
 
+    // Which deals are showing their contents. Keyed rather than a flag on CartLine, because a
+    // cart is reloaded from the server after every save and a flag would be wiped each time.
+    private readonly HashSet<string> _openDeals = [];
+
+    /// <summary>Urdu only when there is an Urdu name to show. A blank row helps nobody.</summary>
+    private bool UseUrdu(string? nameUr) =>
+        Language == DisplayLanguage.Urdu && !string.IsNullOrWhiteSpace(nameUr);
+
     // Saved lines key on their row id; new ones have none yet, so they key on what they are.
     private static string RowKey(CartLine line) =>
         line.OrderItemId is { } id ? $"o{id}" : $"n{line.Key}";
+
+    private void ToggleParts(string key)
+    {
+        if (!_openDeals.Add(key)) _openDeals.Remove(key);
+    }
 
     private async Task SetQuantity(CartLine line, int quantity)
     {

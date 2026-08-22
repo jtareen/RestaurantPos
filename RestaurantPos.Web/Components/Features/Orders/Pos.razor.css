@@ -1,12 +1,18 @@
-/* Menu and cart side by side, both filling the viewport. The cart never scrolls out of reach —
-   at a counter the running total has to be visible without anyone moving the mouse. */
+/* Menu and cart side by side, filling whatever is left below the breadcrumbs. The cart never
+   scrolls out of reach — at a counter the running total has to be visible without anyone moving
+   the mouse.
+
+   The height comes from .page-fill in app.css rather than a calc() here: this component cannot
+   know how tall the app bar and breadcrumbs are, and guessing gets it wrong at both ends.
+
+   Side and bottom margins still bleed through the content padding, so the till uses the full
+   width of the screen. The top is left alone — that gutter is what separates it from the
+   breadcrumbs. */
 .pos {
     display: grid;
     grid-template-columns: 1fr minmax(20rem, 24rem);
-    height: calc(100vh - 4rem);
-    height: calc(100dvh - 4rem);
     min-height: 0;
-    margin: -1rem;
+    margin: 0 -1rem -1rem;
     background: var(--mud-palette-surface);
 }
 
@@ -30,7 +36,37 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
-    margin-inline-end: auto;
+    /* No auto margin any more — the search beside it takes the slack instead. */
+    flex: 0 0 auto;
+}
+
+/* Capped rather than filling the bar: a search box the width of a monitor invites a sentence,
+   and this one wants two or three letters. */
+.pos-search {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 26rem;
+    margin-inline-start: 0.5rem;
+}
+
+    /* SearchBox ships with the bottom margin every form field gets, which pushes it off-centre
+       against the title beside it. */
+    .pos-search ::deep .field {
+        margin-bottom: 0;
+    }
+
+/* Below a laptop the title and the search cannot share a line without both being cramped. */
+@media (max-width: 800px) {
+    .pos-bar {
+        flex-wrap: wrap;
+    }
+
+    .pos-search {
+        order: 10;
+        flex-basis: 100%;
+        max-width: none;
+        margin-inline-start: 0;
+    }
 }
 
 .pos-place {
@@ -90,7 +126,7 @@
 @media (max-width: 900px) {
     .pos {
         grid-template-columns: 1fr;
-        grid-template-rows: minmax(0, 1fr) minmax(0, 45vh);
+        grid-template-rows: minmax(0, 1fr) minmax(0, 45%);
     }
 
     .pos-cart {

@@ -846,3 +846,70 @@ h1:focus {
         min-width: 0;
         width: 100%;
     }
+
+
+/* ---- full-height pages ----
+   The POS and the waiter's order pad scroll their own panes rather than the page, so they need
+   exactly the space left under the app bar and the breadcrumbs. Measuring that with
+   calc(100dvh - 4rem) is a guess at someone else's chrome, and a wrong guess shows up twice:
+   pulled up under the breadcrumbs at the top, hanging off the screen at the bottom.
+
+   Instead the height is handed down. :has() means only a page that opts in with .page-fill
+   establishes the chain, so every ordinary scrolling page is untouched. */
+body:has(.page-fill) .mud-main-content {
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    /* Nothing scrolls at this level. The page's own panes own their scrollbars. */
+    overflow: hidden;
+}
+
+body:has(.page-fill) .app-content {
+    flex: 1 1 auto;
+    /* Without this a flex child refuses to shrink below its content, which is what lets an
+       overflowing menu grid push the cart footer off the bottom. */
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.page-fill {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+
+/* ---- Quantity stepper ----
+   The value was a <span> and is now an <input>, so it needs the browser's own input chrome
+   stripped back off. Everything that makes it look right — width, weight, centring, tabular
+   figures — still comes from .stepper-value in the component's own stylesheet.
+
+   Global rather than scoped: QuantityStepper.razor.css is yours, and this is additive. Move it
+   in there if you would rather keep the component self-contained. */
+.stepper input.stepper-value {
+    appearance: none;
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    text-align: center;
+    /* Enough for three digits without the buttons shifting as the number grows. */
+    min-width: 2.25rem;
+    width: 2.25rem;
+    font-variant-numeric: tabular-nums;
+    cursor: text;
+}
+
+    /* The whole control already carries a focus ring on the buttons; a second one inside it
+       reads as two separate fields. A tinted box is enough to say "this is editable". */
+    .stepper input.stepper-value:focus {
+        outline: none;
+        background: var(--brand-50);
+        border-radius: 6px;
+    }
+
+    .stepper input.stepper-value:disabled {
+        background: none;
+        cursor: default;
+    }

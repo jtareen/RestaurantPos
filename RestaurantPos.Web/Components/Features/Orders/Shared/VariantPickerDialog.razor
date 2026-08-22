@@ -4,7 +4,7 @@
    The default size is preselected, so the common case is tap, tap, done. *@
 
 <AppDialog Visible="@Visible" VisibleChanged="OnVisibleChanged"
-           Title="@(Item?.NameEng ?? "Pick a size")"
+           Title="@Title"
            Subtitle="Pick a size to add."
            ConfirmText="Add to order"
            OnConfirm="ConfirmAsync" OnCancel="CancelAsync">
@@ -29,7 +29,7 @@
                                 }
                             </span>
 
-                            @if (!string.IsNullOrWhiteSpace(variant.NameUr))
+                            @if (UseUrdu(variant.NameUr))
                             {
                                 <span class="vp-urdu" dir="rtl" lang="ur">@variant.NameUr</span>
                             }
@@ -57,6 +57,17 @@
 
     /// <summary>The chosen size and how many of it.</summary>
     [Parameter] public EventCallback<(VariantChoice Variant, int Quantity)> OnPicked { get; set; }
+
+    /// <summary>Matches the tile that was tapped to open this.</summary>
+    [Parameter] public DisplayLanguage Language { get; set; } = DisplayLanguage.English;
+
+    private string Title =>
+        Item is null ? "Pick a size"
+        : UseUrdu(Item.NameUr) ? Item.NameUr!
+        : Item.NameEng;
+
+    private bool UseUrdu(string? nameUr) =>
+        Language == DisplayLanguage.Urdu && !string.IsNullOrWhiteSpace(nameUr);
 
     private int? _selectedId;
     private int _quantity = 1;

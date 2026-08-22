@@ -4,8 +4,9 @@
 @attribute [Authorize(Roles = "Owner,Waiter")]
 @implements IDisposable
 @inject OrderQueryService OrderQuery
+@inject UserPreferenceService Preferences
 @inject OrderAdminService OrderAdmin
- @inject OrderStatusService StatusService
+@inject OrderStatusService StatusService
 @inject OrderPrintService Printing
 @inject OrderNotifier Notifier
 @inject NavigationManager Nav
@@ -32,7 +33,7 @@
 }
 else
 {
-    <div class="ot">
+    <div class="ot page-fill">
         <div class="ot-bar">
             <MudIconButton Icon="@Icons.Material.Outlined.ArrowBack" Size="Size.Medium"
                            Disabled="@_busy" title="Back" OnClick="BackAsync" />
@@ -50,6 +51,9 @@ else
                 }
             </div>
 
+            <MenuLanguageToggle Value="@_language" ValueChanged="OnLanguageChangedAsync"
+                                Disabled="@_busy" />
+
             @if (_detail is not null)
             {
                 <OrderStatusChip Status="_detail.Status" />
@@ -57,7 +61,7 @@ else
         </div>
 
         <div class="ot-body">
-            <MenuBrowser @ref="_menu" Cart="_cart" Disabled="@_busy"
+            <MenuBrowser @ref="_menu" Cart="_cart" Disabled="@_busy" Language="@_language"
                          OnAddItem="AddItemAsync" OnAddDeal="AddDealAsync" />
         </div>
 
@@ -87,7 +91,7 @@ else
 
         <CartPanel Cart="_cart" AsSheet="true"
                    Open="@_cartOpen" OpenChanged="v => _cartOpen = v"
-                   Title="@PlacementLabel"
+                   Title="@PlacementLabel" Language="@_language"
                    Disabled="@_busy"
                    OnChanged="OnCartChangedAsync"
                    OnVoidLine="RequestVoidAsync">
@@ -109,7 +113,7 @@ else
 }
 
 <VariantPickerDialog Visible="@_pickerOpen" VisibleChanged="v => _pickerOpen = v"
-                     Item="_pickerItem" Variants="_pickerVariants"
+                     Item="_pickerItem" Variants="_pickerVariants" Language="@_language"
                      OnPicked="OnVariantPickedAsync" />
 
 <AppDialog Visible="@_voidOpen" VisibleChanged="v => { if (!v) CloseVoid(); }"
@@ -134,6 +138,10 @@ else
     [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
 
     private readonly Cart _cart = new();
+
+    // This person's own choice, not the restaurant's. Loaded once per page and re-read on
+    // the next visit, so a change on one device shows up on the next screen they open.
+    private DisplayLanguage _language = DisplayLanguage.English;
 
     private PlacementPicker? _picker;
     private MenuBrowser? _menu;
@@ -173,6 +181,17 @@ else
         _userId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "";
 
         Notifier.BoardChanged += OnBoardChanged;
+
+        try
+        {
+            _language = await Preferences.GetMenuLanguageAsync();
+        }
+        catch (Exception ex)
+        {
+            // English is the safe default: every item has an English name, not every item has
+            // an Urdu one.
+            Logger.LogError(ex, "Failed to read the menu language preference");
+        }
     }
 
     protected override async Task OnParametersSetAsync()
@@ -342,6 +361,16 @@ else
         });
 
         await OnCartChangedAsync();
+    }
+
+    private Task OnLanguageChangedAsync(DisplayLanguage language)
+    {
+        _language = language;
+
+        // The tiles read the language through a parameter, so this render is all they need.
+        StateHasChanged();
+
+        return Task.CompletedTask;
     }
 
     private Task OnCartChangedAsync()

@@ -4,8 +4,9 @@
 @attribute [Authorize(Roles = "Owner")]
 @implements IDisposable
 @inject OrderQueryService OrderQuery
+@inject UserPreferenceService Preferences
 @inject OrderAdminService OrderAdmin
-@inject OrderStatusService Status
+@inject OrderStatusService StatusService
 @inject OrderPrintService Printing
 @inject OrderNotifier Notifier
 @inject NavigationManager Nav
@@ -38,7 +39,7 @@
 }
 else
 {
-    <div class="pos">
+    <div class="pos page-fill">
         <div class="pos-menu">
             <div class="pos-bar">
                 <MudIconButton Icon="@Icons.Material.Outlined.ArrowBack" Size="Size.Medium"
@@ -49,6 +50,14 @@ else
                     <span class="pos-meta">@(_detail is null ? "New order" : $"Order #{_detail.OrderNum}")</span>
                 </div>
 
+                <div class="pos-search">
+                    <SearchBox @bind-Value="_search" Placeholder="Search the menu"
+                               OnSearch="OnSearchAsync" />
+                </div>
+
+                <MenuLanguageToggle Value="@_language" ValueChanged="OnLanguageChangedAsync"
+                                    Disabled="@_busy" />
+
                 @if (_detail is not null)
                 {
                     <OrderStatusChip Status="_detail.Status" HasNewItems="@HasUnsent" />
@@ -56,14 +65,14 @@ else
             </div>
 
             <div class="pos-grid">
-                <MenuBrowser @ref="_menu" Cart="_cart" Disabled="@_busy"
+                <MenuBrowser @ref="_menu" Cart="_cart" Disabled="@_busy" ShowSearch="false" Language="@_language"
                              OnAddItem="AddItemAsync" OnAddDeal="AddDealAsync" />
             </div>
         </div>
 
         <aside class="pos-cart">
             <CartPanel Cart="_cart" AsSheet="false"
-                       Title="@PlacementLabel"
+                       Title="@PlacementLabel" Language="@_language"
                        Disabled="@_busy"
                        OnChanged="OnCartChangedAsync"
                        OnVoidLine="RequestVoidAsync">
@@ -137,7 +146,7 @@ else
 }
 
 <VariantPickerDialog Visible="@_pickerOpen" VisibleChanged="v => _pickerOpen = v"
-                     Item="_pickerItem" Variants="_pickerVariants"
+                     Item="_pickerItem" Variants="_pickerVariants" Language="@_language"
                      OnPicked="OnVariantPickedAsync" />
 
 <PaymentDialog Visible="@_payOpen" VisibleChanged="v => { if (!v) _payOpen = false; }"
@@ -181,6 +190,10 @@ else
 
     private readonly Cart _cart = new();
 
+    // This person's own choice, not the restaurant's. Loaded once per page and re-read on
+    // the next visit, so a change on one device shows up on the next screen they open.
+    private DisplayLanguage _language = DisplayLanguage.English;
+
     private PlacementPicker? _picker;
     private MenuBrowser? _menu;
 
@@ -188,6 +201,8 @@ else
     private OrderDetail? _detail;
 
     private bool _busy;
+
+    private string _search = "";
 
     private bool _pickerOpen;
     private MenuTile? _pickerItem;
@@ -230,7 +245,21 @@ else
 
     private bool CanPrimary => _detail is not null || !_cart.IsEmpty;
 
-    protected override void OnInitialized() => Notifier.BoardChanged += OnBoardChanged;
+    protected override async Task OnInitializedAsync()
+    {
+        Notifier.BoardChanged += OnBoardChanged;
+
+        try
+        {
+            _language = await Preferences.GetMenuLanguageAsync();
+        }
+        catch (Exception ex)
+        {
+            // English is the safe default: every item has an English name, not every item has
+            // an Urdu one.
+            Logger.LogError(ex, "Failed to read the menu language preference");
+        }
+    }
 
     protected override async Task OnParametersSetAsync()
     {
@@ -396,6 +425,21 @@ else
         await OnCartChangedAsync();
     }
 
+    private async Task OnLanguageChangedAsync(DisplayLanguage language)
+    {
+        _language = language;
+
+        // The tiles read the language through a parameter, so this render is all they need.
+        StateHasChanged();
+
+        await Task.CompletedTask;
+    }
+
+    private async Task OnSearchAsync(string term)
+    {
+        if (_menu is not null) await _menu.SearchAsync(term);
+    }
+
     private Task OnCartChangedAsync()
     {
         _menu?.Refresh();
@@ -439,11 +483,11 @@ else
                     break;
 
                 case OrderStatus.Preparing:
-                    await TransitionAsync(Status.MarkReadyAsync, OrderStatus.Ready, "marked ready");
+                    await TransitionAsync(StatusService.MarkReadyAsync, OrderStatus.Ready, "marked ready");
                     break;
 
                 case OrderStatus.Ready:
-                    await TransitionAsync(Status.MarkServedAsync, OrderStatus.Served, "marked served");
+                    await TransitionAsync(StatusService.MarkServedAsync, OrderStatus.Served, "marked served");
                     break;
 
                 default:
@@ -476,7 +520,7 @@ else
 
         // No pending step at the counter: the owner is the person who would confirm it, so the
         // order is created and sent in one press.
-        var (confirmed, print) = await Status.ConfirmAsync(orderId);
+        var (confirmed, print) = await StatusService.ConfirmAsync(orderId);
 
         if (!confirmed.Succeeded)
         {
@@ -517,7 +561,7 @@ else
 
         if (_detail.Status == OrderStatus.Pending)
         {
-            var (result, print) = await Status.ConfirmAsync(_detail.Id);
+            var (result, print) = await StatusService.ConfirmAsync(_detail.Id);
 
             Snackbar.Add(
                 !result.Succeeded ? result.FirstMessage("Couldn't confirm that order.")
@@ -527,7 +571,7 @@ else
         }
         else
         {
-            var (result, kot) = await Status.PrintNewItemsAsync(_detail.Id);
+            var (result, kot) = await StatusService.PrintNewItemsAsync(_detail.Id);
 
             Snackbar.Add(
                 !result.Succeeded ? result.FirstMessage("Couldn't send those to the kitchen.")
@@ -594,7 +638,7 @@ else
 
         try
         {
-            var (result, print) = await Status.CompleteAsync(_detail.Id);
+            var (result, print) = await StatusService.CompleteAsync(_detail.Id);
 
             if (!result.Succeeded)
             {
@@ -701,7 +745,7 @@ else
 
         try
         {
-            var (result, print) = await Status.CancelAsync(_detail.Id, _cancelReason);
+            var (result, print) = await StatusService.CancelAsync(_detail.Id, _cancelReason);
 
             if (!result.Succeeded)
             {
