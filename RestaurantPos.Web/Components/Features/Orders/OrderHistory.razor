@@ -1,0 +1,501 @@
+﻿@page "/orders/history"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject OrderHistoryService History
+@inject OrderStatusService Status
+@inject OrderPrintService Printing
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+@inject ILogger<OrderHistory> Logger
+
+@* Completed orders, and what was reversed.
+
+   Gross, voided and net are shown as separate figures rather than one number. Collapsed together,
+   the owner cannot tell a slow evening from an evening with three reversals — and those call for
+   very different conversations the next morning. *@
+
+<TablePanel Title="Order history" Subtitle="@Subtitle">
+
+    <Actions>
+        @if (HasFilters)
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Default" Size="Size.Small"
+                       StartIcon="@Icons.Material.Outlined.FilterAltOff"
+                       Disabled="@_busy"
+                       OnClick="ClearFiltersAsync">Clear filters</MudButton>
+        }
+
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.ViewKanban"
+                   OnClick="@(() => Nav.NavigateTo("/orders"))">Live orders</MudButton>
+    </Actions>
+
+    <Toolbar>
+        @* The only free-text filter. The three dropdowns beside it narrow by a chosen value,
+           nothing more — keeping that distinction sharp is what stops the toolbar reading as
+           four search boxes that behave differently. *@
+        <SearchBox @bind-Value="_search" Placeholder="Bill number or dish" OnSearch="OnSearchAsync" />
+
+        <div class="oh-filters">
+            <MudSelect T="string" Value="@_dayId" ValueChanged="OnDayChangedAsync"
+                       Label="Day" Dense="true" Margin="Margin.Dense"
+                       Variant="Variant.Outlined" PopoverClass="app-popover"
+                       Disabled="@_busy">
+                @foreach (var option in _dayOptions)
+                {
+                    <MudSelectItem T="string" Value="@option.Id">@option.Label</MudSelectItem>
+                }
+            </MudSelect>
+
+            <MudSelect T="string" Value="@_waiterId" ValueChanged="OnWaiterChangedAsync"
+                       Label="Waiter" Dense="true" Margin="Margin.Dense"
+                       Variant="Variant.Outlined" PopoverClass="app-popover"
+                       Disabled="@_busy">
+                @foreach (var option in _waiterOptions)
+                {
+                    <MudSelectItem T="string" Value="@option.Id">@option.Label</MudSelectItem>
+                }
+            </MudSelect>
+
+            <MudSelect T="string" Value="@_areaId" ValueChanged="OnAreaChangedAsync"
+                       Label="Area" Dense="true" Margin="Margin.Dense"
+                       Variant="Variant.Outlined" PopoverClass="app-popover"
+                       Disabled="@_busy">
+                @foreach (var option in _areaOptions)
+                {
+                    <MudSelectItem T="string" Value="@option.Id">@option.Label</MudSelectItem>
+                }
+            </MudSelect>
+        </div>
+
+        <MudSwitch T="bool" Value="_voidsOnly" ValueChanged="OnVoidsOnlyChangedAsync"
+                   Color="Color.Primary" Size="Size.Small" Label="Voided only" />
+    </Toolbar>
+
+    <ChildContent>
+        <div class="oh-cards">
+            <div class="oh-card">
+                <span class="oh-card-label">Orders</span>
+                <span class="oh-card-value">@_summary.OrderCount</span>
+                <span class="oh-card-note">@(_summary.OrderCount - _summary.VoidedCount) counted</span>
+            </div>
+
+            <div class="oh-card">
+                <span class="oh-card-label">Net sales</span>
+                <span class="oh-card-value">@Money.Format(_summary.NetPaisa)</span>
+                <span class="oh-card-note">Gross @Money.Format(_summary.GrossPaisa)</span>
+            </div>
+
+            <div class="oh-card @(_summary.VoidedCount > 0 ? "is-warn" : null)">
+                <span class="oh-card-label">Voided</span>
+                <span class="oh-card-value">@Money.Format(_summary.VoidedPaisa)</span>
+                <span class="oh-card-note">
+                    @_summary.VoidedCount @(_summary.VoidedCount == 1 ? "sale" : "sales") reversed
+                </span>
+            </div>
+
+            <div class="oh-card">
+                <span class="oh-card-label">Average bill</span>
+                <span class="oh-card-value">@Money.Format(_summary.AverageOrderPaisa)</span>
+                <span class="oh-card-note">Discounts @Money.Format(_summary.DiscountPaisa)</span>
+            </div>
+        </div>
+
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (_rows.Count == 0)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.ReceiptLong"
+                        Title="@EmptyTitle"
+                        Description="@EmptyDescription">
+                <Action>
+                    @if (HasFilters)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Outlined.FilterAltOff"
+                                   OnClick="ClearFiltersAsync">Clear filters</MudButton>
+                    }
+                </Action>
+            </EmptyState>
+        }
+        else
+        {
+            @* Sorting is client-side over the rows already loaded, which the page caps at 100.
+               Below that it is instant and costs no round trip; past it, the day filter is the
+               right tool rather than a deeper sort. *@
+            <MudTable T="HistoryRow" Items="_rows" Dense="true" Hover="true"
+                      Elevation="0" Breakpoint="Breakpoint.Sm"
+                      AllowUnsorted="false">
+                <HeaderContent>
+                    <MudTh>
+                        <MudTableSortLabel T="HistoryRow" SortBy="@(x => x.OrderNum)">Bill</MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel T="HistoryRow" SortBy="@(x => x.PlacementLabel)">Where</MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel T="HistoryRow" SortBy="@(x => x.TakenByName)">Waiter</MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel T="HistoryRow" SortBy="@(x => x.LineCount)">Items</MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        <MudTableSortLabel T="HistoryRow" SortBy="@(x => x.TotalPaisa)">Total</MudTableSortLabel>
+                    </MudTh>
+                    <MudTh>
+                        @* Newest first by default: the bill someone is asking about at the
+                           counter is nearly always the last one printed. *@
+                        <MudTableSortLabel T="HistoryRow" SortBy="@(x => x.CompletedAtUtc)"
+                                           InitialDirection="SortDirection.Descending">When</MudTableSortLabel>
+                    </MudTh>
+                    <MudTh></MudTh>
+                </HeaderContent>
+
+                <RowTemplate>
+                    <MudTd DataLabel="Bill">
+                        <div class="oh-bill">
+                            <span class="oh-num">#@context.OrderNum</span>
+
+                            @if (context.IsVoided)
+                            {
+                                <TagPill Text="Voided" Tone="TagPill.PillTone.Warning" />
+                            }
+                        </div>
+
+                        @if (context.IsVoided && !string.IsNullOrWhiteSpace(context.VoidReason))
+                        {
+                            <span class="oh-reason">@context.VoidReason</span>
+                        }
+                    </MudTd>
+
+                    <MudTd DataLabel="Where">@context.PlacementLabel</MudTd>
+                    <MudTd DataLabel="Waiter">@context.TakenByName</MudTd>
+                    <MudTd DataLabel="Items">@context.LineCount</MudTd>
+
+                    <MudTd DataLabel="Total">
+                        <span class="oh-total @(context.IsVoided ? "is-void" : null)">@context.TotalText</span>
+                    </MudTd>
+
+                    <MudTd DataLabel="When">
+                        <span class="oh-when">
+                            @context.BusinessDate.ToString("dd MMM")
+                            @if (context.CompletedAtUtc is { } at)
+                            {
+                                <span class="oh-time">@at.ToLocalTime().ToString("HH:mm")</span>
+                            }
+                        </span>
+                    </MudTd>
+
+                    <MudTd Class="text-right">
+                        @if (_busyId == context.Id)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+                        }
+                        else
+                        {
+                            <div class="btn-row btn-row-end">
+                                <MudIconButton Icon="@Icons.Material.Outlined.Print"
+                                               Size="Size.Small" Disabled="@_busy"
+                                               title="Reprint this bill"
+                                               OnClick="() => ReprintAsync(context)" />
+
+                                @* No time limit on voiding, deliberately: closed days are not
+                                   sealed, and a mistake found on Friday still has to be
+                                   correctable against Tuesday. *@
+                                @if (!context.IsVoided)
+                                {
+                                    <MudIconButton Icon="@Icons.Material.Outlined.Undo"
+                                                   Size="Size.Small" Color="Color.Error"
+                                                   Disabled="@_busy"
+                                                   title="Void this sale"
+                                                   OnClick="() => RequestVoid(context)" />
+                                }
+                            </div>
+                        }
+                    </MudTd>
+                </RowTemplate>
+
+                <PagerContent>
+                    <div class="panel-footer">
+                        <MudTablePager PageSizeOptions="new[] { 25, 50, 100 }"
+                                       InfoFormat="{first_item}-{last_item} of {all_items}" />
+                    </div>
+                </PagerContent>
+            </MudTable>
+        }
+    </ChildContent>
+</TablePanel>
+
+<AppDialog Visible="@_voidOpen" VisibleChanged="v => { if (!v) CloseVoid(); }"
+           Title="@($"Void bill #{_voidTarget?.OrderNum}?")"
+           Subtitle="@(_voidTarget is null ? "" : $"{_voidTarget.PlacementLabel} · {_voidTarget.TotalText}")"
+           ConfirmText="Void this sale" Busy="@_busy" BusyText="Voiding"
+           OnConfirm="ConfirmVoidAsync" OnCancel="CloseVoid">
+    @if (_voidOpen && _voidTarget is not null)
+    {
+        <MudText Typo="Typo.body2">
+            This reverses money that was taken. The sale drops out of
+            <strong>@_voidTarget.BusinessDate.ToString("dd MMM")</strong>'s total, not today's —
+            so a summary printed before now will no longer match what the system reports for that
+            day. The reversal itself is recorded against today.
+        </MudText>
+
+        <ReasonChips @bind-Value="_voidReason" Disabled="@_busy"
+                     Options="@(new[] { "Wrong bill", "Wrong table charged", "Refund", "Entry error" })" />
+    }
+</AppDialog>
+
+@code {
+    private IReadOnlyList<HistoryRow> _rows = [];
+    private SalesSummary _summary = new(0, 0, 0, 0, 0);
+
+    private IReadOnlyList<FilterOption> _dayOptions = [];
+    private IReadOnlyList<FilterOption> _waiterOptions = [];
+    private IReadOnlyList<FilterOption> _areaOptions = [];
+
+    private string _search = "";
+
+    // Ids are held as strings so all three dropdowns close over the same type — the day and
+    // area ids are ints underneath. Empty means "no filter".
+    private string _dayId = "";
+    private string _waiterId = "";
+    private string _areaId = "";
+
+    private bool _voidsOnly;
+
+    private bool _loading = true;
+    private int? _busyId;
+    private bool _busy => _busyId is not null;
+
+    private bool _voidOpen;
+    private HistoryRow? _voidTarget;
+    private string? _voidReason;
+
+    private const string AllDays = "";
+    private const string EveryWaiter = "";
+    private const string Everywhere = "";
+
+    private bool HasFilters =>
+        _dayId.Length > 0 || _waiterId.Length > 0 || _areaId.Length > 0
+        || _voidsOnly || !string.IsNullOrWhiteSpace(_search);
+
+    private string Subtitle
+    {
+        get
+        {
+            var parts = new List<string>
+            {
+                $"{_summary.OrderCount} paid {(_summary.OrderCount == 1 ? "order" : "orders")}"
+            };
+
+            // Naming the active filters in the subtitle is what stops an empty table reading as
+            // a broken page when the real answer is "that waiter worked Tuesday, not today".
+            if (Label(_dayOptions, _dayId) is { Length: > 0 } day) parts.Add(day);
+            if (Label(_waiterOptions, _waiterId) is { Length: > 0 } waiter) parts.Add(waiter);
+            if (Label(_areaOptions, _areaId) is { Length: > 0 } area) parts.Add(area);
+            if (_voidsOnly) parts.Add("voided only");
+
+            return string.Join(" · ", parts);
+        }
+    }
+
+    private string EmptyTitle => _voidsOnly ? "Nothing has been voided" : "No orders here";
+
+    private string EmptyDescription =>
+        HasFilters
+            ? "Nothing matches these filters. Widen them, or clear them to see everything."
+            : "Paid orders appear here as they're settled.";
+
+    private static string Label(IReadOnlyList<FilterOption> options, string id) =>
+        id.Length == 0 ? "" : options.FirstOrDefault(o => o.Id == id)?.Label ?? "";
+
+    private OrderHistoryFilter Filter => new(
+        BusinessDayId: _dayId.Length == 0 ? null : int.Parse(_dayId),
+        TakenByUserId: _waiterId.Length == 0 ? null : _waiterId,
+        AreaId: _areaId.Length == 0 ? null : int.Parse(_areaId),
+        Search: _search,
+        VoidedOnly: _voidsOnly,
+        PageSize: 100);
+
+    // ---- load ----
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadOptionsAsync();
+        await LoadAsync();
+    }
+
+    /// <summary>
+    /// Loaded once. These change only when a day rolls over or a waiter is added, neither of
+    /// which happens while someone is reading last week's bills.
+    /// </summary>
+    private async Task LoadOptionsAsync()
+    {
+        try
+        {
+            var days = await History.ListDaysAsync();
+
+            // The "all" row leads each list. Its empty value is what the filter treats as no
+            // filter, so picking it and never touching the control are the same state.
+            _dayOptions =
+            [
+                new FilterOption(AllDays, "All days"),
+                .. days.Select(d => new FilterOption(
+                    d.Id.ToString(),
+                    d.Date.ToString("dd MMM yyyy") + (d.IsOpen ? " (today)" : "")))
+            ];
+
+            _waiterOptions =
+            [
+                new FilterOption(EveryWaiter, "Everyone"),
+                .. await History.ListWaitersAsync()
+            ];
+
+            _areaOptions =
+            [
+                new FilterOption(Everywhere, "Everywhere"),
+                .. await History.ListAreasAsync()
+            ];
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load history filter options");
+            Snackbar.Add("Couldn't load the filters. Try again.", Severity.Error);
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+
+        try
+        {
+            // The cards always describe the whole filtered period, voided sales included,
+            // because that is the comparison they exist to make.
+            _summary = await History.SummariseAsync(Filter);
+            _rows = (await History.ListAsync(Filter)).Items;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load order history");
+            Snackbar.Add("Couldn't load history. Try again.", Severity.Error);
+            _rows = [];
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    // ---- filters ----
+
+    private async Task OnSearchAsync(string _) => await LoadAsync();
+
+    private async Task OnDayChangedAsync(string? id)
+    {
+        _dayId = id ?? "";
+        await LoadAsync();
+    }
+
+    private async Task OnWaiterChangedAsync(string? id)
+    {
+        _waiterId = id ?? "";
+        await LoadAsync();
+    }
+
+    private async Task OnAreaChangedAsync(string? id)
+    {
+        _areaId = id ?? "";
+        await LoadAsync();
+    }
+
+    private async Task OnVoidsOnlyChangedAsync(bool value)
+    {
+        _voidsOnly = value;
+        await LoadAsync();
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        _dayId = _waiterId = _areaId = "";
+        _search = "";
+        _voidsOnly = false;
+
+        await LoadAsync();
+    }
+
+    // ---- row actions ----
+
+    private async Task ReprintAsync(HistoryRow row)
+    {
+        _busyId = row.Id;
+
+        try
+        {
+            var print = await Printing.PrintBillAsync(row.Id, isProforma: false, isReprint: true);
+
+            Snackbar.Add(
+                print.Succeeded ? $"Bill #{row.OrderNum} reprinted." : $"Couldn't print — {print.Error}",
+                print.Succeeded ? Severity.Success : Severity.Warning);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to reprint bill for order {OrderId}", row.Id);
+            Snackbar.Add("Couldn't reprint that bill. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busyId = null;
+        }
+    }
+
+    private void RequestVoid(HistoryRow row)
+    {
+        if (_busy) return;
+
+        _voidTarget = row;
+        _voidReason = null;
+        _voidOpen = true;
+    }
+
+    private void CloseVoid()
+    {
+        _voidOpen = false;
+        _voidTarget = null;
+        _voidReason = null;
+    }
+
+    private async Task ConfirmVoidAsync()
+    {
+        if (_voidTarget is null) return;
+
+        var row = _voidTarget;
+        _busyId = row.Id;
+
+        try
+        {
+            var result = await Status.VoidAsync(row.Id, _voidReason);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't void that sale."), Severity.Error);
+                return;
+            }
+
+            Snackbar.Add($"Bill #{row.OrderNum} voided.", Severity.Success);
+            CloseVoid();
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to void order {OrderId}", row.Id);
+            Snackbar.Add("Couldn't void that sale. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busyId = null;
+        }
+    }
+}

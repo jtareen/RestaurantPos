@@ -1,0 +1,124 @@
+/* Fills whatever is left below the breadcrumbs, so the menu scrolls inside the page rather than
+   the page scrolling under a floating action bar — on a phone that difference is the whole feel
+   of it.
+
+   The height comes from .page-fill in app.css. A calc() here would be guessing at the app bar
+   and breadcrumb heights, and a wrong guess shows up as a footer below the fold. */
+.ot {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    margin: 0 -1rem -1rem;
+    background: var(--mud-palette-surface);
+}
+
+.ot-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+.ot-where {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    margin-inline-end: auto;
+}
+
+.ot-place {
+    font-size: 0.9375rem;
+    font-weight: 700;
+    line-height: 1.2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ot-meta {
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.ot-body {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.ot-foot {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.625rem 0.75rem;
+    padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--mud-palette-lines-default);
+    background: var(--mud-palette-surface);
+    box-shadow: 0 -2px 12px rgb(16 24 40 / 6%);
+}
+
+.ot-view {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.5rem 0.625rem;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.5rem;
+    background: var(--mud-palette-surface);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+    .ot-view:disabled {
+        opacity: 0.5;
+        cursor: default;
+    }
+
+    .ot-view:focus-visible {
+        outline: 2px solid var(--mud-palette-primary);
+        outline-offset: 2px;
+    }
+
+.ot-count {
+    min-width: 1.25rem;
+    height: 1.25rem;
+    display: grid;
+    place-items: center;
+    padding: 0 0.25rem;
+    border-radius: 999px;
+    background: var(--mud-palette-primary);
+    color: #fff;
+    font-size: 0.6875rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.ot-total {
+    display: flex;
+    flex-direction: column;
+    margin-inline-end: auto;
+    line-height: 1.2;
+}
+
+.ot-total-label {
+    font-size: 0.6875rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.ot-total-value {
+    font-size: 1rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+/* On a narrow phone the label text is the first thing to go, not the button. */
+@media (max-width: 400px) {
+    .ot-view span:not(.ot-count) {
+        display: none;
+    }
+}

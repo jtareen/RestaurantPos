@@ -1,0 +1,61 @@
+﻿@* Which language the menu tiles and the cart show, for this person only.
+
+   It lives on the order screens rather than in a settings page because that is the only place it
+   changes anything, and because waiters have no access to /settings at all. One tap, in view of
+   the thing it affects. *@
+
+@inject UserPreferenceService Preferences
+@inject ISnackbar Snackbar
+
+<div class="lang" role="group" aria-label="Menu language">
+    <button type="button" class="lang-btn @(Value == DisplayLanguage.English ? "is-on" : null)"
+            disabled="@(Disabled || _saving)"
+            title="Show English names"
+            @onclick="() => SetAsync(DisplayLanguage.English)">
+        EN
+    </button>
+
+    <button type="button" class="lang-btn is-urdu @(Value == DisplayLanguage.Urdu ? "is-on" : null)"
+            disabled="@(Disabled || _saving)"
+            title="Show Urdu names where there are any"
+            @onclick="() => SetAsync(DisplayLanguage.Urdu)"
+            lang="ur">
+        اردو
+    </button>
+</div>
+
+@code {
+    [Parameter] public DisplayLanguage Value { get; set; }
+    [Parameter] public EventCallback<DisplayLanguage> ValueChanged { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    private bool _saving;
+
+    private async Task SetAsync(DisplayLanguage language)
+    {
+        if (_saving || language == Value) return;
+
+        _saving = true;
+
+        try
+        {
+            // Told to the parent first: the screen should follow the tap immediately, and a
+            // failed write is worth a toast, not a screen that ignored you.
+            await ValueChanged.InvokeAsync(language);
+
+            var result = await Preferences.SetMenuLanguageAsync(language);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(
+                    result.FirstMessage("Couldn't remember that — it'll reset next time."),
+                    Severity.Warning);
+            }
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

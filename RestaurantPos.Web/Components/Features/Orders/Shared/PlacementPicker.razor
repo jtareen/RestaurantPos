@@ -1,0 +1,214 @@
+﻿@* Where the order goes. The first of the two order-taking screens, and the only one a waiter sees
+   until they pick something.
+
+   Three ways out, and all three land on the same menu screen: a table, the area itself, or
+   take-away. Area-level is the overflow case — a party seated with no table free — which the
+   schema supports directly because an area holds unlimited concurrent orders while a table holds
+   exactly one. *@
+
+@inject OrderQueryService Orders
+@inject ILogger<PlacementPicker> Logger
+
+<div class="pick">
+
+    <div class="pick-top">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true"
+                   StartIcon="@Icons.Material.Outlined.TakeoutDining"
+                   Disabled="@Disabled"
+                   OnClick="() => OnPick.InvokeAsync(OrderPlacement.TakeAway)">Take-away</MudButton>
+
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" FullWidth="true"
+                   StartIcon="@Icons.Material.Outlined.Groups"
+                   Disabled="@(Disabled || _selectedAreaId is null)"
+                   OnClick="AddToAreaAsync">Add to area</MudButton>
+    </div>
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else if (_areas.Count == 0)
+    {
+        <EmptyState Icon="@Icons.Material.Outlined.TableRestaurant"
+                    Title="No areas assigned"
+                    Description="Ask the owner to assign you to an area before taking dine-in orders." />
+    }
+    else
+    {
+        <div class="pick-areas" role="tablist">
+            @foreach (var area in _areas)
+            {
+                var id = area.Id;
+
+                <button type="button" role="tab" class="pick-area @(_selectedAreaId == id ? "is-on" : null)"
+                        aria-selected="@(_selectedAreaId == id)"
+                        disabled="@Disabled"
+                        @onclick="() => SelectAreaAsync(id)">
+                    @area.Name
+                </button>
+            }
+        </div>
+
+        @if (_areaOrders.Count > 0)
+        {
+            @* Area-level orders have no tile of their own, so they get a strip above the grid.
+               Without it an overflow order is invisible until someone opens my-orders. *@
+            <div class="pick-section">
+                <p class="pick-label">In this area, no table</p>
+
+                <div class="pick-open">
+                    @foreach (var order in _areaOrders)
+                    {
+                        <button type="button" class="pick-open-card" @key="order.Id"
+                                disabled="@Disabled"
+                                @onclick="() => OnOpenOrder.InvokeAsync(order.Id)">
+
+                            <span class="pick-open-top">
+                                <span class="pick-open-num">#@order.OrderNum</span>
+                                <OrderStatusChip Status="order.Status" />
+                            </span>
+
+                            <span class="pick-open-meta">@order.TakenByName</span>
+                            <span class="pick-open-total">@Money.Format(order.TotalPaisa)</span>
+                        </button>
+                    }
+                </div>
+            </div>
+        }
+
+        <div class="pick-section">
+            <p class="pick-label">Tables</p>
+
+            @if (_tables.Count == 0)
+            {
+                <EmptyState Icon="@Icons.Material.Outlined.Deck"
+                            Title="No tables here"
+                            Description="This area is set up for open seating. Use Add to area instead." />
+            }
+            else
+            {
+                <div class="pick-grid">
+                    @foreach (var table in _tables)
+                    {
+                        <button type="button" class="tbl @(table.IsOccupied ? "is-busy" : null)"
+                                @key="table.Id"
+                                disabled="@Disabled"
+                                @onclick="() => TapAsync(table)">
+
+                            <span class="tbl-code">@table.Code</span>
+
+                            @if (table.IsOccupied && table.OrderStatus is { } status)
+                            {
+                                <OrderStatusChip Status="status" />
+                                <span class="tbl-total">@Money.Format(table.OrderTotalPaisa ?? 0)</span>
+                                <span class="tbl-who">@table.TakenByName</span>
+                            }
+                            else
+                            {
+                                <span class="tbl-free">Free</span>
+                            }
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>A fresh order is being started here.</summary>
+    [Parameter] public EventCallback<OrderPlacement> OnPick { get; set; }
+
+    /// <summary>An occupied table or an area order was tapped — open what is already on it.</summary>
+    [Parameter] public EventCallback<int> OnOpenOrder { get; set; }
+
+    private IReadOnlyList<(int Id, string Name, string Prefix)> _areas = [];
+    private IReadOnlyList<TableTile> _tables = [];
+    private IReadOnlyList<AreaOrderTile> _areaOrders = [];
+
+    private int? _selectedAreaId;
+    private bool _loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthState;
+        var user = state.User;
+        var userId = user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "";
+
+        try
+        {
+            _areas = await Orders.ListAreasForUserAsync(userId, user.IsInRole("Owner"));
+            _selectedAreaId = _areas.FirstOrDefault().Id is var first && first != 0 ? first : null;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load areas for the order pad");
+            _areas = [];
+        }
+
+        await LoadAreaAsync();
+        _loading = false;
+    }
+
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    /// <summary>Called by the page when a SignalR notification says the board moved.</summary>
+    public async Task RefreshAsync()
+    {
+        await LoadAreaAsync();
+        StateHasChanged();
+    }
+
+    private async Task SelectAreaAsync(int areaId)
+    {
+        if (_selectedAreaId == areaId) return;
+
+        _selectedAreaId = areaId;
+        await LoadAreaAsync();
+    }
+
+    private async Task LoadAreaAsync()
+    {
+        if (_selectedAreaId is null)
+        {
+            _tables = [];
+            _areaOrders = [];
+            return;
+        }
+
+        try
+        {
+            _tables = await Orders.ListTableTilesAsync(_selectedAreaId.Value);
+            _areaOrders = await Orders.ListAreaOrdersAsync(_selectedAreaId.Value);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load tables for area {AreaId}", _selectedAreaId);
+            _tables = [];
+            _areaOrders = [];
+        }
+    }
+
+    // An occupied table opens what is on it rather than refusing. The waiter tapping a busy
+    // table almost always wants to add to that bill, and making them go via my-orders to do the
+    // most common thing on the screen would be perverse.
+    private async Task TapAsync(TableTile table)
+    {
+        if (table.IsOccupied && table.OrderId is { } orderId)
+        {
+            await OnOpenOrder.InvokeAsync(orderId);
+            return;
+        }
+
+        await OnPick.InvokeAsync(OrderPlacement.Table(table.AreaId, table.Id));
+    }
+
+    private async Task AddToAreaAsync()
+    {
+        if (_selectedAreaId is null) return;
+
+        await OnPick.InvokeAsync(OrderPlacement.Area(_selectedAreaId.Value));
+    }
+}

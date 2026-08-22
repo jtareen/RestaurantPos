@@ -1,0 +1,126 @@
+.loc {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    padding: 0.625rem 0.75rem;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.625rem;
+    background: var(--mud-palette-surface);
+}
+
+    /* An order that changed after the kitchen saw it is the one thing on this board that can go
+       wrong quietly, so it is the one card that shouts. */
+    .loc.is-changed {
+        border-color: #F79009;
+        box-shadow: inset 3px 0 0 0 #F79009;
+    }
+
+.loc-head {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    flex-wrap: wrap;
+}
+
+.loc-place {
+    font-size: 0.9375rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.loc-expand {
+    margin-inline-start: auto;
+}
+
+.loc-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex-wrap: wrap;
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.loc-slow {
+    font-weight: 700;
+    color: #B54708;
+}
+
+.loc-lines {
+    padding: 0.375rem 0;
+    border-top: 1px solid var(--mud-palette-lines-default);
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+.loc-empty {
+    margin: 0;
+    font-size: 0.8125rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.loc-line {
+    display: grid;
+    grid-template-columns: 1.25rem 1fr auto;
+    align-items: baseline;
+    gap: 0.375rem;
+    padding: 0.125rem 0;
+    font-size: 0.8125rem;
+}
+
+    .loc-line.is-void {
+        color: var(--mud-palette-text-secondary);
+        text-decoration: line-through;
+    }
+
+.loc-line-qty {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.loc-line-name {
+    display: flex;
+    align-items: baseline;
+    gap: 0.25rem;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.loc-line-variant {
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.loc-line-amount {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.loc-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.loc-total {
+    font-size: 1rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.loc-icons {
+    display: flex;
+    align-items: center;
+    gap: 0.125rem;
+}
+
+.loc-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+}
+
+    .loc-actions:empty {
+        display: none;
+    }

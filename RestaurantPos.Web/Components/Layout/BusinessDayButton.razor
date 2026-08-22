@@ -1,0 +1,181 @@
+﻿@implements IDisposable
+@inject BusinessDayService Days
+@inject OrderNotifier Notifier
+@inject ISnackbar Snackbar
+@inject ILogger<BusinessDayButton> Logger
+
+@* The trading session, in the app bar.
+
+   One button, because there is never a moment with no open day: day 1 is seeded at installation
+   and the rollover closes and opens inside a single transaction. A separate "open day" action
+   would imply a state that cannot exist. *@
+
+<AuthorizeView Roles="Owner">
+    @if (_summary is not null)
+    {
+        <button type="button" class="bd @(_summary.LiveOrderCount > 0 ? "is-busy" : null)"
+                title="Close this day and start the next"
+                @onclick="OpenAsync">
+
+            <MudIcon Icon="@Icons.Material.Outlined.Today" Size="Size.Small" />
+
+            <span class="bd-text">
+                <span class="bd-date">@_summary.BusinessDate.ToString("dd MMM")</span>
+                <span class="bd-meta">
+                    @_summary.CompletedCount paid · @Money.Format(_summary.NetSalesPaisa)
+                </span>
+            </span>
+
+            @if (_summary.LiveOrderCount > 0)
+            {
+                <span class="bd-live">@_summary.LiveOrderCount</span>
+            }
+        </button>
+    }
+</AuthorizeView>
+
+<AppDialog Visible="@_open" VisibleChanged="v => { if (!v) Close(); }"
+           Title="Start a new day?"
+           Subtitle="@Subtitle"
+           ConfirmText="@ConfirmText" ConfirmColor="@(_blocking.Count > 0 ? Color.Error : Color.Primary)"
+           Busy="@_busy" BusyText="Closing"
+           OnConfirm="ConfirmAsync" OnCancel="Close">
+    @if (_open)
+    {
+        @if (_blocking.Count == 0)
+        {
+            <MudText Typo="Typo.body2">
+                Today's takings are closed off and order numbering restarts at 1. Nothing is
+                deleted — the day stays in history, and past sales can still be voided later.
+            </MudText>
+        }
+        else
+        {
+            @* Named, not counted. "4 orders are still open" prompts an override; naming the
+               tables sends the owner to go and deal with them, which is the better outcome. *@
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+                @_blocking.Count @(_blocking.Count == 1 ? "order is" : "orders are") still open.
+                Finish or cancel them first if you can.
+            </MudAlert>
+
+            <ul class="bd-list">
+                @foreach (var order in _blocking)
+                {
+                    <li class="bd-row" @key="order.Id">
+                        <span class="bd-row-place">@order.PlacementLabel</span>
+                        <span class="bd-row-num">#@order.OrderNum</span>
+                        <OrderStatusChip Status="order.Status" />
+                    </li>
+                }
+            </ul>
+
+            @* The escape hatch. Without it, one forgotten order at 2am means the restaurant
+               cannot open tomorrow. With a silent auto-cancel, real sales vanish unnoticed.
+               A second, deliberate confirmation is the middle path. *@
+            <MudCheckBox T="bool" @bind-Value="_override" Dense="true" Color="Color.Error"
+                         Label="@($"Cancel {(_blocking.Count == 1 ? "it" : "them all")} and start the new day anyway")" />
+        }
+    }
+</AppDialog>
+
+@code {
+    private BusinessDaySummary? _summary;
+    private IReadOnlyList<BlockingOrder> _blocking = [];
+
+    private bool _open, _busy, _override;
+
+    private string Subtitle =>
+        _summary is null ? "" : $"Open since {_summary.OpenedAtUtc.ToLocalTime():dd MMM, HH:mm}";
+
+    private string ConfirmText => _blocking.Count > 0 ? "Cancel them and start" : "Close and start";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Notifier.BoardChanged += OnBoardChanged;
+        await LoadAsync();
+    }
+
+    private void OnBoardChanged() => InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _summary = await Days.GetSummaryAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load the business day summary");
+            _summary = null;
+        }
+    }
+
+    private async Task OpenAsync()
+    {
+        _override = false;
+
+        try
+        {
+            _blocking = await Days.ListBlockingOrdersAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to list blocking orders");
+            _blocking = [];
+        }
+
+        _open = true;
+    }
+
+    private void Close()
+    {
+        _open = false;
+        _override = false;
+        _blocking = [];
+    }
+
+    private async Task ConfirmAsync()
+    {
+        if (_busy) return;
+
+        if (_blocking.Count > 0 && !_override)
+        {
+            Snackbar.Add("Tick the box to cancel those orders, or close them first.", Severity.Warning);
+            return;
+        }
+
+        _busy = true;
+
+        try
+        {
+            var result = await Days.RollOverAsync(cancelLiveOrders: _override);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't close the day."), Severity.Error);
+                return;
+            }
+
+            Snackbar.Add("New day started. Order numbers restart at 1.", Severity.Success);
+
+            Close();
+            Notifier.NotifyBoardChanged();
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Day rollover failed");
+            Snackbar.Add("Couldn't close the day. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    public void Dispose() => Notifier.BoardChanged -= OnBoardChanged;
+}

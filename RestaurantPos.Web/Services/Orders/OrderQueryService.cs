@@ -1,0 +1,445 @@
+﻿using Microsoft.EntityFrameworkCore;
+using RestaurantPos.Data;
+using RestaurantPos.Data.Entities;
+using RestaurantPos.Data.Enums;
+
+namespace RestaurantPos.Web.Services.Orders;
+
+/// <summary>
+/// Reads only. Every write lives in <see cref="OrderAdminService"/> or
+/// <see cref="OrderStatusService"/>.
+///
+/// All projections, never entities: a Blazor page holding a tracked row from a disposed context
+/// is the classic Blazor Server bug, and <c>IDbContextFactory</c> means every context here is
+/// disposed the moment the query returns.
+/// </summary>
+public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
+{
+    // ---- boards ----
+
+    /// <summary>
+    /// The owner's live board and the waiter's my-orders list, which are the same query with
+    /// one filter between them.
+    /// </summary>
+    /// <param name="waiterId">Null for the owner's board; set to scope to one waiter's orders.</param>
+    public async Task<IReadOnlyList<LiveOrderRow>> ListLiveAsync(
+        string? waiterId = null, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var query = db.Set<CustomerOrder>().AsNoTracking()
+            .Where(o => o.Status != OrderStatus.Completed && o.Status != OrderStatus.Cancelled);
+
+        if (waiterId is not null)
+        {
+            // A waiter can always see the orders they own, whatever their current area
+            // assignment. Assignment governs where they may start *new* orders, nothing more.
+            query = query.Where(o => o.TakenByUserId == waiterId);
+        }
+
+        // Ordered before projecting: EF cannot translate an OrderBy applied over a constructed
+        // record, because the record's properties do not exist in SQL.
+        return await Project(query.OrderBy(o => o.CreatedAtUtc)).ToListAsync(ct);
+    }
+
+    public async Task<LiveOrderRow?> GetRowAsync(int orderId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await Project(db.Set<CustomerOrder>().AsNoTracking().Where(o => o.Id == orderId))
+            .FirstOrDefaultAsync(ct);
+    }
+
+    private static IQueryable<LiveOrderRow> Project(IQueryable<CustomerOrder> query) =>
+        query.Select(o => new LiveOrderRow(
+            o.Id,
+            o.OrderNum,
+            o.Status,
+            o.OrderType,
+            o.AreaId,
+            o.Area != null ? o.Area.Name : null,
+            o.DiningTableId,
+            o.DiningTable != null ? o.DiningTable.Area.Prefix + o.DiningTable.Name : null,
+            o.TakenByUserId,
+            "",
+            o.Items.Count(l => !l.IsVoided && l.LineType != LineType.DealComponent),
+            o.TotalPaisa,
+            o.CreatedAtUtc,
+            o.ConfirmedAtUtc,
+
+            // Drives the "new items" badge. Voided lines never count — they are removals, not
+            // additions, and they print their own cancellation slip at the moment of voiding.
+            o.Items.Count(l => !l.IsVoided && l.KotPrintedAtUtc == null)));
+
+    // ---- one order ----
+
+    public async Task<OrderDetail?> GetDetailAsync(int orderId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var order = await db.Set<CustomerOrder>().AsNoTracking()
+            .Where(o => o.Id == orderId)
+            .Select(o => new
+            {
+                o.Id,
+                o.BusinessDayId,
+                o.OrderNum,
+                o.Status,
+                o.OrderType,
+                o.AreaId,
+                AreaName = o.Area != null ? o.Area.Name : null,
+                o.DiningTableId,
+                TableCode = o.DiningTable != null ? o.DiningTable.Area.Prefix + o.DiningTable.Name : null,
+                o.TakenByUserId,
+                o.Notes,
+                o.SubtotalPaisa,
+                o.DiscountType,
+                o.DiscountRate,
+                o.DiscountPaisa,
+                o.ServiceChargeType,
+                o.ServiceChargeRate,
+                o.ServiceChargePaisa,
+                o.TaxType,
+                o.TaxRate,
+                o.TaxPaisa,
+                o.RoundingAdjustmentPaisa,
+                o.TotalPaisa,
+                o.IsVoided,
+                o.CreatedAtUtc,
+                o.CompletedAtUtc
+            })
+            .FirstOrDefaultAsync(ct);
+
+        if (order is null) return null;
+
+        var lines = await ListLinesAsync(db, orderId, ct);
+        var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
+
+        return new OrderDetail(
+            order.Id, order.BusinessDayId, order.OrderNum, order.Status, order.OrderType,
+            order.AreaId, order.AreaName, order.DiningTableId, order.TableCode,
+            order.TakenByUserId, takenBy, order.Notes,
+            order.SubtotalPaisa, order.DiscountType, order.DiscountRate, order.DiscountPaisa,
+            order.ServiceChargeType, order.ServiceChargeRate, order.ServiceChargePaisa,
+            order.TaxType, order.TaxRate, order.TaxPaisa,
+            order.RoundingAdjustmentPaisa, order.TotalPaisa,
+            order.IsVoided, order.CreatedAtUtc, order.CompletedAtUtc, lines);
+    }
+
+    public async Task<IReadOnlyList<OrderLineRow>> ListLinesAsync(
+        int orderId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await ListLinesAsync(db, orderId, ct);
+    }
+
+    private static async Task<IReadOnlyList<OrderLineRow>> ListLinesAsync(
+        AppDbContext db, int orderId, CancellationToken ct)
+    {
+        return await db.Set<OrderItem>().AsNoTracking()
+            .Where(l => l.OrderId == orderId)
+            .OrderBy(l => l.LineNo)
+            .Select(l => new OrderLineRow(
+                l.Id,
+                l.LineNo,
+                l.LineType,
+                l.ParentOrderItemId,
+                l.MenuItemId,
+                l.MenuItemVariantId,
+                l.DealId,
+
+                // Read from the snapshot, never from the catalog. A bill reprints with the name
+                // it was printed with, even after the dish has been renamed or the size deleted.
+                l.LineType == LineType.DealHeader
+                    ? l.DealNameSnapshot!
+                    : l.ItemNameSnapshot!,
+                l.ItemNameUrSnapshot,
+                l.VariantNameSnapshot,
+                l.Quantity,
+                l.UnitPricePaisa,
+                l.TotalPricePaisa,
+                l.Notes,
+                l.KotPrintedAtUtc,
+                l.KotBatchNo,
+                l.IsVoided,
+                l.VoidReason))
+            .ToListAsync(ct);
+    }
+
+    // ---- placement ----
+
+    /// <summary>
+    /// Tables in an area with their occupancy, for the order-taking grid. Occupancy is derived
+    /// from the existence of a live order — there is deliberately no stored is_occupied column,
+    /// because a stored flag desyncs the first time a process dies mid-transaction.
+    /// </summary>
+    public async Task<IReadOnlyList<TableTile>> ListTableTilesAsync(
+        int areaId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var tables = await db.Set<DiningTable>().AsNoTracking()
+            .Where(t => t.AreaId == areaId && t.IsActive)
+            .OrderBy(t => t.SortOrder)
+            .ThenBy(t => t.Name)
+            .Select(t => new { t.Id, t.AreaId, Code = t.Area.Prefix + t.Name })
+            .ToListAsync(ct);
+
+        // One query for the whole area rather than one per tile.
+        var live = await db.Set<CustomerOrder>().AsNoTracking()
+            .Where(o => o.AreaId == areaId
+                && o.DiningTableId != null
+                && o.Status != OrderStatus.Completed
+                && o.Status != OrderStatus.Cancelled)
+            .Select(o => new
+            {
+                TableId = o.DiningTableId!.Value,
+                o.Id,
+                o.OrderNum,
+                o.Status,
+                o.TotalPaisa,
+                o.TakenByUserId
+            })
+            .ToListAsync(ct);
+
+        var names = await ResolveNamesAsync(db, live.Select(o => o.TakenByUserId), ct);
+        var byTable = live.ToDictionary(o => o.TableId);
+
+        return tables
+            .Select(t =>
+            {
+                if (!byTable.TryGetValue(t.Id, out var order))
+                {
+                    return new TableTile(t.Id, t.AreaId, t.Code, false, null, null, null, null, null, null);
+                }
+
+                return new TableTile(
+                    t.Id, t.AreaId, t.Code, true,
+                    order.Id, order.OrderNum, order.Status, order.TotalPaisa,
+                    order.TakenByUserId, names.GetValueOrDefault(order.TakenByUserId, ""));
+            })
+            .ToList();
+    }
+
+    /// <summary>
+    /// Area-level orders: the overflow case, where a party is seated with no table free. An area
+    /// holds unlimited concurrent orders, so these are a list rather than a single slot.
+    /// </summary>
+    public async Task<IReadOnlyList<AreaOrderTile>> ListAreaOrdersAsync(
+        int areaId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var orders = await db.Set<CustomerOrder>().AsNoTracking()
+            .Where(o => o.AreaId == areaId
+                && o.DiningTableId == null
+                && o.Status != OrderStatus.Completed
+                && o.Status != OrderStatus.Cancelled)
+            .OrderBy(o => o.CreatedAtUtc)
+            .Select(o => new { o.Id, o.OrderNum, o.Status, o.TotalPaisa, o.TakenByUserId })
+            .ToListAsync(ct);
+
+        var names = await ResolveNamesAsync(db, orders.Select(o => o.TakenByUserId), ct);
+
+        return orders
+            .Select(o => new AreaOrderTile(
+                o.Id, o.OrderNum, o.Status, o.TotalPaisa,
+                o.TakenByUserId, names.GetValueOrDefault(o.TakenByUserId, "")))
+            .ToList();
+    }
+
+    /// <summary>Areas this waiter may start new orders in. The owner sees them all.</summary>
+    public async Task<IReadOnlyList<(int Id, string Name, string Prefix)>> ListAreasForUserAsync(
+        string userId, bool isOwner, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var query = db.Set<Area>().AsNoTracking().Where(a => a.IsActive);
+
+        if (!isOwner)
+        {
+            query = query.Where(a => a.AreaWaiters.Any(w => w.WaiterId == userId));
+        }
+
+        return await query
+            .OrderBy(a => a.SortOrder)
+            .ThenBy(a => a.Name)
+            .Select(a => new ValueTuple<int, string, string>(a.Id, a.Name, a.Prefix))
+            .ToListAsync(ct);
+    }
+
+    public async Task<int?> FindLiveOrderForTableAsync(int tableId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<CustomerOrder>().AsNoTracking()
+            .Where(o => o.DiningTableId == tableId
+                && o.Status != OrderStatus.Completed
+                && o.Status != OrderStatus.Cancelled)
+            .Select(o => (int?)o.Id)
+            .FirstOrDefaultAsync(ct);
+    }
+
+    // ---- menu, as the order pad sees it ----
+
+    /// <summary>
+    /// Only what can actually be ordered right now: active categories, active and available
+    /// items, with at least one available size. The admin menu screen shows far more; this is
+    /// the sellable subset.
+    /// </summary>
+    public async Task<IReadOnlyList<(int Id, string NameEng, string? NameUr)>> ListSellableCategoriesAsync(
+        CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<MenuCategory>().AsNoTracking()
+            .Where(c => c.IsActive && c.MenuItems.Any(i => i.IsActive && i.IsAvailable))
+            .OrderBy(c => c.SortOrder)
+            .ThenBy(c => c.NameEng)
+            .Select(c => new ValueTuple<int, string, string?>(c.Id, c.NameEng, c.NameUr))
+            .ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<MenuTile>> ListSellableItemsAsync(
+        int? categoryId, string? term, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var query = db.Set<MenuItem>().AsNoTracking()
+            .Where(i => i.IsActive && i.IsAvailable && i.MenuCategory.IsActive
+                && i.Variants.Any(v => v.IsAvailable));
+
+        if (categoryId is not null)
+        {
+            query = query.Where(i => i.MenuCategoryId == categoryId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(term))
+        {
+            var pattern = $"%{term.Trim()}%";
+
+            query = query.Where(i =>
+                EF.Functions.ILike(i.NameEng, pattern) ||
+                (i.NameUr != null && EF.Functions.ILike(i.NameUr, pattern)));
+        }
+
+        return await query
+            .OrderBy(i => i.SortOrder)
+            .ThenBy(i => i.NameEng)
+            .Select(i => new MenuTile(
+                i.Id,
+                i.MenuCategoryId,
+                i.NameEng,
+                i.NameUr,
+                i.ImagePath,
+
+                // Counts and prices consider available sizes only, so a tile never offers a
+                // picker holding one greyed-out option.
+                i.Variants.Count(v => v.IsAvailable),
+                i.Variants.Where(v => v.IsAvailable)
+                    .OrderByDescending(v => v.IsDefault).ThenBy(v => v.SortOrder)
+                    .Select(v => v.Id).FirstOrDefault(),
+                i.Variants.Where(v => v.IsAvailable)
+                    .OrderByDescending(v => v.IsDefault).ThenBy(v => v.SortOrder)
+                    .Select(v => v.PricePaisa).FirstOrDefault(),
+                i.Variants.Where(v => v.IsAvailable).Min(v => (int?)v.PricePaisa) ?? 0,
+                i.Variants.Where(v => v.IsAvailable).Max(v => (int?)v.PricePaisa) ?? 0))
+            .ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<VariantChoice>> ListVariantChoicesAsync(
+        int itemId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<MenuItemVariant>().AsNoTracking()
+            .Where(v => v.MenuItemId == itemId && v.IsAvailable)
+            .OrderBy(v => v.SortOrder)
+            .ThenBy(v => v.NameEng)
+            .Select(v => new VariantChoice(
+                v.Id, v.NameEng, v.NameUr, v.PricePaisa, v.IsDefault, v.IsAvailable))
+            .ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<DealTile>> ListSellableDealsAsync(
+        string? term, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var query = db.Set<Deal>().AsNoTracking().Where(d => d.IsAvailable && d.DealItems.Any());
+
+        if (!string.IsNullOrWhiteSpace(term))
+        {
+            var pattern = $"%{term.Trim()}%";
+
+            query = query.Where(d =>
+                EF.Functions.ILike(d.NameEng, pattern) ||
+                (d.NameUr != null && EF.Functions.ILike(d.NameUr, pattern)));
+        }
+
+        return await query
+            .OrderBy(d => d.SortOrder)
+            .ThenBy(d => d.NameEng)
+            .Select(d => new DealTile(
+                d.Id,
+                d.NameEng,
+                d.NameUr,
+                d.Description,
+                d.ImagePath,
+                d.PricePaisa,
+                d.DealItems
+                    .OrderBy(c => c.Id)
+                    .Select(c => c.Quantity + " x " + c.MenuItemVariant.MenuItem.NameEng)
+                    .ToList()))
+            .ToListAsync(ct);
+    }
+
+    // ---- names ----
+
+    /// <summary>
+    /// Waiter names for cards and tickets.
+    ///
+    /// <c>UserName</c> is used because it is the only display field Identity guarantees. If
+    /// <c>ApplicationUser</c> carries a real display name, change it in these two methods and
+    /// every screen picks it up.
+    /// </summary>
+    private static async Task<string> ResolveNameAsync(
+        AppDbContext db, string userId, CancellationToken ct)
+    {
+        var name = await db.Users.AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => u.UserName)
+            .FirstOrDefaultAsync(ct);
+
+        return name ?? "";
+    }
+
+    private static async Task<Dictionary<string, string>> ResolveNamesAsync(
+        AppDbContext db, IEnumerable<string> userIds, CancellationToken ct)
+    {
+        var ids = userIds.Distinct().ToList();
+
+        if (ids.Count == 0) return [];
+
+        var rows = await db.Users.AsNoTracking()
+            .Where(u => ids.Contains(u.Id))
+            .Select(u => new { u.Id, u.UserName })
+            .ToListAsync(ct);
+
+        return rows.ToDictionary(u => u.Id, u => u.UserName ?? "");
+    }
+
+    /// <summary>Fills in the waiter names a projection cannot join to in one pass.</summary>
+    public async Task<IReadOnlyList<LiveOrderRow>> WithNamesAsync(
+        IReadOnlyList<LiveOrderRow> rows, CancellationToken ct = default)
+    {
+        if (rows.Count == 0) return rows;
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var names = await ResolveNamesAsync(db, rows.Select(r => r.TakenByUserId), ct);
+
+        return rows
+            .Select(r => r with { TakenByName = names.GetValueOrDefault(r.TakenByUserId, "") })
+            .ToList();
+    }
+}

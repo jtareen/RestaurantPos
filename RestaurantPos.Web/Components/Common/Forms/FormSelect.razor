@@ -1,11 +1,20 @@
 ﻿@using System.Linq.Expressions
+@inject IJSRuntime JS
+@implements IAsyncDisposable
 
 @* Dropdown sibling to FormInput. Same .field / label / .input markup on purpose, so a form
    that mixes text and choice fields still lines up and picks up the same global styles.
 
    InputSelect rather than a raw <select>, for the same reason FormInput uses InputText: it
    registers with the surrounding EditContext, which is what applies .invalid and lets
-   ValidationMessage find the field. Must be used inside an EditForm. *@
+   ValidationMessage find the field. Must be used inside an EditForm.
+
+   The <select> is real and stays real — value binding, validation, the closed field's own
+   styling and keyboard behaviour all come from it. What the collocated script does is suppress
+   the *native popup only* and draw a panel in its place, because a native option list is
+   rendered by the operating system outside the page and no stylesheet can reach it.
+
+   With the script blocked or failing, the native list opens instead. Ugly, fully working. *@
 
 @typeparam T
 
@@ -18,23 +27,26 @@
         }
     </label>
 
-    <InputSelect id="@_id"
-                 class="input"
-                 TValue="T"
-                 Value="@Value"
-                 ValueChanged="@ValueChanged"
-                 ValueExpression="@For"
-                 disabled="@Disabled">
+    @* Only a positioning anchor for the panel. Adds no layout of its own. *@
+    <div class="fs-host" @ref="_host">
+        <InputSelect id="@_id"
+                     class="input"
+                     TValue="T"
+                     Value="@Value"
+                     ValueChanged="@ValueChanged"
+                     ValueExpression="@For"
+                     disabled="@Disabled">
 
-        @* Sits first and cannot be chosen: it labels the empty state without becoming a
-           selectable value that would then have to be validated away. *@
-        @if (!string.IsNullOrWhiteSpace(Placeholder))
-        {
-            <option value="" disabled selected="@IsEmpty">@Placeholder</option>
-        }
+            @* Sits first and cannot be chosen: it labels the empty state without becoming a
+               selectable value that would then have to be validated away. *@
+            @if (!string.IsNullOrWhiteSpace(Placeholder))
+            {
+                <option value="" disabled selected="@IsEmpty">@Placeholder</option>
+            }
 
-        @ChildContent
-    </InputSelect>
+            @ChildContent
+        </InputSelect>
+    </div>
 
     <ValidationMessage For="@For" />
 
@@ -68,4 +80,40 @@
 
     // Generated once so the label's for= keeps pointing at the same select across re-renders.
     private readonly string _id = $"f{Guid.NewGuid():N}"[..9];
+
+    private ElementReference _host;
+    private IJSObjectReference? _module;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        try
+        {
+            _module = await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./Components/Common/Forms/FormSelect.razor.js");
+
+            await _module.InvokeVoidAsync("attach", _host);
+        }
+        catch (JSDisconnectedException)
+        {
+            // Circuit went away mid-import. Nothing to clean up and nothing worth logging.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is null) return;
+
+        try
+        {
+            // The panel is appended to <body> to escape any overflow clipping, so it does not
+            // disappear with this component's markup — it has to be torn down explicitly.
+            await _module.InvokeVoidAsync("detach", _host);
+            await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
 }

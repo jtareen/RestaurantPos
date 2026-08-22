@@ -1,0 +1,252 @@
+﻿using RestaurantPos.Data.Enums;
+using RestaurantPos.Web.Components.Common;
+
+namespace RestaurantPos.Web.Services.Orders;
+
+/// <summary>
+/// One order on the live board or the waiter's list. Everything a card needs and nothing more —
+/// the lines are loaded only when a card is expanded.
+/// </summary>
+public sealed record LiveOrderRow(
+    int Id,
+    int OrderNum,
+    OrderStatus Status,
+    OrderType OrderType,
+    int? AreaId,
+    string? AreaName,
+    int? TableId,
+    string? TableCode,
+    string TakenByUserId,
+    string TakenByName,
+    int LineCount,
+    int TotalPaisa,
+    DateTime CreatedAtUtc,
+    DateTime? ConfirmedAtUtc,
+    int UnprintedLineCount)
+{
+    /// <summary>
+    /// The "modified" indicator, derived rather than stored. An order past confirmation that
+    /// still holds a line the kitchen has never seen is exactly an order someone has added to.
+    /// No column, no state churn, and the board can never disagree with what is actually cooking.
+    /// </summary>
+    public bool HasNewItems => UnprintedLineCount > 0 && Status != OrderStatus.Pending;
+
+    /// <summary>"G1", "Garden", or "Take-away" — whatever identifies this order at a glance.</summary>
+    public string PlacementLabel =>
+        OrderType == OrderType.TakeAway
+            ? "Take-away"
+            : TableCode ?? AreaName ?? "Dine-in";
+
+    public string TotalText => Money.Format(TotalPaisa);
+}
+
+/// <summary>One line as it appears on a bill, a cart, or an expanded card.</summary>
+public sealed record OrderLineRow(
+    int Id,
+    int LineNo,
+    LineType LineType,
+    int? ParentOrderItemId,
+    int? MenuItemId,
+    int? MenuItemVariantId,
+    int? DealId,
+    string DisplayName,
+    string? NameUr,
+    string? VariantName,
+    int Quantity,
+    int UnitPricePaisa,
+    int TotalPricePaisa,
+    string? Notes,
+    DateTime? KotPrintedAtUtc,
+    int? KotBatchNo,
+    bool IsVoided,
+    string? VoidReason)
+{
+    /// <summary>
+    /// The dividing line for everything: a line the kitchen has seen can only be voided, one it
+    /// has not can be edited or deleted outright.
+    /// </summary>
+    public bool IsPrinted => KotPrintedAtUtc is not null;
+
+    /// <summary>Components are indented and unpriced; the bundle price sits on the header.</summary>
+    public bool IsComponent => LineType == LineType.DealComponent;
+
+    public string PriceText => IsComponent ? "" : Money.Format(TotalPricePaisa);
+}
+
+/// <summary>An order with its lines and its money. What the bill dialog and the cart both read.</summary>
+public sealed record OrderDetail(
+    int Id,
+    int BusinessDayId,
+    int OrderNum,
+    OrderStatus Status,
+    OrderType OrderType,
+    int? AreaId,
+    string? AreaName,
+    int? TableId,
+    string? TableCode,
+    string TakenByUserId,
+    string TakenByName,
+    string? Notes,
+    int SubtotalPaisa,
+    ChargeType DiscountType,
+    decimal? DiscountRate,
+    int DiscountPaisa,
+    ChargeType ServiceChargeType,
+    decimal? ServiceChargeRate,
+    int ServiceChargePaisa,
+    ChargeType TaxType,
+    decimal? TaxRate,
+    int TaxPaisa,
+    int RoundingAdjustmentPaisa,
+    int TotalPaisa,
+    bool IsVoided,
+    DateTime CreatedAtUtc,
+    DateTime? CompletedAtUtc,
+    IReadOnlyList<OrderLineRow> Lines)
+{
+    public bool IsLive => Status is not (OrderStatus.Completed or OrderStatus.Cancelled);
+
+    public bool HasUnprintedLines => Lines.Any(l => !l.IsVoided && !l.IsPrinted);
+
+    public string PlacementLabel =>
+        OrderType == OrderType.TakeAway ? "Take-away" : TableCode ?? AreaName ?? "Dine-in";
+
+    /// <summary>"Service charge (5%)" — built from the snapshotted rate, not the current setting.</summary>
+    public string? ServiceChargeLabel => ChargeLabel("Service charge", ServiceChargeType, ServiceChargeRate);
+
+    public string? TaxLabel => ChargeLabel("Tax", TaxType, TaxRate);
+
+    public string? DiscountLabel => ChargeLabel("Discount", DiscountType, DiscountRate);
+
+    private static string? ChargeLabel(string name, ChargeType type, decimal? rate) =>
+        type == ChargeType.Percent && rate is not null
+            ? $"{name} ({rate.Value.ToString("0.##")}%)"
+            : name;
+}
+
+/// <summary>A table tile on the order-taking grid.</summary>
+public sealed record TableTile(
+    int Id,
+    int AreaId,
+    string Code,
+    bool IsOccupied,
+    int? OrderId,
+    int? OrderNum,
+    OrderStatus? OrderStatus,
+    int? OrderTotalPaisa,
+    string? TakenByUserId,
+    string? TakenByName);
+
+/// <summary>An area-level order — the overflow case, which has no tile of its own.</summary>
+public sealed record AreaOrderTile(
+    int Id,
+    int OrderNum,
+    OrderStatus Status,
+    int TotalPaisa,
+    string TakenByUserId,
+    string TakenByName);
+
+// ---- cart ----
+
+public enum CartLineKind
+{
+    Item,
+    Deal
+}
+
+/// <summary>
+/// One line being assembled on screen. Mutable and page-owned: a cart lives entirely in the
+/// component until it is sent, so a half-built order never exists as a row.
+///
+/// Lines already saved carry <see cref="OrderItemId"/>. Lines the kitchen has printed carry
+/// <see cref="IsPrinted"/> and are read-only — they can only be voided, which is a separate
+/// call because it prints a cancellation slip.
+/// </summary>
+public sealed class CartLine
+{
+    public CartLineKind Kind { get; init; } = CartLineKind.Item;
+
+    /// <summary>Set on lines that already exist in the database.</summary>
+    public int? OrderItemId { get; init; }
+
+    /// <summary>Set when <see cref="Kind"/> is Item.</summary>
+    public int? VariantId { get; init; }
+
+    /// <summary>
+    /// The dish this size belongs to. Carried so a menu tile can badge the total across all of
+    /// its sizes — one Half plus one Full should read as 2 on the tile, not as nothing.
+    /// </summary>
+    public int? MenuItemId { get; init; }
+
+    /// <summary>Set when <see cref="Kind"/> is Deal.</summary>
+    public int? DealId { get; init; }
+
+    public required string DisplayName { get; init; }
+    public string? NameUr { get; init; }
+    public string? VariantName { get; init; }
+    public required int UnitPricePaisa { get; init; }
+
+    public int Quantity { get; set; } = 1;
+    public string? Notes { get; set; }
+
+    public bool IsPrinted { get; init; }
+
+    /// <summary>Components of a saved deal, for display only. Never edited directly.</summary>
+    public IReadOnlyList<string> ComponentLabels { get; init; } = [];
+
+    public int LineTotalPaisa => UnitPricePaisa * Quantity;
+
+    /// <summary>Identity for merging repeat taps and for diffing against what is saved.</summary>
+    public string Key => Kind == CartLineKind.Deal ? $"d{DealId}" : $"v{VariantId}";
+}
+
+/// <summary>Where a new order is being placed. Resolved before the menu screen opens.</summary>
+public sealed record OrderPlacement(OrderType OrderType, int? AreaId, int? TableId)
+{
+    public static OrderPlacement TakeAway { get; } = new(OrderType.TakeAway, null, null);
+
+    public static OrderPlacement Table(int areaId, int tableId) =>
+        new(OrderType.DineIn, areaId, tableId);
+
+    /// <summary>The overflow case: a party in the area with no table free.</summary>
+    public static OrderPlacement Area(int areaId) => new(OrderType.DineIn, areaId, null);
+}
+
+/// <summary>One tile on the menu grid.</summary>
+public sealed record MenuTile(
+    int Id,
+    int CategoryId,
+    string NameEng,
+    string? NameUr,
+    string? ImagePath,
+    int VariantCount,
+    int DefaultVariantId,
+    int DefaultPricePaisa,
+    int MinPricePaisa,
+    int MaxPricePaisa)
+{
+    /// <summary>One tap adds it; several sizes need the picker first.</summary>
+    public bool NeedsVariantPicker => VariantCount > 1;
+
+    public string PriceText => Money.FormatRange(MinPricePaisa, MaxPricePaisa);
+}
+
+/// <summary>A deal tile on the menu grid. Deals have no sizes, so one tap always adds.</summary>
+public sealed record DealTile(
+    int Id,
+    string NameEng,
+    string? NameUr,
+    string? Description,
+    string? ImagePath,
+    int PricePaisa,
+    IReadOnlyList<string> ComponentLabels)
+{
+    public string PriceText => Money.Format(PricePaisa);
+}
+
+/// <summary>A selectable size in the variant picker.</summary>
+public sealed record VariantChoice(
+    int Id, string NameEng, string? NameUr, int PricePaisa, bool IsDefault, bool IsAvailable)
+{
+    public string PriceText => Money.Format(PricePaisa);
+}

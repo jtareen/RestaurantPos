@@ -1,0 +1,240 @@
+﻿@* The cart. One component, two shells: a bottom sheet on a waiter's phone and a fixed side panel
+   on the owner's POS. Same rows, same rules, same arithmetic — only the frame differs, which is
+   what stops the two screens drifting apart over time.
+
+   Printed lines look different on purpose. They are locked, and the only thing that can happen
+   to one is a void, which prints a cancellation slip in the kitchen. Making that visually
+   distinct from "remove" is the difference between the cook being told and the food arriving
+   anyway. *@
+
+<div class="cart @(AsSheet ? "is-sheet" : "is-side") @(AsSheet && Open ? "is-open" : null)">
+
+    @if (AsSheet)
+    {
+        <button type="button" class="cart-grab" @onclick="() => OpenChanged.InvokeAsync(false)"
+                aria-label="Close the cart"></button>
+    }
+
+    <div class="cart-head">
+        <span class="cart-title">@Title</span>
+
+        @if (Cart.ItemCount > 0)
+        {
+            <TagPill Text="@($"{Cart.ItemCount} item{(Cart.ItemCount == 1 ? "" : "s")}")" />
+        }
+
+        @if (AsSheet)
+        {
+            <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small"
+                           Class="cart-close" title="Close"
+                           OnClick="() => OpenChanged.InvokeAsync(false)" />
+        }
+    </div>
+
+    <div class="cart-body">
+        @if (Cart.IsEmpty)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.ShoppingCartCheckout"
+                        Title="Nothing added yet"
+                        Description="Tap a dish on the menu to start this order." />
+        }
+        else
+        {
+            <ul class="cart-list">
+                @foreach (var line in Cart.Lines)
+                {
+                    <li class="cart-row @(line.IsPrinted ? "is-locked" : null)" @key="RowKey(line)">
+
+                        <div class="cart-main">
+                            @* One name, matching whatever the menu tiles are showing. A waiter
+                               reading Urdu tiles and an English cart is worse than either being
+                               consistent — the two halves of the screen stop describing the same
+                               dish. The size stays English: "Half" and "Full" are what the
+                               variants are actually called. *@
+                            <span class="cart-name @(UseUrdu(line.NameUr) ? "is-urdu" : null)"
+                                  dir="@(UseUrdu(line.NameUr) ? "rtl" : null)"
+                                  lang="@(UseUrdu(line.NameUr) ? "ur" : null)">
+                                @(UseUrdu(line.NameUr) ? line.NameUr : line.DisplayName)
+
+                                @if (!string.IsNullOrWhiteSpace(line.VariantName))
+                                {
+                                    <span class="cart-variant">@line.VariantName</span>
+                                }
+                            </span>
+
+                            @* A deal is one thing on the bill, so it reads as one line. Its
+                               contents matter when someone asks what is in it, which is not
+                               often enough to spend three lines of a cart on by default. *@
+                            @if (line.ComponentLabels.Count > 0)
+                            {
+                                var key = RowKey(line);
+                                var openParts = _openDeals.Contains(key);
+
+                                <button type="button" class="cart-parts-toggle"
+                                        @onclick="() => ToggleParts(key)"
+                                        aria-expanded="@openParts">
+                                    <MudIcon Icon="@(openParts ? Icons.Material.Outlined.ExpandLess : Icons.Material.Outlined.ExpandMore)"
+                                             Size="Size.Small" />
+                                    @(openParts
+                                        ? "Hide items"
+                                        : $"{line.ComponentLabels.Count} item{(line.ComponentLabels.Count == 1 ? "" : "s")}")
+                                </button>
+
+                                @if (openParts)
+                                {
+                                    <ul class="cart-parts-list">
+                                        @foreach (var part in line.ComponentLabels)
+                                        {
+                                            <li>@part</li>
+                                        }
+                                    </ul>
+                                }
+                            }
+
+                            @if (!string.IsNullOrWhiteSpace(line.Notes))
+                            {
+                                <span class="cart-note">@line.Notes</span>
+                            }
+
+                            @if (line.IsPrinted)
+                            {
+                                @* Says why the stepper is missing, before anyone goes looking for it. *@
+                                <span class="cart-locked-note">
+                                    <MudIcon Icon="@Icons.Material.Outlined.LocalFireDepartment" Size="Size.Small" />
+                                    In the kitchen
+                                </span>
+                            }
+                        </div>
+
+                        <div class="cart-qty">
+                            @if (line.IsPrinted)
+                            {
+                                <span class="cart-qty-fixed">@line.Quantity</span>
+                            }
+                            else
+                            {
+                                <QuantityStepper Value="@line.Quantity"
+                                                 ValueChanged="q => SetQuantity(line, q)"
+                                                 Disabled="@Disabled" />
+                            }
+                        </div>
+
+                        <span class="cart-amount">@Money.Format(line.LineTotalPaisa)</span>
+
+                        <div class="cart-actions">
+                            @if (line.IsPrinted)
+                            {
+                                @if (CanVoid)
+                                {
+                                    <MudIconButton Icon="@Icons.Material.Outlined.RemoveCircleOutline"
+                                                   Size="Size.Small" Color="Color.Error"
+                                                   Disabled="@Disabled"
+                                                   title="Void this — the kitchen gets a cancellation slip"
+                                                   OnClick="() => OnVoidLine.InvokeAsync(line)" />
+                                }
+                            }
+                            else
+                            {
+                                <MudIconButton Icon="@Icons.Material.Outlined.Delete"
+                                               Size="Size.Small" Color="Color.Default"
+                                               Disabled="@Disabled"
+                                               title="Remove"
+                                               OnClick="() => Remove(line)" />
+                            }
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+    </div>
+
+    <div class="cart-foot">
+        @* The cart shows what was ordered. Discount, service charge and tax land on the bill,
+           computed once by the shared helper — recomputing them here would be the second place
+           a total gets worked out, which is how a POS ends up disagreeing with itself. *@
+        <div class="cart-total">
+            <span>@(ShowSubtotalLabel ? "Subtotal" : "Total")</span>
+            <span class="cart-total-value">@Money.Format(Cart.SubtotalPaisa)</span>
+        </div>
+
+        @if (Footer is not null)
+        {
+            <div class="cart-extra">@Footer</div>
+        }
+
+        <div class="cart-buttons">@Actions</div>
+    </div>
+</div>
+
+@if (AsSheet && Open)
+{
+    <div class="cart-scrim" @onclick="() => OpenChanged.InvokeAsync(false)"></div>
+}
+
+@code {
+    [Parameter, EditorRequired] public Cart Cart { get; set; } = default!;
+
+    /// <summary>Bottom sheet on a phone, fixed side panel on the POS.</summary>
+    [Parameter] public bool AsSheet { get; set; }
+
+    /// <summary>Sheet mode only. Ignored by the side panel, which is always visible.</summary>
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public EventCallback<bool> OpenChanged { get; set; }
+
+    [Parameter] public string Title { get; set; } = "Order";
+
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>
+    /// Which name to show, passed down from the page so the cart and the menu beside it always
+    /// agree. A display choice only — the line's snapshots are untouched, so what prints and
+    /// what a report says are unaffected.
+    /// </summary>
+    [Parameter] public DisplayLanguage Language { get; set; } = DisplayLanguage.English;
+
+    /// <summary>Voiding a printed line is an owner-or-waiter action, but not always offered.</summary>
+    [Parameter] public bool CanVoid { get; set; } = true;
+
+    /// <summary>True when charges will be added later, so this figure is not the final total.</summary>
+    [Parameter] public bool ShowSubtotalLabel { get; set; } = true;
+
+    /// <summary>Buttons under the total. Different on every screen that uses this.</summary>
+    [Parameter] public RenderFragment? Actions { get; set; }
+
+    /// <summary>Anything between the total and the buttons — the POS puts its charge lines here.</summary>
+    [Parameter] public RenderFragment? Footer { get; set; }
+
+    /// <summary>Raised after any local edit, so the page can re-render the badges on the menu.</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    [Parameter] public EventCallback<CartLine> OnVoidLine { get; set; }
+
+    // Which deals are showing their contents. Keyed rather than a flag on CartLine, because a
+    // cart is reloaded from the server after every save and a flag would be wiped each time.
+    private readonly HashSet<string> _openDeals = [];
+
+    /// <summary>Urdu only when there is an Urdu name to show. A blank row helps nobody.</summary>
+    private bool UseUrdu(string? nameUr) =>
+        Language == DisplayLanguage.Urdu && !string.IsNullOrWhiteSpace(nameUr);
+
+    // Saved lines key on their row id; new ones have none yet, so they key on what they are.
+    private static string RowKey(CartLine line) =>
+        line.OrderItemId is { } id ? $"o{id}" : $"n{line.Key}";
+
+    private void ToggleParts(string key)
+    {
+        if (!_openDeals.Add(key)) _openDeals.Remove(key);
+    }
+
+    private async Task SetQuantity(CartLine line, int quantity)
+    {
+        Cart.SetQuantity(line, quantity);
+        await OnChanged.InvokeAsync();
+    }
+
+    private async Task Remove(CartLine line)
+    {
+        Cart.Remove(line);
+        await OnChanged.InvokeAsync();
+    }
+}

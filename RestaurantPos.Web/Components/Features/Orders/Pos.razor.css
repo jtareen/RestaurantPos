@@ -1,0 +1,135 @@
+/* Menu and cart side by side, filling whatever is left below the breadcrumbs. The cart never
+   scrolls out of reach — at a counter the running total has to be visible without anyone moving
+   the mouse.
+
+   The height comes from .page-fill in app.css rather than a calc() here: this component cannot
+   know how tall the app bar and breadcrumbs are, and guessing gets it wrong at both ends.
+
+   Side and bottom margins still bleed through the content padding, so the till uses the full
+   width of the screen. The top is left alone — that gutter is what separates it from the
+   breadcrumbs. */
+.pos {
+    display: grid;
+    grid-template-columns: 1fr minmax(20rem, 24rem);
+    min-height: 0;
+    margin: 0 -1rem -1rem;
+    background: var(--mud-palette-surface);
+}
+
+.pos-menu {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.pos-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+.pos-where {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    /* No auto margin any more — the search beside it takes the slack instead. */
+    flex: 0 0 auto;
+}
+
+/* Capped rather than filling the bar: a search box the width of a monitor invites a sentence,
+   and this one wants two or three letters. */
+.pos-search {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 26rem;
+    margin-inline-start: 0.5rem;
+}
+
+    /* SearchBox ships with the bottom margin every form field gets, which pushes it off-centre
+       against the title beside it. */
+    .pos-search ::deep .field {
+        margin-bottom: 0;
+    }
+
+/* Below a laptop the title and the search cannot share a line without both being cramped. */
+@media (max-width: 800px) {
+    .pos-bar {
+        flex-wrap: wrap;
+    }
+
+    .pos-search {
+        order: 10;
+        flex-basis: 100%;
+        max-width: none;
+        margin-inline-start: 0;
+    }
+}
+
+.pos-place {
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.pos-meta {
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.pos-grid {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.pos-cart {
+    min-width: 0;
+    min-height: 0;
+}
+
+.pos-charges {
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.pos-charge {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.125rem 0;
+    font-size: 0.8125rem;
+    color: var(--mud-palette-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+    .pos-charge.is-grand {
+        margin-top: 0.25rem;
+        padding-top: 0.375rem;
+        border-top: 1px solid var(--mud-palette-lines-default);
+        font-size: 1rem;
+        font-weight: 700;
+        color: inherit;
+    }
+
+.pos-secondary {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+}
+
+/* Below a laptop the till is not really usable side by side, so the cart drops underneath and
+   the menu takes what is left. The waiter's sheet layout is the right answer on a phone. */
+@media (max-width: 900px) {
+    .pos {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(0, 1fr) minmax(0, 45%);
+    }
+
+    .pos-cart {
+        border-top: 1px solid var(--mud-palette-lines-default);
+    }
+}

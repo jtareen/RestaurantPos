@@ -1,6 +1,10 @@
-﻿@* Minus / value / plus. Built for deal composition, and the same control the order screen will
-   want for line quantities — which is why Min defaults to 1 rather than 0: stepping to zero
-   should mean removing the row, a decision the parent makes, not this. *@
+﻿@* Minus / value / plus, with the value editable directly. Built for deal composition and order
+   line quantities — which is why Min defaults to 1 rather than 0: stepping to zero should mean
+   removing the row, a decision the parent makes, not this.
+
+
+   Typing matters more than the buttons once quantities get past three or four. A table ordering
+   twelve rotis is eleven taps otherwise, and at a till that is where mistakes come from. *@
 
 <div class="stepper">
     <MudIconButton Icon="@Icons.Material.Outlined.Remove"
@@ -9,7 +13,19 @@
                    title="Less"
                    OnClick="@(() => SetAsync(Value - 1))" />
 
-    <span class="stepper-value">@Value</span>
+    @* Keyed on a revision so a rejected entry can be pushed back to the DOM. Without it, typing
+       "0" and committing leaves the box showing 0 forever: the bound value never changed, so
+       Blazor's diff sees nothing to write back. *@
+    <input @key="_revision"
+           class="stepper-value"
+           type="text"
+           inputmode="numeric"
+           maxlength="3"
+           value="@Value"
+           disabled="@Disabled"
+           aria-label="Quantity"
+           onfocus="this.select()"
+           @onchange="OnTypedAsync" />
 
     <MudIconButton Icon="@Icons.Material.Outlined.Add"
                    Size="Size.Small" Color="Color.Default"
@@ -26,10 +42,44 @@
     [Parameter] public int Max { get; set; } = 99;
     [Parameter] public bool Disabled { get; set; }
 
+    private int _revision;
+
     private Task SetAsync(int next)
     {
         var clamped = Math.Clamp(next, Min, Max);
 
         return clamped == Value ? Task.CompletedTask : ValueChanged.InvokeAsync(clamped);
+    }
+
+    // Fires on Enter and on blur, which is the right moment: committing per keystroke would
+    // clamp "12" down to 1 the instant the 1 was typed.
+    private async Task OnTypedAsync(ChangeEventArgs e)
+    {
+        var raw = e.Value?.ToString()?.Trim() ?? "";
+
+        // Anything unparseable — empty, a stray letter — means the entry is abandoned rather
+        // than reinterpreted. Snapping to Min would silently turn a fumbled keypress into a
+        // real quantity change.
+        if (!int.TryParse(raw, out var parsed))
+        {
+            _revision++;
+            return;
+        }
+
+        var clamped = Math.Clamp(parsed, Min, Max);
+
+        if (clamped == Value)
+        {
+            // Same number, different text: "007", or a 500 clamped back to 99. The box has to
+            // be corrected even though nothing downstream changes.
+            if (raw != Value.ToString()) _revision++;
+            return;
+        }
+
+        await ValueChanged.InvokeAsync(clamped);
+
+        // Out-of-range entries land on the clamp, so the box must show that rather than what
+        // was typed.
+        if (clamped != parsed) _revision++;
     }
 }

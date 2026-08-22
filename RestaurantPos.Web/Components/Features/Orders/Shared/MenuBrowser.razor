@@ -1,0 +1,286 @@
+﻿@* The menu half of every order-taking screen. Identical on a waiter's phone and the owner's POS —
+   only the cart beside it changes — so this component knows nothing about carts, orders or
+   placement. It shows what can be sold and raises an event when something is tapped.
+
+   Only sellable rows reach here: active categories, active and available items with at least one
+   available size. The admin menu screen shows far more; this is the subset a customer can
+   actually order tonight.
+
+   A tile carries a photo, one name and a price. Not two names — a tile is scanned at arm's
+   length while a table waits, and a second line halves how many fit on a screen. *@
+
+@inject OrderQueryService Orders
+@inject ILogger<MenuBrowser> Logger
+
+<div class="pad">
+
+    <div class="pad-top">
+        @* The POS puts its search in the page header instead, where there is room for it beside
+           the table name. On a phone there is not, so the pad keeps its own. *@
+        @if (ShowSearch)
+        {
+            <SearchBox @bind-Value="_search" Placeholder="Search the menu" OnSearch="OnSearchAsync" />
+        }
+
+        @* Horizontal and scrollable rather than wrapped: on a phone a wrapping strip of twelve
+           categories eats half the screen before a single dish is visible. *@
+        <div class="pad-cats" role="tablist">
+            <button type="button" role="tab" class="pad-cat @(IsOn(null) ? "is-on" : null)"
+                    aria-selected="@IsOn(null)"
+                    @onclick="() => SelectAsync(null)">
+                All
+            </button>
+
+            @foreach (var category in _categories)
+            {
+                var id = category.Id;
+
+                <button type="button" role="tab" class="pad-cat @(IsOn(id) ? "is-on" : null)"
+                        aria-selected="@IsOn(id)"
+                        @onclick="() => SelectAsync(id)">
+                    @category.NameEng
+                </button>
+            }
+
+            @if (_deals.Count > 0)
+            {
+                <button type="button" role="tab" class="pad-cat @(_dealsOnly ? "is-on" : null)"
+                        aria-selected="@_dealsOnly"
+                        @onclick="ShowDealsAsync">
+                    Deals
+                </button>
+            }
+        </div>
+    </div>
+
+    <div class="pad-body">
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (_items.Count == 0 && VisibleDeals.Count == 0)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.RamenDining"
+                        Title="@(string.IsNullOrWhiteSpace(_search) ? "Nothing on the menu here" : "Nothing matches that")"
+                        Description="@(string.IsNullOrWhiteSpace(_search) ? "Try another category." : "Try a shorter search.")" />
+        }
+        else
+        {
+            <div class="pad-grid">
+
+                @foreach (var deal in VisibleDeals)
+                {
+                    var count = Cart.QuantityForDeal(deal.Id);
+                    var urdu = UseUrdu(deal.NameUr);
+
+                    <button type="button" class="tile tile-deal @(count > 0 ? "is-in" : null)"
+                            @key="@($"d{deal.Id}")"
+                            disabled="@Disabled"
+                            @onclick="() => OnAddDeal.InvokeAsync(deal)">
+
+                        <span class="tile-media">
+                            <span class="tile-photo">
+                                <ImageThumb Path="@deal.ImagePath" Name="@deal.NameEng" />
+                            </span>
+
+                            @if (count > 0)
+                            {
+                                <span class="tile-badge">@count</span>
+                            }
+                        </span>
+
+                        <span class="tile-body">
+                            <span class="tile-name @(urdu ? "is-urdu" : null)"
+                                  dir="@(urdu ? "rtl" : null)" lang="@(urdu ? "ur" : null)">
+                                @(urdu ? deal.NameUr : deal.NameEng)
+                            </span>
+
+                            <span class="tile-price">@deal.PriceText</span>
+                        </span>
+                    </button>
+                }
+
+                @foreach (var item in _items)
+                {
+                    var count = _quantities.GetValueOrDefault(item.Id);
+                    var urdu = UseUrdu(item.NameUr);
+
+                    <button type="button" class="tile @(count > 0 ? "is-in" : null)"
+                            @key="@($"i{item.Id}")"
+                            disabled="@Disabled"
+                            @onclick="() => OnAddItem.InvokeAsync(item)">
+
+                        <span class="tile-media">
+                            <span class="tile-photo">
+                                <ImageThumb Path="@item.ImagePath" Name="@item.NameEng" />
+                            </span>
+
+                            @if (count > 0)
+                            {
+                                <span class="tile-badge">@count</span>
+                            }
+                        </span>
+
+                        <span class="tile-body">
+                            <span class="tile-name @(urdu ? "is-urdu" : null)"
+                                  dir="@(urdu ? "rtl" : null)" lang="@(urdu ? "ur" : null)">
+                                @(urdu ? item.NameUr : item.NameEng)
+                            </span>
+
+                            @* A range is the only signal that tapping opens a size picker. It is
+                               enough: two prices means two sizes, which is what the picker asks. *@
+                            <span class="tile-price">@item.PriceText</span>
+                        </span>
+                    </button>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>Read-only here. Used for the quantity badges, nothing else.</summary>
+    [Parameter, EditorRequired] public Cart Cart { get; set; } = default!;
+
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>Set false when the host renders its own search box and drives it through
+    /// <see cref="SearchAsync"/>.</summary>
+    [Parameter] public bool ShowSearch { get; set; } = true;
+
+    /// <summary>
+    /// Which name to show. Resolved from restaurant settings by the host, so a page loads it
+    /// once rather than every tile asking.
+    /// </summary>
+    [Parameter] public DisplayLanguage Language { get; set; } = DisplayLanguage.English;
+
+    [Parameter] public EventCallback<MenuTile> OnAddItem { get; set; }
+    [Parameter] public EventCallback<DealTile> OnAddDeal { get; set; }
+
+    private IReadOnlyList<(int Id, string NameEng, string? NameUr)> _categories = [];
+    private IReadOnlyList<MenuTile> _items = [];
+    private IReadOnlyList<DealTile> _deals = [];
+
+    // Badge counts are per dish, summed across its sizes: a table with one Half and one Full
+    // karahi should see 2 on the tile, not nothing.
+    private Dictionary<int, int> _quantities = [];
+
+    private int? _categoryId;
+    private bool _dealsOnly;
+    private string _search = "";
+    private bool _loading = true;
+
+    private IReadOnlyList<DealTile> VisibleDeals =>
+        _dealsOnly || (_categoryId is null && !string.IsNullOrWhiteSpace(_search)) ? _deals
+        : _categoryId is null && string.IsNullOrWhiteSpace(_search) ? _deals
+        : [];
+
+    private bool IsOn(int? id) => !_dealsOnly && _categoryId == id;
+
+    /// <summary>Urdu only when there is an Urdu name to show. A blank tile helps nobody.</summary>
+    private bool UseUrdu(string? nameUr) =>
+        Language == DisplayLanguage.Urdu && !string.IsNullOrWhiteSpace(nameUr);
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _categories = await Orders.ListSellableCategoriesAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load menu categories for the order pad");
+        }
+
+        await LoadAsync();
+    }
+
+    /// <summary>
+    /// Called by the page after every cart change. Badges are derived from the cart, and the
+    /// cart is mutated in place, so nothing else would tell this component to re-render.
+    /// </summary>
+    public void Refresh()
+    {
+        RecountBadges();
+        StateHasChanged();
+    }
+
+    private async Task SelectAsync(int? categoryId)
+    {
+        _dealsOnly = false;
+        _categoryId = categoryId;
+        await LoadAsync();
+    }
+
+    private async Task ShowDealsAsync()
+    {
+        _dealsOnly = true;
+        _categoryId = null;
+        _items = [];
+        await LoadDealsAsync();
+        StateHasChanged();
+    }
+
+    private async Task OnSearchAsync(string _) => await LoadAsync();
+
+    /// <summary>
+    /// Filters from outside. The term still lives here rather than in the host, so the category
+    /// strip and the search stay one piece of state and cannot disagree about what is showing.
+    /// </summary>
+    public async Task SearchAsync(string? term)
+    {
+        _search = term ?? "";
+
+        // A search spans the whole menu. Leaving a category selected would quietly hide most of
+        // what was found.
+        if (_search.Length > 0)
+        {
+            _categoryId = null;
+            _dealsOnly = false;
+        }
+
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            _items = _dealsOnly
+                ? []
+                : await Orders.ListSellableItemsAsync(_categoryId, _search);
+
+            await LoadDealsAsync();
+            RecountBadges();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load the menu for the order pad");
+            _items = [];
+            _deals = [];
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task LoadDealsAsync() => _deals = await Orders.ListSellableDealsAsync(_search);
+
+    private void RecountBadges()
+    {
+        // One pass over the cart rather than a lookup per tile: a busy table can hold thirty
+        // lines and the grid a hundred tiles. Grouped by dish, not by size, so Half and Full
+        // land on the same badge.
+        var byItem = Cart.Lines
+            .Where(l => l.Kind == CartLineKind.Item && l.MenuItemId is not null)
+            .GroupBy(l => l.MenuItemId!.Value)
+            .ToDictionary(g => g.Key, g => g.Sum(l => l.Quantity));
+
+        _quantities = _items.ToDictionary(i => i.Id, i => byItem.GetValueOrDefault(i.Id));
+    }
+}

@@ -1,0 +1,158 @@
+﻿@* One order on the owner's board. The column already says what state it is in, so the card
+   spends its space on the two things the column cannot: what it is, and the one action that
+   moves it on.
+
+   Every card carries exactly one filled button. If a card offered three equal-weight actions the
+   owner would have to read it, and this screen is scanned, not read. *@
+
+<div class="loc @(Order.HasNewItems ? "is-changed" : null)">
+
+    <div class="loc-head">
+        <span class="loc-place">@Order.PlacementLabel</span>
+
+        @if (Order.HasNewItems)
+        {
+            @* The derived "modified" flag: past confirmation and still holding a line the
+               kitchen has never seen. *@
+            <TagPill Text="New items" Tone="TagPill.PillTone.Warning" />
+        }
+
+        <MudIconButton Icon="@(Expanded ? Icons.Material.Outlined.ExpandLess : Icons.Material.Outlined.ExpandMore)"
+                       Size="Size.Small" Class="loc-expand"
+                       Disabled="@Disabled"
+                       title="@(Expanded ? "Hide items" : "Show items")"
+                       OnClick="() => OnToggle.InvokeAsync(Order)" />
+    </div>
+
+    <div class="loc-meta">
+        <span>#@Order.OrderNum</span>
+        <span>·</span>
+        <span>@Order.TakenByName</span>
+        <span>·</span>
+        <span class="@(IsSlow ? "loc-slow" : null)">@Ago</span>
+    </div>
+
+    @if (Expanded)
+    {
+        <div class="loc-lines">
+            @if (Lines.Count == 0)
+            {
+                <p class="loc-empty">Nothing on this order.</p>
+            }
+            else
+            {
+                @foreach (var line in Lines.Where(l => !l.IsComponent))
+                {
+                    <div class="loc-line @(line.IsVoided ? "is-void" : null)" @key="line.Id">
+                        <span class="loc-line-qty">@line.Quantity</span>
+
+                        <span class="loc-line-name">
+                            @line.DisplayName
+
+                            @if (!string.IsNullOrWhiteSpace(line.VariantName))
+                            {
+                                <span class="loc-line-variant">@line.VariantName</span>
+                            }
+
+                            @if (!line.IsVoided && !line.IsPrinted)
+                            {
+                                <TagPill Text="Not sent" Tone="TagPill.PillTone.Warning" />
+                            }
+                        </span>
+
+                        <span class="loc-line-amount">@line.PriceText</span>
+                    </div>
+                }
+            }
+        </div>
+    }
+
+    <div class="loc-foot">
+        <span class="loc-total">@Order.TotalText</span>
+
+        <div class="loc-icons">
+            <MudIconButton Icon="@Icons.Material.Outlined.ReceiptLong"
+                           Size="Size.Small" Disabled="@Disabled"
+                           title="Print the bill for the customer to check"
+                           OnClick="() => OnPrintBill.InvokeAsync(Order)" />
+
+            <MudIconButton Icon="@Icons.Material.Outlined.Cancel"
+                           Size="Size.Small" Color="Color.Error" Disabled="@Disabled"
+                           title="Cancel this order"
+                           OnClick="() => OnCancel.InvokeAsync(Order)" />
+        </div>
+    </div>
+
+    <div class="loc-actions">
+        @* Reprinting only the unprinted lines is why KOT printing is line-level: a table that
+           adds cold drinks must not have its karahi printed a second time. *@
+        @if (Order.HasNewItems)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Warning" Size="Size.Small" FullWidth="true"
+                       StartIcon="@Icons.Material.Outlined.Print"
+                       Disabled="@Disabled"
+                       OnClick="() => OnPrintNewItems.InvokeAsync(Order)">Print new items</MudButton>
+        }
+
+        @switch (Order.Status)
+        {
+            case OrderStatus.Pending:
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" FullWidth="true"
+                           StartIcon="@Icons.Material.Outlined.Print"
+                           Disabled="@Disabled"
+                           OnClick="() => OnConfirm.InvokeAsync(Order)">Confirm and print KOT</MudButton>
+                break;
+
+            case OrderStatus.Preparing:
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" FullWidth="true"
+                           StartIcon="@Icons.Material.Outlined.DoneAll"
+                           Disabled="@Disabled"
+                           OnClick="() => OnReady.InvokeAsync(Order)">Mark as ready</MudButton>
+                break;
+
+            case OrderStatus.Ready:
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" FullWidth="true"
+                           StartIcon="@Icons.Material.Outlined.RoomService"
+                           Disabled="@Disabled"
+                           OnClick="() => OnServed.InvokeAsync(Order)">Mark as served</MudButton>
+                break;
+
+            case OrderStatus.Served:
+                <MudButton Variant="Variant.Filled" Color="Color.Success" Size="Size.Small" FullWidth="true"
+                           StartIcon="@Icons.Material.Outlined.Payments"
+                           Disabled="@Disabled"
+                           OnClick="() => OnPay.InvokeAsync(Order)">Take payment</MudButton>
+                break;
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public LiveOrderRow Order { get; set; } = default!;
+
+    [Parameter] public bool Expanded { get; set; }
+    [Parameter] public IReadOnlyList<OrderLineRow> Lines { get; set; } = [];
+    [Parameter] public bool Disabled { get; set; }
+
+    [Parameter] public EventCallback<LiveOrderRow> OnToggle { get; set; }
+    [Parameter] public EventCallback<LiveOrderRow> OnConfirm { get; set; }
+    [Parameter] public EventCallback<LiveOrderRow> OnReady { get; set; }
+    [Parameter] public EventCallback<LiveOrderRow> OnServed { get; set; }
+    [Parameter] public EventCallback<LiveOrderRow> OnPay { get; set; }
+    [Parameter] public EventCallback<LiveOrderRow> OnCancel { get; set; }
+    [Parameter] public EventCallback<LiveOrderRow> OnPrintBill { get; set; }
+    [Parameter] public EventCallback<LiveOrderRow> OnPrintNewItems { get; set; }
+
+    private TimeSpan Age => DateTime.UtcNow - Order.CreatedAtUtc;
+
+    /// <summary>
+    /// Twenty minutes is the point where a table starts wondering. Flagged rather than sorted on,
+    /// because reordering the board under someone mid-tap is worse than a stale card.
+    /// </summary>
+    private bool IsSlow => Age.TotalMinutes >= 20;
+
+    private string Ago =>
+        Age.TotalMinutes < 1 ? "just now"
+        : Age.TotalHours < 1 ? $"{(int)Age.TotalMinutes} min"
+        : $"{(int)Age.TotalHours} hr";
+}

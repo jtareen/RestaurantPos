@@ -11,12 +11,15 @@ using RestaurantPos.Data.Seeding;
 using RestaurantPos.Web.Components;
 using RestaurantPos.Web.Components.Account;
 using RestaurantPos.Web.Services;
+using RestaurantPos.Web.Services.BusinessDays;
 using RestaurantPos.Web.Services.Common;
 using RestaurantPos.Web.Services.Deals;
 using RestaurantPos.Web.Services.Expenses;
 using RestaurantPos.Web.Services.Media;
 using RestaurantPos.Web.Services.Menu;
 using RestaurantPos.Web.Services.Orders;
+using RestaurantPos.Web.Services.Printing;
+using RestaurantPos.Web.Services.Printing.Transports;
 using RestaurantPos.Web.Services.Settings;
 using RestaurantPos.Web.Services.Tables;
 using RestaurantPos.Web.Services.Users;
@@ -47,6 +50,8 @@ builder.Services.AddScoped<MediaCleanupService>();
 builder.Services.AddScoped<UserAdminService>();
 builder.Services.AddScoped<UserSearchService>();
 
+builder.Services.AddScoped<UserPreferenceService>();
+
 builder.Services.AddSingleton<OrderNotifier>();
 
 // Settings Services
@@ -62,7 +67,7 @@ builder.Services.AddScoped<AreaAdminService>();
 builder.Services.AddScoped<TableAdminService>();
 // Swap for the real implementation when customer_order exists. Until then every
 // "is this in use?" gate passes.
-builder.Services.AddScoped<ILiveOrderProbe, NoLiveOrderProbe>();
+builder.Services.AddScoped<ILiveOrderProbe, LiveOrderProbe>();
 
 // Menu Management Services
 builder.Services.AddScoped<MenuQueryService>();
@@ -72,12 +77,39 @@ builder.Services.AddScoped<MenuVariantAdminService>();
 builder.Services.AddScoped<DealQueryService>();
 builder.Services.AddScoped<DealAdminService>();
 // New: only used to pick delete-confirmation wording. Swap when customer_order exists.
-builder.Services.AddScoped<IOrderHistoryProbe, NoOrderHistoryProbe>();
+builder.Services.AddScoped<IOrderHistoryProbe, OrderHistoryProbe>();
 
 // expense services
 builder.Services.AddScoped<ExpenseQueryService>();
 builder.Services.AddScoped<ExpenseAdminService>();
 
+// Ordering Module
+builder.Services.AddScoped<OrderHistoryService>();
+builder.Services.AddScoped<OrderStatusService>();
+builder.Services.AddScoped<BusinessDayService>();
+builder.Services.AddScoped<OrderQueryService>();
+builder.Services.AddScoped<OrderAdminService>();
+builder.Services.AddScoped<OrderPrintService>();
+
+
+// Printing Module
+builder.Services.Configure<PrintingOptions>(
+    builder.Configuration.GetSection(PrintingOptions.SectionName));
+
+builder.Services.AddSingleton<IPrinterConfigProvider, OptionsPrinterConfigProvider>();
+builder.Services.AddSingleton<IPrintRasterizer, SkiaPrintRasterizer>();
+builder.Services.AddSingleton<EscPosRenderer>();
+builder.Services.AddSingleton<PrintPreviewRenderer>();
+
+builder.Services.AddSingleton<IPrinterTransport, NetworkPrinterTransport>();
+builder.Services.AddSingleton<IPrinterTransport, FilePrinterTransport>();
+
+if (OperatingSystem.IsWindows())
+{
+    builder.Services.AddSingleton<IPrinterTransport, WindowsUsbPrinterTransport>();
+}
+
+builder.Services.AddSingleton<IReceiptPrinter, ReceiptPrinter>();
 
 builder.Services.AddAuthentication(options =>
 {

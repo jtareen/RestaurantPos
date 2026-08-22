@@ -1,0 +1,68 @@
+.lo-board {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.75rem;
+    padding: 0.75rem;
+    align-items: start;
+}
+
+/* Four columns need a wide screen. Below that they collapse in pairs rather than to one, because
+   a single column loses the whole point of the layout — seeing the shape of the service. */
+@media (max-width: 1200px) {
+    .lo-board {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 700px) {
+    .lo-board {
+        grid-template-columns: 1fr;
+    }
+}
+
+.lo-col {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.625rem;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.75rem;
+    background: var(--mud-palette-background-gray);
+}
+
+.lo-col-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.lo-col-count {
+    font-size: 0.875rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--mud-palette-text-secondary);
+}
+
+.lo-col-hint {
+    margin: 0;
+    font-size: 0.6875rem;
+    line-height: 1.4;
+    color: var(--mud-palette-text-secondary);
+}
+
+.lo-col-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    min-height: 3rem;
+}
+
+.lo-col-empty {
+    margin: 0;
+    padding: 0.75rem 0;
+    text-align: center;
+    font-size: 0.8125rem;
+    color: var(--mud-palette-text-secondary);
+}

@@ -1,0 +1,88 @@
+﻿@* Tappable reasons, plus free text behind "Other".
+
+   Nothing here is mandatory — the database never requires a reason, and a waiter mid-rush can
+   dismiss straight through. But a chip is faster than skipping, so in practice the field ends up
+   populated almost always, which is what makes wastage reporting possible later without ever
+   having forced anyone to type during service. *@
+
+<div class="chips">
+    @foreach (var option in Options)
+    {
+        var value = option;
+
+        <button type="button" class="chip @(Value == value ? "is-on" : null)"
+                disabled="@Disabled"
+                @onclick="() => PickAsync(value)">
+            @value
+        </button>
+    }
+
+    <button type="button" class="chip @(_other ? "is-on" : null)"
+            disabled="@Disabled"
+            @onclick="OtherAsync">
+        Other
+    </button>
+</div>
+
+@if (_other)
+{
+    @* A plain textarea rather than FormTextArea: that component renders a ValidationMessage,
+       which needs a cascading EditContext, and none of the dialogs hosting these chips is a
+       form. Same .field and .input classes, so it looks identical either way. *@
+    <div class="field">
+        <label for="@_id">Reason</label>
+
+        <textarea id="@_id" class="input" rows="2" maxlength="200"
+                  placeholder="Optional"
+                  disabled="@Disabled"
+                  value="@Value"
+                  @onchange="OnTypedAsync"></textarea>
+    </div>
+}
+
+@code {
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public EventCallback<string?> ValueChanged { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<string> Options { get; set; } =
+    [
+        "Out of stock", "Kitchen error", "Customer changed mind", "Customer left"
+    ];
+
+    private bool _other;
+
+    // Generated once so the label's for= keeps pointing at the same box across re-renders.
+    private readonly string _id = $"r{Guid.NewGuid():N}"[..9];
+
+    private async Task PickAsync(string value)
+    {
+        _other = false;
+
+        // Tapping the same chip again clears it, so a mis-tap does not need the dialog reopened.
+        await ValueChanged.InvokeAsync(Value == value ? null : value);
+    }
+
+    private async Task OtherAsync()
+    {
+        _other = !_other;
+
+        if (!_other)
+        {
+            await ValueChanged.InvokeAsync(null);
+            return;
+        }
+
+        // Clear a chip selection so the free-text box starts empty rather than pre-filled with
+        // a reason nobody chose.
+        if (Options.Contains(Value))
+        {
+            await ValueChanged.InvokeAsync(null);
+        }
+    }
+
+    private Task OnTypedAsync(ChangeEventArgs e) =>
+        ValueChanged.InvokeAsync(e.Value?.ToString());
+}
