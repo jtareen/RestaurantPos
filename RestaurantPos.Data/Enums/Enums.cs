@@ -45,6 +45,23 @@ public enum LineType
     DealComponent
 }
 
+/// <summary>
+/// english | urdu
+///
+/// Which name the order screens show on a menu tile. One name per tile, not both — a tile is
+/// scanned at arm's length while a table waits, and a second line halves how many fit on screen.
+/// An item with no Urdu name falls back to English whatever this says, so a half-translated menu
+/// still works.
+///
+/// Separate from the printing language: what a cook reads off a ticket and what a waiter taps on
+/// a screen are different decisions, and a restaurant may well want them set differently.
+/// </summary>
+public enum DisplayLanguage
+{
+    English,
+    Urdu
+}
+
 /// <summary>paid | unpaid</summary>
 public enum ExpensePaymentStatus
 {

@@ -1644,6 +1644,34 @@ namespace RestaurantPos.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("RestaurantPos.Data.Entities.UserPreference", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)")
+                        .HasColumnName("user_id");
+
+                    b.Property<string>("MenuLanguage")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("english")
+                        .HasColumnName("menu_language");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.HasKey("UserId")
+                        .HasName("pk_user_preference");
+
+                    b.ToTable("user_preference", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_user_preference_menu_language", "menu_language IN ('english', 'urdu')");
+                        });
+                });
+
             modelBuilder.Entity("RestaurantPos.Data.Identity.ApplicationUser", b =>
                 {
                     b.Property<string>("Id")
@@ -2163,6 +2191,16 @@ namespace RestaurantPos.Data.Migrations
                         .HasConstraintName("fk_stock_transfer_inventory_item_inventory_item_id");
 
                     b.Navigation("InventoryItem");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.UserPreference", b =>
+                {
+                    b.HasOne("RestaurantPos.Data.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_user_preference_asp_net_users_user_id");
                 });
 
             modelBuilder.Entity("RestaurantPos.Data.Entities.Area", b =>
