@@ -50,6 +50,8 @@ builder.Services.AddScoped<MediaCleanupService>();
 builder.Services.AddScoped<UserAdminService>();
 builder.Services.AddScoped<UserSearchService>();
 
+builder.Services.AddScoped<UserPreferenceService>();
+
 builder.Services.AddSingleton<OrderNotifier>();
 
 // Settings Services
