@@ -1,0 +1,398 @@
+﻿@* Date filtering as one control rather than a From box and a To box.
+
+   Two loose date fields make the common cases the most work: "this month" is two calendar
+   openings and four clicks, and nothing stops someone leaving a To behind after changing the
+   From. Here the mode does the arithmetic — a month is one tap — and Custom is where the
+   two-ended version still lives, for the times it is genuinely needed.
+
+   Nothing is applied until Apply. Closing with the X or clicking away leaves the current filter
+   exactly as it was, so an exploratory poke at the calendar costs nothing. *@
+
+<div class="drf">
+    <button type="button" class="drf-trigger @(Value.HasValue ? "is-set" : null)"
+            disabled="@Disabled"
+            aria-haspopup="dialog" aria-expanded="@_open"
+            @onclick="Toggle">
+        <MudIcon Icon="@Icons.Material.Outlined.CalendarMonth" Size="Size.Small" />
+        <span class="drf-trigger-text">@(Value.Label ?? Placeholder)</span>
+    </button>
+
+    @if (_open)
+    {
+        @* Transparent, full-screen, and behind the panel: the click-away close without any JS. *@
+        <div class="drf-backdrop" @onclick="Cancel"></div>
+
+        <div class="drf-pop" role="dialog" aria-label="Filter by date"
+             @onkeydown="OnKeyDown" tabindex="-1">
+
+            <div class="drf-head">
+                <span class="drf-title">Filter by</span>
+
+                <button type="button" class="drf-close" title="Close" @onclick="Cancel">
+                    <MudIcon Icon="@Icons.Material.Outlined.Close" Size="Size.Small" />
+                </button>
+            </div>
+
+            <div class="drf-modes" role="tablist">
+                @foreach (var mode in AllModes)
+                {
+                    var m = mode;
+
+                    <button type="button" role="tab" class="drf-mode @(_mode == m ? "is-on" : null)"
+                            aria-selected="@(_mode == m)"
+                            @onclick="() => SetMode(m)">
+                        @Name(m)
+                    </button>
+                }
+            </div>
+
+            @if (_mode == RangeMode.Custom)
+            {
+                @* Which end the next click lands on. Shown as two fields because that is what
+                   a custom range is, and made tappable so a wrong second date can be fixed
+                   without starting again. *@
+                <div class="drf-ends">
+                    <button type="button" class="drf-end @(_pickingEnd ? null : "is-on")"
+                            @onclick="() => _pickingEnd = false">
+                        @(_draft.From is { } f ? f.ToString("dd/MM/yyyy") : "Start")
+                    </button>
+
+                    <button type="button" class="drf-end @(_pickingEnd ? "is-on" : null)"
+                            @onclick="() => _pickingEnd = true">
+                        @(_draft.To is { } t ? t.ToString("dd/MM/yyyy") : "End")
+                    </button>
+                </div>
+            }
+
+            <div class="drf-nav">
+                <button type="button" class="drf-step" title="Previous" @onclick="() => Step(-1)">
+                    <MudIcon Icon="@Icons.Material.Outlined.ChevronLeft" Size="Size.Small" />
+                </button>
+
+                <span class="drf-cursor">@CursorLabel</span>
+
+                <button type="button" class="drf-step" title="Next" @onclick="() => Step(1)">
+                    <MudIcon Icon="@Icons.Material.Outlined.ChevronRight" Size="Size.Small" />
+                </button>
+            </div>
+
+            @if (_mode is RangeMode.Day or RangeMode.Week or RangeMode.Custom)
+            {
+                <div class="drf-dow">
+                    @foreach (var d in DayNames)
+                    {
+                        <span>@d</span>
+                    }
+                </div>
+
+                <div class="drf-grid">
+                    @foreach (var day in CalendarDays())
+                    {
+                        var d = day;
+                        var outside = d.Month != _cursor.Month;
+
+                        <button type="button" @key="d"
+                                class="drf-day @(outside ? "is-outside" : null) @SelectionClass(d)"
+                                @onclick="() => PickDay(d)">
+                            @d.Day
+                        </button>
+                    }
+                </div>
+            }
+            else if (_mode == RangeMode.Month)
+            {
+                <div class="drf-months">
+                    @for (var i = 1; i <= 12; i++)
+                    {
+                        var month = i;
+
+                        <button type="button" class="drf-cell @(IsMonthOn(month) ? "is-on" : null)"
+                                @onclick="() => PickMonth(month)">
+                            @MonthName(month)
+                        </button>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="drf-months">
+                    @foreach (var year in YearsInView())
+                    {
+                        var y = year;
+
+                        <button type="button" class="drf-cell @(IsYearOn(y) ? "is-on" : null)"
+                                @onclick="() => PickYear(y)">
+                            @y
+                        </button>
+                    }
+                </div>
+            }
+
+            <div class="drf-foot">
+                @* Not in the original design, but a filter you cannot take off is a trap — the
+                   only other way out would be reloading the page. *@
+                @if (_draft.HasValue)
+                {
+                    <button type="button" class="drf-clear" @onclick="ClearAsync">Clear</button>
+                }
+
+                <button type="button" class="drf-apply" disabled="@(!CanApply)" @onclick="ApplyAsync">
+                    Apply
+                </button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    public enum RangeMode
+    {
+        Day,
+        Week,
+        Month,
+        Year,
+        Custom
+    }
+
+    [Parameter] public DatePeriod Value { get; set; }
+    [Parameter] public EventCallback<DatePeriod> ValueChanged { get; set; }
+
+    [Parameter] public string Placeholder { get; set; } = "Filter by date";
+    [Parameter] public bool Disabled { get; set; }
+
+    private static readonly RangeMode[] AllModes =
+        [RangeMode.Day, RangeMode.Week, RangeMode.Month, RangeMode.Year, RangeMode.Custom];
+
+    private static readonly string[] DayNames = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
+
+    private bool _open;
+    private RangeMode _mode = RangeMode.Day;
+
+    /// <summary>The month, year or block of years on screen. Never the selection itself.</summary>
+    private DateOnly _cursor = DateOnly.FromDateTime(DateTime.Today);
+
+    /// <summary>Edited freely while open; only Apply pushes it out.</summary>
+    private DatePeriod _draft;
+
+    /// <summary>Custom mode only: false picks the start, true picks the end.</summary>
+    private bool _pickingEnd;
+
+    private bool CanApply => _draft is { From: not null, To: not null } || !_draft.HasValue;
+
+    private string CursorLabel => _mode switch
+    {
+        RangeMode.Month => _cursor.Year.ToString(),
+        RangeMode.Year => $"{YearBlockStart} – {YearBlockStart + 11}",
+        _ => _cursor.ToString("MMMM yyyy")
+    };
+
+    private int YearBlockStart => _cursor.Year - (_cursor.Year % 12);
+
+    private static string Name(RangeMode mode) => mode.ToString();
+
+    private static string MonthName(int month) =>
+        new DateOnly(2000, month, 1).ToString("MMM");
+
+    // ---- opening ----
+
+    private void Toggle()
+    {
+        if (_open)
+        {
+            Cancel();
+            return;
+        }
+
+        // Opens on whatever is currently applied, so adjusting an existing filter starts from
+        // it rather than from today.
+        _draft = Value;
+        _pickingEnd = false;
+        _mode = ModeFor(Value);
+        _cursor = Value.From ?? DateOnly.FromDateTime(DateTime.Today);
+        _open = true;
+    }
+
+    /// <summary>Reopens in the mode that would have produced the current range.</summary>
+    private static RangeMode ModeFor(DatePeriod range)
+    {
+        if (range is not { From: { } from, To: { } to }) return RangeMode.Day;
+
+        if (from == to) return RangeMode.Day;
+        if (DatePeriod.Week(from) == range) return RangeMode.Week;
+        if (DatePeriod.Month(from.Year, from.Month) == range) return RangeMode.Month;
+        if (DatePeriod.Year(from.Year) == range) return RangeMode.Year;
+
+        return RangeMode.Custom;
+    }
+
+    private void Cancel()
+    {
+        _open = false;
+        _draft = default;
+    }
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") Cancel();
+    }
+
+    private void SetMode(RangeMode mode)
+    {
+        // Tapping the mode you are already on should do nothing, or landing on Custom twice
+        // would wipe a range that was half chosen.
+        if (mode == _mode) return;
+
+        _pickingEnd = false;
+
+        var anchor = _draft.From ?? DateOnly.FromDateTime(DateTime.Today);
+
+        _mode = mode;
+        _cursor = anchor;
+
+        // Custom starts empty. Carrying a day or a week across would put a range on screen that
+        // nobody asked for, and the first click would then be editing rather than starting.
+        if (mode == RangeMode.Custom)
+        {
+            _draft = default;
+            return;
+        }
+
+        // The fixed modes re-read the same anchor at the new granularity: on Week, the day that
+        // was selected becomes its week. Nothing is thrown away that can be kept.
+        _draft = mode switch
+        {
+            RangeMode.Day => DatePeriod.Day(anchor),
+            RangeMode.Week => DatePeriod.Week(anchor),
+            RangeMode.Month => DatePeriod.Month(anchor.Year, anchor.Month),
+            RangeMode.Year => DatePeriod.Year(anchor.Year),
+            _ => _draft
+        };
+    }
+
+    // ---- navigation ----
+
+    private void Step(int direction) =>
+        _cursor = _mode switch
+        {
+            RangeMode.Month => _cursor.AddYears(direction),
+            RangeMode.Year => _cursor.AddYears(direction * 12),
+            _ => _cursor.AddMonths(direction)
+        };
+
+    private IEnumerable<DateOnly> CalendarDays()
+    {
+        var first = new DateOnly(_cursor.Year, _cursor.Month, 1);
+
+        // Monday-first, so the lead is offset by one from DayOfWeek's Sunday-first numbering.
+        var lead = ((int)first.DayOfWeek + 6) % 7;
+        var start = first.AddDays(-lead);
+
+        // Always six rows. A grid that changes height as you page through months makes the
+        // Apply button move under the cursor.
+        for (var i = 0; i < 42; i++)
+        {
+            yield return start.AddDays(i);
+        }
+    }
+
+    private IEnumerable<int> YearsInView()
+    {
+        for (var i = 0; i < 12; i++)
+        {
+            yield return YearBlockStart + i;
+        }
+    }
+
+    // ---- picking ----
+
+    private void PickDay(DateOnly day)
+    {
+        switch (_mode)
+        {
+            case RangeMode.Day:
+                _draft = DatePeriod.Day(day);
+                break;
+
+            case RangeMode.Week:
+                _draft = DatePeriod.Week(day);
+                break;
+
+            default:
+                if (_pickingEnd)
+                {
+                    // Picking an end before the start swaps them rather than refusing. The
+                    // intent is unambiguous and a refusal would just mean two more clicks.
+                    _draft = _draft.From is { } start && day < start
+                        ? new DatePeriod(day, start)
+                        : _draft with { To = day };
+
+                    _pickingEnd = false;
+                }
+                else
+                {
+                    _draft = _draft.To is { } end && day > end
+                        ? new DatePeriod(end, day)
+                        : _draft with { From = day };
+
+                    _pickingEnd = true;
+                }
+                break;
+        }
+
+        // Clicking a trailing day from the next month should follow it there.
+        if (day.Month != _cursor.Month) _cursor = day;
+    }
+
+    private void PickMonth(int month)
+    {
+        _draft = DatePeriod.Month(_cursor.Year, month);
+        _cursor = new DateOnly(_cursor.Year, month, 1);
+    }
+
+    private void PickYear(int year)
+    {
+        _draft = DatePeriod.Year(year);
+        _cursor = new DateOnly(year, _cursor.Month, 1);
+    }
+
+    // ---- selection styling ----
+
+    private string? SelectionClass(DateOnly day)
+    {
+        if (_draft is not { From: { } from, To: { } to })
+        {
+            return _draft.From == day || _draft.To == day ? "is-on" : null;
+        }
+
+        if (day < from || day > to) return null;
+        if (from == to) return "is-on";
+
+        // Ends carry the full pill, the middle a flat band, so a range reads as one shape
+        // rather than as seven separate selections.
+        return day == from ? "is-on is-start"
+            : day == to ? "is-on is-end"
+            : "is-on is-mid";
+    }
+
+    private bool IsMonthOn(int month) =>
+        _draft.From is { } from && from.Year == _cursor.Year && from.Month == month;
+
+    private bool IsYearOn(int year) => _draft.From?.Year == year;
+
+    // ---- committing ----
+
+    private async Task ApplyAsync()
+    {
+        if (!CanApply) return;
+
+        _open = false;
+        await ValueChanged.InvokeAsync(_draft);
+    }
+
+    private async Task ClearAsync()
+    {
+        _draft = default;
+        _open = false;
+        await ValueChanged.InvokeAsync(DatePeriod.None);
+    }
+}

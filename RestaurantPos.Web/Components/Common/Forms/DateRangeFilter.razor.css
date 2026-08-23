@@ -1,0 +1,380 @@
+.drf {
+    display: inline-block;
+}
+
+/* ---- trigger ---- */
+
+/* Sized to match a small MudButton exactly — 32px tall, .78rem, the theme's own radius — so a
+   toolbar mixing this with Add expense and Categories reads as one row of controls rather than
+   as a button and a stranger. Those numbers come from the size scale in app.css. */
+.drf-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--brand-500);
+    border-radius: var(--mud-default-borderradius);
+    background: var(--surface);
+    font: inherit;
+    font-size: .78rem;
+    font-weight: 600;
+    letter-spacing: 0;
+    color: var(--brand-600);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+    /* MudBlazor's own icons shrink at small size; matching it keeps the two glyphs level. */
+    .drf-trigger ::deep .mud-icon-root {
+        font-size: 1rem;
+    }
+
+    /* Filled once a range is on, so an active filter is visible from across the page rather
+       than only by reading the label. */
+    .drf-trigger.is-set {
+        background: var(--brand-500);
+        border-color: var(--brand-500);
+        color: #fff;
+    }
+
+    .drf-trigger:disabled {
+        opacity: .5;
+        cursor: default;
+    }
+
+.drf-trigger-text {
+    max-width: 14rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ---- panel ---- */
+
+.drf-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    background: rgb(16 24 40 / 45%);
+}
+
+/* Centred on the viewport rather than hung off the trigger.
+   Anchoring it looked tidier but made the panel a child of whatever it sat in: a toolbar with
+   overflow, a narrow card, a table cell — any of them clipped it. Fixed positioning escapes all
+   of that, and a calendar is substantial enough to be worth a dialog anyway. */
+.drf-pop {
+    position: fixed;
+    z-index: 1201;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(20rem, calc(100vw - 2rem));
+    /* Scrolls rather than overflowing on a short window — a laptop in landscape has less
+       height than this panel wants. */
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+    padding: 16px;
+    border: 1px solid var(--hairline);
+    border-radius: 14px;
+    background: var(--surface);
+    box-shadow: 0 24px 48px -12px rgb(16 24 40 / 35%), 0 1px 3px rgb(16 24 40 / 8%);
+}
+
+.drf-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+}
+
+.drf-title {
+    font-size: 1rem;
+    font-weight: 650;
+    color: var(--ink);
+}
+
+.drf-close {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+    .drf-close:hover {
+        background: #F1F4F7;
+        color: var(--ink);
+    }
+
+/* ---- modes ---- */
+
+.drf-modes {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 4px;
+    margin-bottom: 12px;
+}
+
+.drf-mode {
+    padding: 7px 0;
+    border: 0;
+    border-radius: 8px;
+    background: #F1F4F7;
+    font: inherit;
+    font-size: .72rem;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+    .drf-mode.is-on {
+        background: var(--brand-500);
+        color: #fff;
+    }
+
+/* ---- custom range ends ---- */
+
+.drf-ends {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.drf-end {
+    padding: 9px 0;
+    border: 1px solid var(--hairline);
+    border-radius: 9px;
+    background: var(--surface);
+    font: inherit;
+    font-size: .82rem;
+    font-weight: 600;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+
+    /* The end the next click will fill. Without it there is no way to tell which one is armed. */
+    .drf-end.is-on {
+        border-color: var(--brand-500);
+        color: var(--brand-600);
+        box-shadow: 0 0 0 3px rgb(249 115 22 / 12%);
+    }
+
+/* ---- navigation ---- */
+
+.drf-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+}
+
+.drf-step {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--ink);
+    cursor: pointer;
+}
+
+    .drf-step:hover {
+        background: #F1F4F7;
+    }
+
+.drf-cursor {
+    font-size: .9rem;
+    font-weight: 650;
+    color: var(--ink);
+}
+
+/* ---- calendar ---- */
+
+.drf-dow,
+.drf-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 2px;
+}
+
+.drf-dow {
+    margin-bottom: 4px;
+}
+
+    .drf-dow span {
+        text-align: center;
+        font-size: .7rem;
+        font-weight: 600;
+        color: var(--muted);
+    }
+
+.drf-day {
+    aspect-ratio: 1;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    font: inherit;
+    font-size: .82rem;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+
+    .drf-day:hover {
+        background: #F1F4F7;
+    }
+
+    /* Days spilling in from the neighbouring months stay clickable — they are the fastest way
+       to cross a month boundary — but recede so the current month reads as the subject. */
+    .drf-day.is-outside {
+        color: #B6BDC6;
+    }
+
+    .drf-day.is-on {
+        background: var(--brand-500);
+        color: #fff;
+    }
+
+    /* A run of days is one shape: square in the middle, rounded only at the two ends. */
+    .drf-day.is-mid {
+        border-radius: 0;
+    }
+
+    .drf-day.is-start {
+        border-radius: 8px 0 0 8px;
+    }
+
+    .drf-day.is-end {
+        border-radius: 0 8px 8px 0;
+    }
+
+    /* The two ends are what was chosen; everything between is a consequence. A solid band of
+       orange across seven days gives all of them equal weight and hides where the range
+       actually starts and stops. */
+    .drf-day.is-mid {
+        background: var(--brand-100);
+        color: var(--brand-700);
+        font-weight: 600;
+    }
+
+    .drf-day.is-start:hover,
+    .drf-day.is-end:hover,
+    .drf-day.is-on:not(.is-mid):hover {
+        background: var(--brand-600);
+    }
+
+    .drf-day.is-mid:hover {
+        background: var(--brand-200);
+    }
+
+/* ---- months and years ---- */
+
+.drf-months {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    /* Matches the calendar's height so switching modes does not resize the panel under the
+       pointer. */
+    min-height: 15rem;
+    align-content: start;
+}
+
+.drf-cell {
+    padding: 12px 0;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    font: inherit;
+    font-size: .85rem;
+    font-weight: 600;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+}
+
+    .drf-cell:hover {
+        background: #F1F4F7;
+    }
+
+    .drf-cell.is-on {
+        background: var(--brand-500);
+        color: #fff;
+    }
+
+/* ---- footer ---- */
+
+.drf-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 14px;
+}
+
+.drf-clear {
+    padding: 11px 14px;
+    border: 1px solid var(--hairline);
+    border-radius: 9px;
+    background: none;
+    font: inherit;
+    font-size: .85rem;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+    .drf-clear:hover {
+        color: var(--ink);
+        background: #F1F4F7;
+    }
+
+.drf-apply {
+    flex: 1 1 auto;
+    padding: 11px 0;
+    border: 0;
+    border-radius: 9px;
+    background: var(--brand-500);
+    font: inherit;
+    font-size: .9rem;
+    font-weight: 600;
+    color: #fff;
+    cursor: pointer;
+}
+
+    .drf-apply:hover {
+        background: var(--brand-600);
+    }
+
+    .drf-apply:disabled {
+        opacity: .5;
+        cursor: default;
+    }
+
+    .drf-mode:focus-visible,
+    .drf-day:focus-visible,
+    .drf-cell:focus-visible,
+    .drf-end:focus-visible,
+    .drf-step:focus-visible,
+    .drf-apply:focus-visible,
+    .drf-clear:focus-visible,
+    .drf-close:focus-visible,
+    .drf-trigger:focus-visible {
+        outline: 2px solid var(--brand-500);
+        outline-offset: 2px;
+    }
+
+
+@media (pointer: coarse) {
+    .drf-trigger {
+        min-height: 48px;
+    }
+}
