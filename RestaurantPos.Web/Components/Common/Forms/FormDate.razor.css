@@ -1,0 +1,31 @@
+/* Everything else comes from the global .field / .input rules FormInput already uses. Only the
+   date-specific chrome lives here — ::deep because the <input> is InputDate's markup, not this
+   component's. */
+.field ::deep input.input[type="date"] {
+    /* The browser's calendar button sits inside the box and has its own padding, so the right
+       side needs less than a text field to look evenly inset. */
+    padding-right: 0.625rem;
+    cursor: pointer;
+}
+
+    /* An empty date input shows a dd/mm/yyyy stencil that reads as content rather than as a
+       placeholder. Muted so it does not compete with fields that are actually filled. */
+    .field ::deep input.input[type="date"]:not(:focus):invalid,
+    .field ::deep input.input[type="date"]:not(:focus):placeholder-shown {
+        color: var(--muted);
+    }
+
+    .field ::deep input.input[type="date"]:disabled {
+        cursor: default;
+    }
+
+    /* Chromium renders the picker button as a small grey glyph. Tinted to the brand so it reads as
+   part of the field rather than as a browser artefact. */
+    .field ::deep input.input[type="date"]::-webkit-calendar-picker-indicator {
+        cursor: pointer;
+        opacity: 0.6;
+    }
+
+        .field ::deep input.input[type="date"]::-webkit-calendar-picker-indicator:hover {
+            opacity: 1;
+        }

@@ -1,0 +1,66 @@
+﻿@using System.Linq.Expressions
+
+@* Date sibling to FormInput and FormSelect. Same .field / label / .input markup on purpose, so
+   a form mixing text, choice and date fields lines up and picks up the same global styles.
+
+   InputDate rather than MudDatePicker: MudBlazor's outlined variant floats its label into a
+   notch on the border, which is a different form language from the label-above-the-box the rest
+   of the app uses. A native date input also gets the platform's own picker, which on a till is
+   already familiar and needs no JS.
+
+   InputDate registers with the surrounding EditContext, so .invalid and ValidationMessage work
+   exactly as they do on the other two. Must be used inside an EditForm. *@
+
+@typeparam TValue
+
+<div class="field">
+    <label for="@_id">
+        @Label
+        @if (Required)
+        {
+            <span class="field-req" aria-hidden="true">*</span>
+        }
+    </label>
+
+    <InputDate id="@_id"
+               class="input"
+               TValue="TValue"
+               Value="@Value"
+               ValueChanged="@ValueChanged"
+               ValueExpression="@For"
+               disabled="@Disabled"
+               min="@Min"
+               max="@Max" />
+
+    <ValidationMessage For="@For" />
+
+    @if (!string.IsNullOrWhiteSpace(Hint))
+    {
+        <p class="field-hint">@Hint</p>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    [Parameter] public TValue? Value { get; set; }
+    [Parameter] public EventCallback<TValue?> ValueChanged { get; set; }
+
+    /// <summary>Points at the model property, e.g. () => Model.ExpenseDate.</summary>
+    [Parameter, EditorRequired]
+    public Expression<Func<TValue?>>? For { get; set; }
+
+    /// <summary>
+    /// Bounds the browser's own picker. Useful where a future date is meaningless — an expense
+    /// cannot have been paid next week.
+    /// </summary>
+    [Parameter] public string? Min { get; set; }
+    [Parameter] public string? Max { get; set; }
+
+    [Parameter] public string? Hint { get; set; }
+    [Parameter] public bool Required { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    // Generated once so the label's for= keeps pointing at the same input across re-renders.
+    private readonly string _id = $"d{Guid.NewGuid():N}"[..9];
+}
