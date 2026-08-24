@@ -913,3 +913,14 @@ body:has(.page-fill) .app-content {
         background: none;
         cursor: default;
     }
+
+
+/* ---- Stat cards ----
+   The row that holds StatCard. Global because it is the wrapper, not the card — a scoped rule
+   in StatCard.razor.css cannot style an element that component does not render. */
+.stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+    gap: 12px;
+    padding: 8px 16px 8px;
+}
