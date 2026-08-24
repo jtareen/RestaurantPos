@@ -82,6 +82,7 @@ builder.Services.AddScoped<IOrderHistoryProbe, OrderHistoryProbe>();
 // expense services
 builder.Services.AddScoped<ExpenseQueryService>();
 builder.Services.AddScoped<ExpenseAdminService>();
+builder.Services.AddScoped<ExpenseSummaryService>();
 
 // Ordering Module
 builder.Services.AddScoped<OrderHistoryService>();
