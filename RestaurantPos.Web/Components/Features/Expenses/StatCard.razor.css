@@ -1,0 +1,43 @@
+.stat {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 12px 14px;
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    background: var(--surface);
+}
+
+    /* Only flagged when there is something to reconcile — see the Tone comment. */
+    .stat.is-warn {
+        border-color: #F79009;
+        background: #FFFAF5;
+    }
+
+    .stat.is-muted .stat-value {
+        color: var(--muted);
+    }
+
+.stat-label {
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.stat-value {
+    font-size: 1.375rem;
+    font-weight: 700;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+    /* A long category name should wrap rather than push the card wider than its neighbours. */
+    overflow-wrap: anywhere;
+}
+
+.stat-note {
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}

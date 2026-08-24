@@ -5,25 +5,22 @@
     white-space: nowrap;
 }
 
-/* SearchBox, MudSelect and MudDatePicker all render at width:100% internally, which
-   the Style="min-width:..." param doesn't override (it appends rather than replaces).
-   Wrapping each in a sized container keeps them from stretching to fill the row.
-   !important because the Toolbar slot appears to apply its own flex-grow to direct
-   children regardless of what we set here. */
+/* SearchBox renders at width:100% internally, which the Style="min-width:..." param doesn't
+   override (it appends rather than replaces). Wrapping it in a sized container keeps it from
+   stretching to fill the row. !important because the Toolbar slot applies its own flex-grow to
+   direct children regardless of what we set here. */
 .expenses-search {
-    flex: 1 1 240px !important;
-    max-width: 320px !important;
-    min-width: 200px !important;
+    flex: 1 1 260px !important;
+    max-width: 260px !important;
+    min-width: 260px !important;
 }
 
-.expenses-filter {
-    flex: 0 1 170px !important;
-    max-width: 200px !important;
-    min-width: 140px !important;
-}
-
-.expenses-date {
-    flex: 0 1 150px !important;
-    max-width: 170px !important;
-    min-width: 130px !important;
+/* The filters need no sizing of their own. A pill and the date button are each as wide as their
+   own text and neither stretches, so there is nothing to hold back — which is why the fight
+   above is now only with the search box. */
+.expenses-filters {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
 }

@@ -1,0 +1,38 @@
+﻿@* One figure at the top of a page: what it is, what it is, and one line of context.
+
+   A component rather than per-page markup because these keep appearing — order history has four,
+   expenses now has four, and reports will want them. Sharing them is what stops the third page
+   inventing a slightly different card. *@
+
+<div class="stat @(Tone == CardTone.Warning ? "is-warn" : null) @(Muted ? "is-muted" : null)">
+    <span class="stat-label">@Label</span>
+    <span class="stat-value">@Value</span>
+
+    @* The note carries the comparison. A total with nothing beside it is a number; a total with
+       "of 34 expenses" beside it is an answer. *@
+    @if (!string.IsNullOrWhiteSpace(Note))
+    {
+        <span class="stat-note">@Note</span>
+    }
+</div>
+
+@code {
+    public enum CardTone
+    {
+        Default,
+        Warning
+    }
+
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter, EditorRequired] public string Value { get; set; } = "";
+    [Parameter] public string? Note { get; set; }
+
+    /// <summary>
+    /// Warning is for a figure that wants acting on, not merely a large one. Applied to a card
+    /// permanently it stops meaning anything by the second week.
+    /// </summary>
+    [Parameter] public CardTone Tone { get; set; } = CardTone.Default;
+
+    /// <summary>Dims a card that is currently zero, so the eye skips it.</summary>
+    [Parameter] public bool Muted { get; set; }
+}

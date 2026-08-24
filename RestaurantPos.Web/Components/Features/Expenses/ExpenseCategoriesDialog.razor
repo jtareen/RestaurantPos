@@ -82,7 +82,9 @@
 
                     @if (_confirmDeleteId == c.Id)
                     {
-                        <p class="validation-message" role="alert">
+                        @* A question, not an error. .validation-message renders in error red,
+                           which made a reversible prompt look like something had gone wrong. *@
+                        <p class="field-hint">
                             Delete "@c.Name" permanently? This can't be undone.
                         </p>
                         <div class="btn-row btn-row-end">
@@ -98,12 +100,16 @@
                             <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small"
                                            Disabled="@_busy" title="Rename"
                                            OnClick="@(() => StartEdit(c))" />
-                            <MudButton Size="Size.Small" Variant="Variant.Text"
-                                       Color="@(c.IsActive ? Color.Error : Color.Success)"
+
+                            @* Neutral, not red. Deactivating hides a category from the picker and
+                               keeps every past expense; deleting destroys the row. Colouring both
+                               as danger flattens a distinction the owner needs to see. *@
+                            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Default"
                                        Disabled="@_busy"
                                        OnClick="@(() => ToggleActiveAsync(c))">
                                 @(c.IsActive ? "Deactivate" : "Activate")
                             </MudButton>
+
                             @if (c.ExpenseCount == 0)
                             {
                                 <MudIconButton Icon="@Icons.Material.Outlined.DeleteOutline" Size="Size.Small"

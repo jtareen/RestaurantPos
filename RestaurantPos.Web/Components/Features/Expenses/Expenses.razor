@@ -5,6 +5,7 @@
 @attribute [Authorize(Roles = "Owner")]
 @inject ExpenseAdminService Admin
 @inject ExpenseQueryService Query
+@inject ExpenseSummaryService Summary
 @inject CurrentUser CurrentUser
 @inject ISnackbar Snackbar
 @inject ILogger<Expenses> Logger
@@ -12,7 +13,7 @@
 <TablePanel Title="Expenses" Subtitle="@SubtitleText">
 
     <Actions>
-        <MudButton Variant="Variant.Text" Size="Size.Small"
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
                    StartIcon="@Icons.Material.Outlined.Category"
                    Disabled="@_busy"
                    OnClick="OpenCategories">Categories</MudButton>
@@ -29,36 +30,47 @@
                        OnSearch="OnSearchAsync" />
         </div>
 
-        <div class="expenses-filter">
-            <MudSelect T="int?" @bind-Value="_categoryFilter" @bind-Value:after="ReloadAsync"
-                       Label="Category" Dense="true" Clearable="true" Margin="Margin.Dense">
-                @foreach (var c in _categories)
-                {
-                    <MudSelectItem T="int?" Value="@c.Id">@c.Name</MudSelectItem>
-                }
-            </MudSelect>
+        <div class="expenses-filters">
+            <FilterSelect Label="Category" Options="_categoryOptions"
+                          Value="@_categoryId" ValueChanged="OnCategoryChangedAsync"
+                          Disabled="@_busy" />
+
+            <FilterSelect Label="Status" Options="StatusOptions"
+                          Value="@_statusId" ValueChanged="OnStatusChangedAsync"
+                          Disabled="@_busy" />
         </div>
 
-        <div class="expenses-filter">
-            <MudSelect T="ExpensePaymentStatus?" @bind-Value="_statusFilter" @bind-Value:after="ReloadAsync"
-                       Label="Status" Dense="true" Clearable="true" Margin="Margin.Dense">
-                <MudSelectItem T="ExpensePaymentStatus?" Value="ExpensePaymentStatus.Paid">Paid</MudSelectItem>
-                <MudSelectItem T="ExpensePaymentStatus?" Value="ExpensePaymentStatus.Unpaid">Unpaid</MudSelectItem>
-            </MudSelect>
-        </div>
-
-        <div class="expenses-date">
-            <MudDatePicker @bind-Date="_fromDate" @bind-Date:after="ReloadAsync"
-                           Label="From" Dense="true" Clearable="true" Margin="Margin.Dense" />
-        </div>
-
-        <div class="expenses-date">
-            <MudDatePicker @bind-Date="_toDate" @bind-Date:after="ReloadAsync"
-                           Label="To" Dense="true" Clearable="true" Margin="Margin.Dense" />
-        </div>
+        @* One control rather than a From box and a To box: "this month" is one tap here and
+           four clicks across two calendars otherwise. *@
+        <DateRangeFilter Value="@_dates" ValueChanged="OnDatesChangedAsync" Disabled="@_busy" />
     </Toolbar>
 
     <ChildContent>
+        @* Four figures describing everything the filters match, not the page on screen. Paid and
+           unpaid are split because the difference between money spent and money still owed is
+           the whole reason to look at this page in the morning. *@
+        <div class="stats">
+            <StatCard Label="Total"
+                      Value="@Money.Format(_summary.TotalPaisa)"
+                      Note="@($"{_summary.Count} {(_summary.Count == 1 ? "expense" : "expenses")}")" />
+
+            <StatCard Label="Paid"
+                      Value="@Money.Format(_summary.PaidPaisa)"
+                      Note="@($"{_summary.PaidCount} settled")"
+                      Muted="@(_summary.PaidCount == 0)" />
+
+            <StatCard Label="Unpaid"
+                      Value="@Money.Format(_summary.UnpaidPaisa)"
+                      Note="@UnpaidNote"
+                      Tone="StatCard.CardTone.Warning"
+                      Muted="@(_summary.UnpaidCount == 0)" />
+
+            <StatCard Label="Biggest category"
+                      Value="@(_summary.TopCategoryName ?? "—")"
+                      Note="@(_summary.TopCategoryName is null ? null : Money.Format(_summary.TopCategoryPaisa))"
+                      Muted="@(_summary.TopCategoryName is null)" />
+        </div>
+
         <MudTable T="ExpenseListItem" @ref="_table"
                   ServerData="LoadServerDataAsync"
                   Dense="true" Hover="true" Elevation="0"
@@ -76,7 +88,13 @@
                 <MudTd DataLabel="Date">@context.ExpenseDate.ToString("dd MMM yyyy")</MudTd>
                 <MudTd DataLabel="Category">@context.CategoryName</MudTd>
                 <MudTd DataLabel="Vendor">@(context.VendorName ?? "—")</MudTd>
-                <MudTd DataLabel="Amount" Class="text-right">@FormatPaisa(context.AmountPaisa)</MudTd>
+
+                @* .num is the app's tabular-figure class. In a column of money it is what makes
+                   the decimal points line up down the page instead of drifting with the digits. *@
+                <MudTd DataLabel="Amount" Class="text-right">
+                    <span class="num">@Money.Format(context.AmountPaisa)</span>
+                </MudTd>
+
                 <MudTd DataLabel="Status">
                     @* Reflects only what the server last returned — a toggle only changes
                        this after the save actually commits, same as the waiters table. *@
@@ -84,7 +102,13 @@
                         @(context.PaymentStatus == ExpensePaymentStatus.Paid ? "Paid" : "Unpaid")
                     </span>
                 </MudTd>
-                <MudTd DataLabel="Notes" Class="notes-cell">@(context.Notes ?? "—")</MudTd>
+
+                @* Kept to one line with the whole thing on hover. Most rows have no note at all,
+                   and the ones that do should not be setting the width of a money column. *@
+                <MudTd DataLabel="Notes" Class="notes-cell" title="@context.Notes">
+                    @(context.Notes ?? "—")
+                </MudTd>
+
                 <MudTd Class="text-right">
                     @if (_busyExpenseId == context.Id)
                     {
@@ -147,36 +171,42 @@
         <EditForm EditContext="_ctx" OnValidSubmit="SaveAsync">
             <DataAnnotationsValidator />
 
-            <MudSelect T="int?" @bind-Value="_formCategoryId" Label="Category" Required="true"
-                       Disabled="@_saving" For="@(() => _formCategoryId)">
+            <FormSelect T="int" Label="Category" Required="true" Disabled="@_saving"
+                        @bind-Value="_form.CategoryId"
+                        For="@(() => _form.CategoryId)">
                 @foreach (var c in _categories)
                 {
-                    <MudSelectItem T="int?" Value="@c.Id">@c.Name</MudSelectItem>
+                    <option value="@c.Id">@c.Name</option>
                 }
-            </MudSelect>
+            </FormSelect>
 
-            <MudDatePicker @bind-Date="_formDate" Label="Date" Required="true" Disabled="@_saving"
-                           Editable="true" Placeholder="Backdating is fine" />
+            <FormDate TValue="DateOnly?" Label="Date" Required="true" Disabled="@_saving"
+                      Hint="Backdating is fine — reports group by this, not by when it was entered."
+                      @bind-Value="_form.Date"
+                      For="@(() => _form.Date)" />
 
-            <MudNumericField T="decimal" @bind-Value="_formAmountRupees" Label="Amount (Rs)"
-                             Required="true" Disabled="@_saving" Min="0" Format="N2"
-                             For="@(() => _formAmountRupees)" />
+            <FormInput Label="Amount" Required="true" Disabled="@_saving"
+                       Placeholder="e.g. 2500" InputMode="decimal" MaxLength="12"
+                       Hint="Rupees. Paisa are kept exactly as entered."
+                       @bind-Value="_form.Amount"
+                       For="@(() => _form.Amount)" />
 
-            <MudSelect T="ExpensePaymentStatus" @bind-Value="_formStatus" Label="Payment status"
-                       Disabled="@_saving">
-                <MudSelectItem T="ExpensePaymentStatus" Value="ExpensePaymentStatus.Paid">Paid</MudSelectItem>
-                <MudSelectItem T="ExpensePaymentStatus" Value="ExpensePaymentStatus.Unpaid">Unpaid</MudSelectItem>
-            </MudSelect>
+            <FormSelect T="ExpensePaymentStatus" Label="Payment status" Disabled="@_saving"
+                        @bind-Value="_form.Status"
+                        For="@(() => _form.Status)">
+                <option value="@ExpensePaymentStatus.Paid">Paid</option>
+                <option value="@ExpensePaymentStatus.Unpaid">Unpaid</option>
+            </FormSelect>
 
             <FormInput Label="Vendor" Disabled="@_saving"
                        Placeholder="Optional"
-                       @bind-Value="_formVendorName"
-                       For="@(() => _formVendorName)" />
+                       @bind-Value="_form.Vendor"
+                       For="@(() => _form.Vendor)" />
 
             <FormTextArea Label="Notes" Disabled="@_saving"
                           Placeholder="Optional"
-                          @bind-Value="_formNotes"
-                          For="@(() => _formNotes)" />
+                          @bind-Value="_form.Notes"
+                          For="@(() => _form.Notes)" />
 
             <EnterSubmit />
         </EditForm>
@@ -192,7 +222,7 @@
         This removes it permanently — there's no undo and nothing kept for audit.
         @if (_deleteTarget is not null)
         {
-            <text><br />@_deleteTarget.CategoryName · @FormatPaisa(_deleteTarget.AmountPaisa) · @_deleteTarget.ExpenseDate.ToString("dd MMM yyyy")</text>
+            <text><br />@_deleteTarget.CategoryName · @Money.Format(_deleteTarget.AmountPaisa) · @_deleteTarget.ExpenseDate.ToString("dd MMM yyyy")</text>
         }
     </MudText>
 </AppDialog>
@@ -210,18 +240,40 @@
 
     // ---- filters ----
     private string _search = "";
-    private int? _categoryFilter;
-    private ExpensePaymentStatus? _statusFilter;
-    private DateTime? _fromDate;
-    private DateTime? _toDate;
+    // Held as strings so both pills close over one type. Parsed back in CurrentFilter, which
+    // is the only place either shape matters.
+    private string _categoryId = "";
+    private string _statusId = "";
+
+    private IReadOnlyList<FilterChoice> _categoryOptions = [];
+
+    private static readonly FilterChoice[] StatusOptions =
+    [
+        new(nameof(ExpensePaymentStatus.Paid), "Paid"),
+        new(nameof(ExpensePaymentStatus.Unpaid), "Unpaid")
+    ];
+    private DatePeriod _dates;
     private int _total;
 
+    private ExpenseSummary _summary = ExpenseSummary.Empty;
+
     private bool HasFilters =>
-        !string.IsNullOrWhiteSpace(_search) || _categoryFilter is not null ||
-        _statusFilter is not null || _fromDate is not null || _toDate is not null;
+        !string.IsNullOrWhiteSpace(_search) || _categoryId.Length > 0 ||
+        _statusId.Length > 0 || _dates.HasValue;
 
     private string SubtitleText =>
         HasFilters ? $"{_total} matching" : $"{_total} recorded";
+
+    /// <summary>
+    /// Age, not just an amount. An unpaid bill from March is a different problem from one
+    /// entered yesterday, and nothing else on the page says which it is.
+    /// </summary>
+    private string UnpaidNote =>
+        _summary.UnpaidCount == 0
+            ? "Nothing outstanding"
+            : _summary.OldestUnpaidDays is > 0 and { } days
+                ? $"{_summary.UnpaidCount} outstanding · oldest {days}d"
+                : $"{_summary.UnpaidCount} outstanding";
 
     // ---- busy state ----
     private int? _busyExpenseId;
@@ -233,15 +285,9 @@
     private int? _editingId;
     private ExpenseListItem? _deleteTarget;
 
+    private ExpenseFormModel _form = new();
     private EditContext? _ctx;
     private ValidationMessageStore? _serverErrors;
-
-    private int? _formCategoryId;
-    private DateTime? _formDate;
-    private decimal _formAmountRupees;
-    private ExpensePaymentStatus _formStatus;
-    private string? _formVendorName;
-    private string? _formNotes;
 
     protected override async Task OnInitializedAsync()
     {
@@ -254,20 +300,19 @@
     {
         try
         {
-            var filter = new ExpenseFilter
-            {
-                Search = _search,
-                CategoryId = _categoryFilter,
-                PaymentStatus = _statusFilter,
-                From = _fromDate is { } f ? DateOnly.FromDateTime(f) : null,
-                To = _toDate is { } t ? DateOnly.FromDateTime(t) : null
-            };
+            var filter = CurrentFilter();
 
             var result = await Query.SearchExpensesAsync(
                 filter, state.Page, state.PageSize, state.SortLabel,
                 state.SortDirection == SortDirection.Descending, ct);
 
+            // Refreshed alongside the rows rather than on its own schedule. Paging re-runs it
+            // needlessly, but one extra grouped query beats cards that quietly go stale after a
+            // mark-paid.
+            _summary = await Summary.SummariseAsync(filter, ct);
+
             await SetTotalAsync(result.Total);
+            await InvokeAsync(StateHasChanged);
 
             return new TableData<ExpenseListItem> { Items = result.Items, TotalItems = result.Total };
         }
@@ -279,10 +324,22 @@
         {
             Logger.LogError(ex, "Failed to load expenses");
             Snackbar.Add("Couldn't load expenses. Try again.", Severity.Error);
+            _summary = ExpenseSummary.Empty;
             await SetTotalAsync(0);
             return new TableData<ExpenseListItem> { Items = [], TotalItems = 0 };
         }
     }
+
+    private ExpenseFilter CurrentFilter() => new()
+    {
+        Search = _search,
+        CategoryId = _categoryId.Length == 0 ? null : int.Parse(_categoryId),
+        PaymentStatus = _statusId.Length == 0
+            ? null
+            : Enum.Parse<ExpensePaymentStatus>(_statusId),
+        From = _dates.From,
+        To = _dates.To
+    };
 
     private async Task SetTotalAsync(int total)
     {
@@ -294,6 +351,12 @@
     private async Task ReloadCategoriesAsync()
     {
         _categories = await Query.GetActiveCategoriesAsync(CancellationToken.None);
+
+        // The dialog's picker still uses _categories directly; this is the filter's copy, in
+        // the shape the pill wants.
+        _categoryOptions = _categories
+            .Select(c => new FilterChoice(c.Id.ToString(), c.Name))
+            .ToList();
     }
 
     private async Task ReloadCategoriesAndTableAsync()
@@ -303,6 +366,24 @@
     }
 
     private async Task OnSearchAsync(string _) => await ReloadAsync();
+
+    private async Task OnCategoryChangedAsync(string id)
+    {
+        _categoryId = id;
+        await ReloadAsync();
+    }
+
+    private async Task OnStatusChangedAsync(string id)
+    {
+        _statusId = id;
+        await ReloadAsync();
+    }
+
+    private async Task OnDatesChangedAsync(DatePeriod range)
+    {
+        _dates = range;
+        await ReloadAsync();
+    }
 
     private async Task ReloadAsync()
     {
@@ -316,12 +397,12 @@
 
     private void StartForm()
     {
-        // A tiny anchor object just so EditContext/ValidationMessageStore have something
-        // to attach to — the actual fields live as page state above, since some of them
-        // (the DateOnly/DateTime mismatch, the rupees-vs-paisa conversion) don't map onto
-        // the entity model 1:1.
-        _ctx = new EditContext(new object());
+        _ctx = new EditContext(_form);
         _serverErrors = new ValidationMessageStore(_ctx);
+
+        // Server errors are only true for the values that produced them.
+        _ctx.OnValidationRequested += (_, _) => _serverErrors.Clear();
+        _ctx.OnFieldChanged += (_, e) => _serverErrors.Clear(e.FieldIdentifier);
     }
 
     private void HandleVisibleChanged(bool visible)
@@ -346,31 +427,37 @@
     private void OpenCreate()
     {
         CloseDialogs();
+
+        _form = new ExpenseFormModel
+        {
+            CategoryId = _categories.FirstOrDefault()?.Id ?? 0,
+            Date = DateOnly.FromDateTime(DateTime.Today),
+            Status = ExpensePaymentStatus.Paid
+        };
+
         StartForm();
-
-        _formCategoryId = _categories.FirstOrDefault()?.Id;
-        _formDate = DateTime.Today;
-        _formAmountRupees = 0;
-        _formStatus = ExpensePaymentStatus.Paid;
-        _formVendorName = null;
-        _formNotes = null;
-
         _formOpen = true;
     }
 
     private void OpenEdit(ExpenseListItem e)
     {
         CloseDialogs();
-        StartForm();
 
         _editingId = e.Id;
-        _formCategoryId = e.ExpenseCategoryId;
-        _formDate = e.ExpenseDate.ToDateTime(TimeOnly.MinValue);
-        _formAmountRupees = e.AmountPaisa / 100m;
-        _formStatus = e.PaymentStatus;
-        _formVendorName = e.VendorName;
-        _formNotes = e.Notes;
 
+        _form = new ExpenseFormModel
+        {
+            CategoryId = e.ExpenseCategoryId,
+            Date = e.ExpenseDate,
+            // Same edit string every price box in the app uses, so 1250.50 comes back as
+            // 1250.50 rather than as a rounded 1251.
+            Amount = Money.ToEditString(e.AmountPaisa),
+            Status = e.PaymentStatus,
+            Vendor = e.VendorName ?? "",
+            Notes = e.Notes ?? ""
+        };
+
+        StartForm();
         _formOpen = true;
     }
 
@@ -382,28 +469,18 @@
 
     private async Task SaveAsync()
     {
-        if (_saving || _ctx is null) return;
-
-        // The custom fields above the anchor object aren't wired to DataAnnotations
-        // through the anchor, so validate them directly against the same rules the
-        // create/edit models carry.
-        var errors = ValidateForm();
-        if (errors.Count > 0)
-        {
-            _serverErrors!.Clear();
-            foreach (var (field, message) in errors)
-            {
-                _serverErrors.Add(new FieldIdentifier(_ctx.Model, field), message);
-            }
-            _ctx.NotifyValidationStateChanged();
-            return;
-        }
+        if (_saving || _ctx is null || !_ctx.Validate()) return;
 
         _saving = true;
 
         try
         {
-            var dateOnly = DateOnly.FromDateTime(_formDate ?? DateTime.Today);
+            // Validated by the model, so this parse cannot fail here.
+            Money.TryParseRupees(_form.Amount, out var paisa);
+
+            var dateOnly = _form.Date ?? DateOnly.FromDateTime(DateTime.Today);
+            var vendor = string.IsNullOrWhiteSpace(_form.Vendor) ? null : _form.Vendor.Trim();
+            var notes = string.IsNullOrWhiteSpace(_form.Notes) ? null : _form.Notes.Trim();
 
             // CurrentUser exposes an async GetAsync() -> (Id, IsOwner), not a UserId property.
             var (userId, _) = await CurrentUser.GetAsync();
@@ -417,35 +494,27 @@
             SaveResult result = _editingId is null
                 ? await Admin.CreateExpenseAsync(new CreateExpenseModel
                 {
-                    ExpenseCategoryId = _formCategoryId,
+                    ExpenseCategoryId = _form.CategoryId,
                     ExpenseDate = dateOnly,
-                    AmountRupees = _formAmountRupees,
-                    PaymentStatus = _formStatus,
-                    VendorName = _formVendorName,
-                    Notes = _formNotes
+                    AmountRupees = paisa / 100m,
+                    PaymentStatus = _form.Status,
+                    VendorName = vendor,
+                    Notes = notes
                 }, userId, CancellationToken.None)
                 : await Admin.UpdateExpenseAsync(new EditExpenseModel
                 {
                     Id = _editingId.Value,
-                    ExpenseCategoryId = _formCategoryId,
+                    ExpenseCategoryId = _form.CategoryId,
                     ExpenseDate = dateOnly,
-                    AmountRupees = _formAmountRupees,
-                    PaymentStatus = _formStatus,
-                    VendorName = _formVendorName,
-                    Notes = _formNotes
+                    AmountRupees = paisa / 100m,
+                    PaymentStatus = _form.Status,
+                    VendorName = vendor,
+                    Notes = notes
                 }, CancellationToken.None);
 
             if (!result.Succeeded)
             {
-                if (result.FieldName is not null)
-                {
-                    _serverErrors!.Add(new FieldIdentifier(_ctx.Model, result.FieldName), result.ErrorMessage!);
-                    _ctx.NotifyValidationStateChanged();
-                }
-                else
-                {
-                    Snackbar.Add(result.ErrorMessage ?? "Couldn't save that expense.", Severity.Error);
-                }
+                ApplyServerError(result);
                 return;
             }
 
@@ -464,37 +533,48 @@
         }
     }
 
-    private Dictionary<string, string> ValidateForm()
+    /// <summary>
+    /// The service names fields after its own models, which are not this form's field names.
+    /// Anything unmapped becomes a snackbar rather than an error attached to nothing.
+    /// </summary>
+    private void ApplyServerError(SaveResult result)
     {
-        var errors = new Dictionary<string, string>();
-
-        if (_formCategoryId is null)
+        if (result.FieldName is not null
+            && _ctx is not null
+            && _serverErrors is not null
+            && FieldMap.TryGetValue(result.FieldName, out var field))
         {
-            errors["Category"] = "Choose a category.";
+            _serverErrors.Add(new FieldIdentifier(_ctx.Model, field), result.ErrorMessage!);
+            _ctx.NotifyValidationStateChanged();
+            return;
         }
 
-        if (_formAmountRupees <= 0)
-        {
-            errors["Amount"] = "Enter an amount greater than zero.";
-        }
-
-        if (_formDate is null)
-        {
-            errors["Date"] = "Choose a date.";
-        }
-
-        return errors;
+        Snackbar.Add(result.ErrorMessage ?? "Couldn't save that expense.", Severity.Error);
     }
+
+    private static readonly Dictionary<string, string> FieldMap = new()
+    {
+        ["Category"] = nameof(ExpenseFormModel.CategoryId),
+        ["ExpenseCategoryId"] = nameof(ExpenseFormModel.CategoryId),
+        ["Amount"] = nameof(ExpenseFormModel.Amount),
+        ["AmountRupees"] = nameof(ExpenseFormModel.Amount),
+        ["Date"] = nameof(ExpenseFormModel.Date),
+        ["ExpenseDate"] = nameof(ExpenseFormModel.Date),
+        ["VendorName"] = nameof(ExpenseFormModel.Vendor),
+        ["Notes"] = nameof(ExpenseFormModel.Notes)
+    };
 
     // ---- delete ----
 
-    private async Task RequestDeleteAsync(ExpenseListItem e)
+    private Task RequestDeleteAsync(ExpenseListItem e)
     {
-        if (_busy) return;
+        if (_busy) return Task.CompletedTask;
 
         CloseDialogs();
         _deleteTarget = e;
         _deleteOpen = true;
+
+        return Task.CompletedTask;
     }
 
     private async Task ConfirmDeleteAsync()
@@ -564,7 +644,49 @@
         }
     }
 
-    // ---- formatting ----
+    // ---- form model ----
+    // A real model rather than an anchor object, so FormSelect and FormInput can bind to it
+    // through For and DataAnnotationsValidator can do the checking. Same shape as the settings
+    // page, which is what makes the two dialogs look and behave alike.
 
-    private static string FormatPaisa(int paisa) => $"Rs {paisa / 100m:N0}";
+    public sealed class ExpenseFormModel : IValidatableObject
+    {
+        [Range(1, int.MaxValue, ErrorMessage = "Choose a category.")]
+        public int CategoryId { get; set; }
+
+        public DateOnly? Date { get; set; } = DateOnly.FromDateTime(DateTime.Today);
+
+        /// <summary>
+        /// Rupees as typed. Converted to paisa on save, which is the only unit that reaches the
+        /// database.
+        /// </summary>
+        [Required(ErrorMessage = "Enter an amount.")]
+        [RegularExpression(@"^\d{1,9}(\.\d{1,2})?$",
+            ErrorMessage = "Numbers only, up to two decimal places.")]
+        public string Amount { get; set; } = "";
+
+        public ExpensePaymentStatus Status { get; set; } = ExpensePaymentStatus.Paid;
+
+        [StringLength(120, ErrorMessage = "Vendor is too long.")]
+        public string Vendor { get; set; } = "";
+
+        [StringLength(500, ErrorMessage = "Notes are too long.")]
+        public string Notes { get; set; } = "";
+
+        // The date has no attribute that fits a nullable DateTime, and zero is a valid number
+        // but not a valid expense, so both are checked here.
+        public IEnumerable<ValidationResult> Validate(ValidationContext context)
+        {
+            if (Date is null)
+            {
+                yield return new ValidationResult("Choose a date.", [nameof(Date)]);
+            }
+
+            if (Money.TryParseRupees(Amount, out var paisa) && paisa <= 0)
+            {
+                yield return new ValidationResult(
+                    "Enter an amount greater than zero.", [nameof(Amount)]);
+            }
+        }
+    }
 }
