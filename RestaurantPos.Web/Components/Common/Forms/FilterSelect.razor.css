@@ -1,0 +1,118 @@
+/* The pill is the wrapper, not the input. MudBlazor's input chrome — underline, label slot,
+   margins — is easier to switch off than to reshape, and putting the border out here means the
+   look survives a MudBlazor upgrade changing its internal class names. */
+.fsel {
+    display: inline-flex;
+    align-items: center;
+    /* Matches a small MudButton, and the date filter beside it. */
+    height: 32px;
+    padding-inline: 2px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--mud-default-borderradius);
+    background: var(--surface);
+    white-space: nowrap;
+}
+
+    /* An active filter is visible from across the page. Neither of the old variants showed this
+       at all — you had to read the value to know the table was narrowed. */
+    .fsel.is-set {
+        border-color: var(--brand-500);
+        background: var(--brand-50);
+    }
+
+    .fsel:hover:not(.is-set) {
+        border-color: #C9D0D8;
+    }
+
+    .fsel:focus-within {
+        border-color: var(--brand-500);
+        box-shadow: 0 0 0 2px var(--brand-100, rgba(0, 92, 219, 0.15));
+    }
+
+    /* ---- MudSelect, stripped back ---- */
+
+    .fsel ::deep .mud-input-control {
+        margin: 0;
+    }
+
+    .fsel ::deep .mud-input {
+        margin: 0;
+        font-size: .78rem;
+        font-weight: 600;
+        color: var(--muted);
+    }
+
+    .fsel.is-set ::deep .mud-input {
+        color: var(--brand-600);
+    }
+
+    /* Variant.Text still draws a rule under the field on hover and focus in some versions. */
+    .fsel ::deep .mud-input::before,
+    .fsel ::deep .mud-input::after {
+        display: none !important;
+    }
+
+    .fsel ::deep .mud-input-slot,
+    .fsel ::deep input.mud-input-root {
+        height: 28px;
+        min-height: 28px;
+        padding: 0 2px 0 10px;
+        font: inherit;
+        font-size: .78rem;
+        font-weight: 600;
+        color: inherit;
+        /* The whole pill is the target; a text cursor over it suggests typing, which does nothing. */
+        cursor: pointer;
+    }
+
+        /* The placeholder is the label when nothing is chosen, so it has to read as content rather than
+   as the ghost text a placeholder usually is. */
+        .fsel ::deep input.mud-input-root::placeholder {
+            color: var(--muted);
+            opacity: 1;
+        }
+
+    .fsel ::deep .mud-input-adornment {
+        margin: 0;
+    }
+
+        .fsel ::deep .mud-input-adornment .mud-icon-root {
+            font-size: 1.125rem;
+            color: inherit;
+        }
+
+/* ---- clear ---- */
+
+.fsel-clear {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    margin-inline-end: 2px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--brand-600);
+    cursor: pointer;
+}
+
+    .fsel-clear:hover {
+        background: var(--brand-100);
+    }
+
+    .fsel-clear .mud-icon-root {
+        font-size: .875rem;
+    }
+
+/* Touch targets, matching the floor app.css already gives every MudButton. */
+@media (pointer: coarse) {
+    .fsel {
+        min-height: 48px;
+    }
+
+    .fsel-clear {
+        width: 32px;
+        height: 32px;
+    }
+}

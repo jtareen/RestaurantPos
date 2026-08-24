@@ -1,0 +1,73 @@
+﻿@* A toolbar filter, shaped like a button rather than like a form field.
+
+   The boxed variants read as inputs you fill in, at the same visual weight as the search box
+   beside them — but a filter is a switch: off, or set to something. And a permanent label above
+   the value says twice what the value already says. "All days" does not need "Day" written over
+   the top of it.
+
+   So: a pill that carries its own state. Grey and showing the label when nothing is chosen,
+   brand-coloured and showing "Waiter: Bilal" when it is, with an X to take it off.
+
+   MudSelect underneath rather than a hand-rolled list, for one reason: it renders its panel into
+   MudPopoverProvider at the end of the document, so nothing can clip it. A panel of our own would
+   be a child of the toolbar, and both toolbars using this sit inside cards that clip. *@
+
+<div class="fsel @(IsSet ? "is-set" : null)">
+    <MudSelect T="string"
+               Value="@Value"
+               ValueChanged="OnChangedAsync"
+               ToStringFunc="@Display"
+               Placeholder="@Label"
+               Dense="true"
+               Margin="Margin.Dense"
+               Variant="Variant.Text"
+               PopoverClass="app-popover"
+               Disabled="@Disabled">
+
+        @foreach (var option in Options)
+        {
+            <MudSelectItem T="string" Value="@option.Value">@option.Label</MudSelectItem>
+        }
+    </MudSelect>
+
+    @if (IsSet && !Disabled)
+    {
+        @* One click to take a filter off. Otherwise clearing means opening the list and hunting
+           for a row meaning "no filter" — a row this control deliberately does not have, because
+           every option list would need one and every page would have to invent its wording. *@
+        <button type="button" class="fsel-clear"
+                title="@($"Clear {Label.ToLowerInvariant()}")"
+                @onclick="ClearAsync">
+            <MudIcon Icon="@Icons.Material.Outlined.Close" Size="Size.Small" />
+        </button>
+    }
+</div>
+
+@code {
+    /// <summary>What the filter narrows by: "Day", "Waiter", "Category". Shown alone when unset.</summary>
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    [Parameter, EditorRequired] public IReadOnlyList<FilterChoice> Options { get; set; } = [];
+
+    /// <summary>Empty means no filter.</summary>
+    [Parameter] public string Value { get; set; } = "";
+
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    private bool IsSet => !string.IsNullOrEmpty(Value);
+
+    /// <summary>
+    /// Empty renders as nothing, which is what lets MudSelect fall through to the placeholder —
+    /// and the placeholder is the label. So the unset and set states are one code path.
+    /// </summary>
+    private string Display(string? value) =>
+        string.IsNullOrEmpty(value)
+            ? ""
+            : $"{Label}: {Options.FirstOrDefault(o => o.Value == value)?.Label ?? value}";
+
+    private Task OnChangedAsync(string? value) => ValueChanged.InvokeAsync(value ?? "");
+
+    private Task ClearAsync() => ValueChanged.InvokeAsync("");
+}
