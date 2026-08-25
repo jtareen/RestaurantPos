@@ -25,6 +25,15 @@
     --hairline: #E3E7EC;
     --surface: #FFFFFF;
     --page: #F5F7F9;
+    /* ---- Dropdown panel recipe ----
+       One shadow/radius/border, shared by every popover in the app - FormSelect's own panel,
+       every MudSelect opted in via PopoverClass, and BusinessDayFilter's popover. Declared once
+       so the four places that render a floating panel can't quietly drift apart the way
+       .bday-panel already had (it was hand-set to a slightly different shadow when that
+       component was last touched). */
+    --dropdown-radius: 0.5rem;
+    --dropdown-border: 1px solid var(--hairline);
+    --dropdown-shadow: 0 8px 24px -10px rgba(0, 0, 0, .25), 0 1px 3px rgba(0, 0, 0, .06);
 }
 
 html, body {
@@ -743,7 +752,11 @@ h1:focus {
    neither.
 
    None of this can help a native <select>. Its option list is drawn by the operating system,
-   outside the page, which is exactly why FormSelect suppresses that popup and draws its own. */
+   outside the page, which is exactly why FormSelect suppresses that popup and draws its own.
+
+   Shadow/radius/border for every panel below come from the --dropdown-* variables declared in
+   :root, so FormSelect's panel, every opted-in MudSelect, and BusinessDayFilter's popover
+   (in its own .razor.css) all draw from one recipe instead of three or four that can drift. */
 .fs-popover {
     position: fixed;
     z-index: 1400;
@@ -751,9 +764,9 @@ h1:focus {
     overflow-y: auto;
     padding: 4px;
     background: var(--surface);
-    border: 1px solid var(--hairline);
-    border-radius: 9px;
-    box-shadow: 0 8px 24px -10px rgba(0, 0, 0, .25), 0 1px 3px rgba(0, 0, 0, .06);
+    border: var(--dropdown-border);
+    border-radius: var(--dropdown-radius);
+    box-shadow: var(--dropdown-shadow) !important;
 }
 
 .fs-option {
@@ -794,9 +807,9 @@ h1:focus {
 /* MudSelect popovers, opted in per select with PopoverClass="app-popover". */
 .app-popover.mud-popover {
     margin-top: 0.25rem;
-    border: 1px solid var(--hairline);
-    border-radius: 0.5rem;
-    box-shadow: 0 8px 24px -10px rgba(0, 0, 0, .25), 0 1px 3px rgba(0, 0, 0, .06);
+    border: var(--dropdown-border);
+    border-radius: var(--dropdown-radius);
+    box-shadow: var(--dropdown-shadow) !important;
     /* Clips the first and last rows to the rounded corners, which is what makes the panel
        read as one object rather than a list behind a frame. */
     overflow: hidden;
@@ -821,10 +834,10 @@ h1:focus {
    popover's own scrolling and strands results mid-panel. */
 .ss-popover.mud-popover {
     margin-top: 0.25rem;
-    border: 1px solid var(--hairline);
-    border-radius: 0.5rem;
+    border: var(--dropdown-border);
+    border-radius: var(--dropdown-radius);
     overflow-y: auto;
-    box-shadow: 0 8px 24px -10px rgba(0, 0, 0, .25), 0 1px 3px rgba(0, 0, 0, .06);
+    box-shadow: var(--dropdown-shadow) !important;
 }
 
 .ss-popover .mud-list,

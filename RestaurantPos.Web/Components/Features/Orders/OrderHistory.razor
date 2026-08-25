@@ -37,10 +37,6 @@
         <SearchBox @bind-Value="_search" Placeholder="Bill number or dish" OnSearch="OnSearchAsync" />
 
         <div class="oh-filters">
-            <FilterSelect Label="Day" Options="_dayOptions"
-                          Value="@_dayId" ValueChanged="OnDayChangedAsync"
-                          Disabled="@_busy" />
-
             <FilterSelect Label="Waiter" Options="_waiterOptions"
                           Value="@_waiterId" ValueChanged="OnWaiterChangedAsync"
                           Disabled="@_busy" />
@@ -48,6 +44,11 @@
             <FilterSelect Label="Area" Options="_areaOptions"
                           Value="@_areaId" ValueChanged="OnAreaChangedAsync"
                           Disabled="@_busy" />
+
+            <BusinessDayFilter Value="@_dayId"
+                               ValueChanged="OnDayChangedAsync"
+                               SearchAsync="SearchBusinessDaysAsync"
+                               Disabled="@_busy" />
 
             @* Narrows by BusinessDate directly - independent of, and can be combined with, the
                "Day" dropdown above (which narrows by BusinessDayId). *@
@@ -237,9 +238,12 @@
     private IReadOnlyList<HistoryRow> _rows = [];
     private SalesSummary _summary = new(0, 0, 0, 0, 0);
 
-    private IReadOnlyList<FilterChoice> _dayOptions = [];
     private IReadOnlyList<FilterChoice> _waiterOptions = [];
     private IReadOnlyList<FilterChoice> _areaOptions = [];
+
+    private Task<IReadOnlyList<BusinessDayFilter.BusinessDayChoice>>
+        SearchBusinessDaysAsync(string search) =>
+        History.SearchBusinessDaysAsync(search);
 
     private string _search = "";
 
@@ -274,7 +278,8 @@
             $"{_summary.OrderCount} paid {(_summary.OrderCount == 1 ? "order" : "orders")}"
         };
 
-            if (Label(_dayOptions, _dayId) is { Length: > 0 } day) parts.Add(day);
+            if (!string.IsNullOrEmpty(_dayId))
+                parts.Add("Business day");
             if (Label(_waiterOptions, _waiterId) is { Length: > 0 } waiter) parts.Add(waiter);
             if (Label(_areaOptions, _areaId) is { Length: > 0 } area) parts.Add(area);
             if (_dates.Label is { Length: > 0 } dateLabel) parts.Add(dateLabel);   // ADD
@@ -320,16 +325,6 @@
     {
         try
         {
-            var days = await History.ListDaysAsync();
-
-            // No "all" row: an unset pill already means no filter, and its X is how it comes
-            // off. A reset row inside the list would be a second way to say the same thing.
-            _dayOptions = days
-                .Select(d => new FilterChoice(
-                    d.Id.ToString(),
-                    d.Date.ToString("dd MMM yyyy") + (d.IsOpen ? " (today)" : "")))
-                .ToList();
-
             _waiterOptions = (await History.ListWaitersAsync())
                 .Select(w => new FilterChoice(w.Id, w.Label))
                 .ToList();
