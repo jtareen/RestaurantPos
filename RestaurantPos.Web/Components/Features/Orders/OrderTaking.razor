@@ -117,15 +117,39 @@ else
                      OnPicked="OnVariantPickedAsync" />
 
 <AppDialog Visible="@_voidOpen" VisibleChanged="v => { if (!v) CloseVoid(); }"
-           Title="@($"Remove {_voidTarget?.DisplayName}?")"
+           Title="@($"Cancel {_voidTarget?.DisplayName}?")"
            Subtitle="The kitchen has already started this."
-           ConfirmText="Void and tell the kitchen" Busy="@_busy" BusyText="Voiding"
+           ConfirmText="@VoidConfirmText" Busy="@_busy" BusyText="Cancelling"
            OnConfirm="ConfirmVoidAsync" OnCancel="CloseVoid">
-    @if (_voidOpen)
+    @if (_voidOpen && _voidTarget is not null)
     {
+        @* A customer cancelling one of five rotis is the common case, so the count comes first
+           and defaults to one. Taking the whole line is the top of the same stepper rather than
+           a separate action. *@
+        @if (VoidMax > 1)
+        {
+            <div class="void-qty">
+                <span class="void-qty-label">How many of @VoidMax?</span>
+                <QuantityStepper Value="@_voidQuantity" ValueChanged="q => _voidQuantity = q"
+                                 Min="1" Max="@VoidMax" Disabled="@_busy" />
+            </div>
+        }
+
         <MudText Typo="Typo.body2">
-            The line stays on the bill, struck through and not charged, and a cancellation slip
-            prints in the kitchen so the cook stops.
+            @if (_voidQuantity >= VoidMax)
+            {
+                <text>
+                    The line stays on the bill, struck through and not charged, and a cancellation
+                    slip prints in the kitchen so the cook stops.
+                </text>
+            }
+            else
+            {
+                <text>
+                    @_voidQuantity of @VoidMax comes off the bill; the rest still stands. A slip
+                    prints in the kitchen for the @_voidQuantity being cancelled.
+                </text>
+            }
         </MudText>
 
         <ReasonChips @bind-Value="_voidReason" Disabled="@_busy" />
@@ -159,6 +183,7 @@ else
     private bool _voidOpen;
     private CartLine? _voidTarget;
     private string? _voidReason;
+    private int _voidQuantity = 1;
 
     private string _userId = "";
 
@@ -506,12 +531,22 @@ else
 
     // ---- voiding a printed line ----
 
+    /// <summary>How many of this line are still chargeable, and so still cancellable.</summary>
+    private int VoidMax => _voidTarget?.BillableQuantity ?? 1;
+
+    private string VoidConfirmText =>
+        _voidQuantity >= VoidMax ? "Cancel the line" : $"Cancel {_voidQuantity}";
+
     private Task RequestVoidAsync(CartLine line)
     {
         if (_busy) return Task.CompletedTask;
 
         _voidTarget = line;
         _voidReason = null;
+
+        // One, not all. Cancelling the whole line is a deliberate trip to the top of the
+        // stepper rather than the thing that happens if someone taps straight through.
+        _voidQuantity = 1;
         _voidOpen = true;
 
         return Task.CompletedTask;
@@ -522,6 +557,7 @@ else
         _voidOpen = false;
         _voidTarget = null;
         _voidReason = null;
+        _voidQuantity = 1;
     }
 
     private async Task ConfirmVoidAsync()
@@ -532,7 +568,7 @@ else
 
         try
         {
-            var result = await OrderAdmin.VoidLineAsync(lineId, _voidReason);
+            var result = await OrderAdmin.VoidLineAsync(lineId, _voidQuantity, _voidReason);
 
             if (!result.Succeeded)
             {

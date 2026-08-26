@@ -162,6 +162,7 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
                 l.KotPrintedAtUtc,
                 l.KotBatchNo,
                 l.IsVoided,
+                l.VoidedQuantity,
                 l.VoidReason))
             .ToListAsync(ct);
     }

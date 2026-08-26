@@ -75,6 +75,7 @@
                                                    Lines="@(_expandedId == order.Id ? _lines : [])"
                                                    Disabled="@_busy"
                                                    OnToggle="ToggleAsync"
+                                                   OnOpen="Open"
                                                    OnConfirm="ConfirmAsync"
                                                    OnReady="MarkReadyAsync"
                                                    OnServed="MarkServedAsync"
@@ -223,6 +224,12 @@
             _loading = false;
         }
     }
+
+    /// <summary>
+    /// Opens the order in the POS, which is the same pad the owner would have used to take it.
+    /// Editing it anywhere else would mean a second implementation of the cart.
+    /// </summary>
+    private void Open(LiveOrderRow order) => Nav.NavigateTo($"/pos/{order.Id}");
 
     private async Task ToggleAsync(LiveOrderRow order)
     {

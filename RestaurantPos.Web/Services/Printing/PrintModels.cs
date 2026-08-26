@@ -112,4 +112,11 @@ public sealed record BillPrintLine
 
     /// <summary>Struck lines still appear on the bill, excluded from the subtotal.</summary>
     public bool IsVoided { get; init; }
+
+    /// <summary>
+    /// Units cancelled off a line that otherwise stands. Printed as a note under it, because a
+    /// customer who cancelled one of five rotis should be able to see that on the paper rather
+    /// than having to trust the arithmetic.
+    /// </summary>
+    public int VoidedQuantity { get; init; }
 }

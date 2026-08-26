@@ -220,7 +220,18 @@ public class OrderItem
 
     // --- Void. Only printed lines are voided; unprinted lines are hard-deleted. ---
 
+    /// <summary>The whole line is off the bill. Distinct from a partial cancel.</summary>
     public bool IsVoided { get; set; }
+
+    /// <summary>
+    /// How many of this line have been cancelled while the rest still stands — "make it 4 rotis
+    /// instead of 5". Always strictly less than <see cref="Quantity"/>: cancelling all of them
+    /// is <see cref="IsVoided"/> instead, so there is exactly one way to express a dead line.
+    ///
+    /// <see cref="Quantity"/> stays as ordered. It is what the kitchen was told to make and what
+    /// stock was deducted for; the customer simply is not charged for all of it.
+    /// </summary>
+    public int VoidedQuantity { get; set; }
     public DateTime? VoidedAtUtc { get; set; }
     public string? VoidedByUserId { get; set; }
     public string? VoidReason { get; set; }

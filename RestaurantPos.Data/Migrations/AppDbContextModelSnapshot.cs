@@ -1278,6 +1278,12 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("character varying(450)")
                         .HasColumnName("voided_by_user_id");
 
+                    b.Property<int>("VoidedQuantity")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("voided_quantity");
+
                     b.HasKey("Id")
                         .HasName("pk_order_item");
 
@@ -1325,7 +1331,9 @@ namespace RestaurantPos.Data.Migrations
 
                             t.HasCheckConstraint("ck_order_item_total", "total_price_paisa = unit_price_paisa * quantity");
 
-                            t.HasCheckConstraint("ck_order_item_voided_shape", "(is_voided AND voided_at_utc IS NOT NULL AND voided_by_user_id IS NOT NULL)\r\nOR (NOT is_voided AND voided_at_utc IS NULL AND voided_by_user_id IS NULL)");
+                            t.HasCheckConstraint("ck_order_item_voided_quantity", "voided_quantity >= 0 AND voided_quantity < quantity");
+
+                            t.HasCheckConstraint("ck_order_item_voided_shape", "((is_voided OR voided_quantity > 0)\r\n    AND voided_at_utc IS NOT NULL AND voided_by_user_id IS NOT NULL)\r\nOR (NOT is_voided AND voided_quantity = 0\r\n    AND voided_at_utc IS NULL AND voided_by_user_id IS NULL)");
                         });
                 });
 

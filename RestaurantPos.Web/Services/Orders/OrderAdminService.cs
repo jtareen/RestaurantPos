@@ -277,7 +277,8 @@ public sealed class OrderAdminService(
             await tx.CommitAsync(ct);
 
             return new SaveLinesOutcome(
-                OperationResult.Success, orderId, built.Lines.Count(l => l.ParentOrderItemId is null),
+                OperationResult.Success, orderId,
+                built.Lines.Count(l => l.LineType != LineType.DealComponent),
                 updated, removed);
         }
         catch (DbUpdateException ex)
@@ -291,15 +292,24 @@ public sealed class OrderAdminService(
     }
 
     /// <summary>
-    /// Voids a line the kitchen has already printed. The row stays, struck through and out of
-    /// the subtotal, and the caller must print the cancellation slip that comes back — that slip
-    /// is the difference between the software working and the food still arriving.
+    /// Cancels some or all of a line the kitchen has already printed.
     ///
-    /// Voiding a deal header voids its components with it, in the same transaction. Voiding a
-    /// single component is refused: that is not a cancellation, it is redefining the deal.
+    /// <paramref name="quantity"/> null, or equal to the line's own quantity, takes the whole
+    /// line: it stays on the bill struck through and out of the subtotal. Anything less is a
+    /// partial cancel — "make it 4 rotis instead of 5" — which leaves the line standing and
+    /// charges for what is left.
+    ///
+    /// Either way the caller must print the cancellation slip that comes back. That slip is the
+    /// difference between the software working and the food still arriving.
+    ///
+    /// The line's own <c>Quantity</c> never moves. It is what the kitchen was told to make and
+    /// what stock was deducted for; only what the customer pays changes.
+    ///
+    /// Voiding a deal header voids its components with it, in the same transaction, and only in
+    /// full — a partial deal is not a cancellation, it is redefining the deal.
     /// </summary>
     public async Task<OperationResult> VoidLineAsync(
-        int orderItemId, string? reason, CancellationToken ct = default)
+        int orderItemId, int? quantity, string? reason, CancellationToken ct = default)
     {
         var (userId, isOwner) = await currentUser.GetAsync();
 
@@ -341,19 +351,50 @@ public sealed class OrderAdminService(
                 "NotPrinted", "The kitchen hasn't seen this yet — remove it from the cart instead.");
         }
 
+        var remaining = line.Quantity - line.VoidedQuantity;
+
+        if (remaining <= 0)
+        {
+            return OperationResult.Fail("AlreadyVoided", "That line has already been cancelled.");
+        }
+
+        var take = Math.Clamp(quantity ?? remaining, 1, remaining);
         var now = DateTime.UtcNow;
 
-        Void(line, now, userId, reason);
-
-        foreach (var component in order.Items.Where(c => c.ParentOrderItemId == line.Id && !c.IsVoided))
+        // A deal is all or nothing: its components would have to be scaled to match, and half a
+        // Family Deal is a different product rather than a smaller one.
+        if (line.LineType == LineType.DealHeader && take < remaining)
         {
-            Void(component, now, userId, reason);
+            return OperationResult.Fail(
+                "PartialDeal",
+                "A deal can only be cancelled whole. Cancel it and order the items separately.");
+        }
+
+        var whole = line.VoidedQuantity + take >= line.Quantity;
+
+        if (whole)
+        {
+            Void(line, now, userId, reason);
+
+            foreach (var component in order.Items.Where(c => c.ParentOrderItemId == line.Id && !c.IsVoided))
+            {
+                Void(component, now, userId, reason);
+            }
+        }
+        else
+        {
+            // Partial: the line stands, the stamps record who and when, and IsVoided stays false
+            // so every "is this still on the order" query keeps working unchanged.
+            line.VoidedQuantity += take;
+            line.VoidedAtUtc = now;
+            line.VoidedByUserId = userId;
+            line.VoidReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
         }
 
         OrderTotals.Apply(order, OrderTotals.Subtotal(order.Items));
 
         // An order with nothing billable left should not sit at zero waiting to be paid.
-        if (order.Items.All(l => l.IsVoided) && order.Items.Count > 0)
+        if (order.Items.Count > 0 && order.SubtotalPaisa == 0)
         {
             order.Status = OrderStatus.Cancelled;
             order.CancelledAtUtc = now;
