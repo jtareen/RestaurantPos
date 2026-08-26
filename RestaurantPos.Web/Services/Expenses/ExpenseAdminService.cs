@@ -17,8 +17,14 @@ namespace RestaurantPos.Web.Services.Expenses;
 ///    the FK ever gets a chance to throw, so the Owner sees a real count.
 ///  - Renaming a category is unrestricted but rewrites history (expenses don't
 ///    snapshot the category name) — the confirmation copy for that lives in the UI.
+///
+/// Each method opens its own context from the factory. A circuit-scoped AppDbContext shared
+/// with ExpenseQueryService meant a write kicked off from a row button could overlap the
+/// table reload that was still draining, which is what produced "A second operation was
+/// started on this context instance". Load-mutate-save still happens inside one method, so
+/// change tracking works exactly as before.
 /// </summary>
-public class ExpenseAdminService(AppDbContext db, TimeProvider clock)
+public class ExpenseAdminService(IDbContextFactory<AppDbContext> factory, TimeProvider clock)
 {
     // ---- expense ----
 
@@ -28,6 +34,8 @@ public class ExpenseAdminService(AppDbContext db, TimeProvider clock)
         {
             return SaveResult.Fail("Choose a category.", nameof(CreateExpenseModel.ExpenseCategoryId));
         }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
 
         var categoryIsActive = await db.ExpenseCategories
             .Where(c => c.Id == categoryId)
@@ -68,6 +76,8 @@ public class ExpenseAdminService(AppDbContext db, TimeProvider clock)
 
     public async Task<SaveResult> UpdateExpenseAsync(EditExpenseModel model, CancellationToken ct)
     {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
         var expense = await db.Expenses.FirstOrDefaultAsync(e => e.Id == model.Id, ct);
         if (expense is null)
         {
@@ -126,6 +136,8 @@ public class ExpenseAdminService(AppDbContext db, TimeProvider clock)
     /// <summary>Quick toggle from the table row, without opening the edit dialog.</summary>
     public async Task<SaveResult> SetPaymentStatusAsync(int expenseId, ExpensePaymentStatus status, CancellationToken ct)
     {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
         var expense = await db.Expenses.FirstOrDefaultAsync(e => e.Id == expenseId, ct);
         if (expense is null)
         {
@@ -145,6 +157,8 @@ public class ExpenseAdminService(AppDbContext db, TimeProvider clock)
     /// <summary>Hard delete. No void flag, no gates beyond the confirmation dialog upstream.</summary>
     public async Task<SaveResult> DeleteExpenseAsync(int expenseId, CancellationToken ct)
     {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
         var expense = await db.Expenses.FirstOrDefaultAsync(e => e.Id == expenseId, ct);
         if (expense is null)
         {
@@ -166,6 +180,8 @@ public class ExpenseAdminService(AppDbContext db, TimeProvider clock)
         {
             return SaveResult.Fail("Enter a name.", "Name");
         }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
 
         var exists = await db.ExpenseCategories.AnyAsync(c => c.Name == name, ct);
         if (exists)
@@ -199,6 +215,8 @@ public class ExpenseAdminService(AppDbContext db, TimeProvider clock)
             return SaveResult.Fail("Enter a name.", "Name");
         }
 
+        await using var db = await factory.CreateDbContextAsync(ct);
+
         var category = await db.ExpenseCategories.FirstOrDefaultAsync(c => c.Id == id, ct);
         if (category is null)
         {
@@ -221,6 +239,8 @@ public class ExpenseAdminService(AppDbContext db, TimeProvider clock)
 
     public async Task<SaveResult> SetCategoryActiveAsync(int id, bool active, CancellationToken ct)
     {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
         var category = await db.ExpenseCategories.FirstOrDefaultAsync(c => c.Id == id, ct);
         if (category is null)
         {
@@ -241,6 +261,8 @@ public class ExpenseAdminService(AppDbContext db, TimeProvider clock)
     /// </summary>
     public async Task<SaveResult> DeleteCategoryAsync(int id, CancellationToken ct)
     {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
         var category = await db.ExpenseCategories.FirstOrDefaultAsync(c => c.Id == id, ct);
         if (category is null)
         {
