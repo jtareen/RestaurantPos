@@ -71,6 +71,15 @@
         <span class="loc-total">@Order.TotalText</span>
 
         <div class="loc-icons">
+            @* The only way back into a take-away order. A dine-in one can be reopened by tapping
+               its table on the POS, and a waiter reaches their own from my-orders — take-away has
+               neither a table to tap nor a waiter's list to sit in, so without this an owner who
+               needs to add a drink to one is stuck. *@
+            <MudIconButton Icon="@Icons.Material.Outlined.EditNote"
+                           Size="Size.Small" Color="Color.Primary" Disabled="@Disabled"
+                           title="Open this order to add or remove items"
+                           OnClick="() => OnOpen.InvokeAsync(Order)" />
+
             <MudIconButton Icon="@Icons.Material.Outlined.ReceiptLong"
                            Size="Size.Small" Disabled="@Disabled"
                            title="Print the bill for the customer to check"
@@ -135,6 +144,7 @@
     [Parameter] public bool Disabled { get; set; }
 
     [Parameter] public EventCallback<LiveOrderRow> OnToggle { get; set; }
+    [Parameter] public EventCallback<LiveOrderRow> OnOpen { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnConfirm { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnReady { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnServed { get; set; }
