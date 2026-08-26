@@ -3,6 +3,7 @@ using RestaurantPos.Data;
 using RestaurantPos.Data.Entities;
 using RestaurantPos.Data.Enums;
 using RestaurantPos.Web.Components.Common;
+using RestaurantPos.Web.Components.Common.Forms;
 using RestaurantPos.Web.Services.Common;
 
 namespace RestaurantPos.Web.Services.Orders;
@@ -246,17 +247,133 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
     }
 
     /// <summary>Days with at least one order, newest first, for the day filter.</summary>
-    public async Task<IReadOnlyList<(int Id, DateOnly Date, bool IsOpen)>> ListDaysAsync(
-        int take = 60, CancellationToken ct = default)
+    public async Task<IReadOnlyList<BusinessDayFilter.BusinessDayChoice>> SearchBusinessDaysAsync(
+        string? search = null,
+        int take = 120,
+        CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
 
-        return await db.Set<BusinessDay>().AsNoTracking()
-            .OrderByDescending(d => d.OpenedAtUtc)
-            .Take(take)
-            .Select(d => new ValueTuple<int, DateOnly, bool>(
-                d.Id, d.BusinessDate, d.Status == BusinessDayStatus.Open))
+        var query = db.Set<BusinessDay>()
+            .AsNoTracking();
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim().ToLowerInvariant();
+
+            // "24 aug" / "aug 24" / "aug 2026" / "sept" / "2026" / "fri" / "fri 21 aug"
+            var parts = term.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+            int? day = null;
+            int? month = null;
+            int? year = null;
+            DayOfWeek? dayOfWeek = null;
+
+            // A token that can't be understood as a day-of-month, month, year, or weekday name
+            // makes the whole search term unrecognized. Leaving everything null here would mean
+            // none of the .Where() calls below ever run - silently returning *everything* instead
+            // of nothing, which is worse than an empty result for a search box.
+            var unrecognized = false;
+
+            foreach (var part in parts)
+            {
+                if (int.TryParse(part, out var number))
+                {
+                    if (number >= 1 && number <= 31 && day is null)
+                        day = number;
+                    else if (number >= 1900 && number <= 2100)
+                        year = number;
+                    else
+                        unrecognized = true;
+                }
+                else
+                {
+                    var parsedMonth = TryParseMonth(part);
+                    var parsedDayOfWeek = TryParseDayOfWeek(part);
+
+                    // "sat" won't match a month and "mar" won't match a weekday, so in practice at
+                    // most one of these fires per token - but if a future locale ever makes both
+                    // resolve for the same token, treat that as ambiguous rather than guessing.
+                    if (parsedMonth is not null && parsedDayOfWeek is null)
+                        month = parsedMonth;
+                    else if (parsedDayOfWeek is not null && parsedMonth is null)
+                        dayOfWeek = parsedDayOfWeek;
+                    else
+                        unrecognized = true;
+                }
+            }
+
+            if (unrecognized)
+            {
+                return [];
+            }
+
+            // "24" -> every 24th business day.
+            if (day is not null)
+                query = query.Where(d => d.BusinessDate.Day == day.Value);
+
+            // "aug" / "august" / "sept" -> every business day in that month.
+            if (month is not null)
+                query = query.Where(d => d.BusinessDate.Month == month.Value);
+
+            // "2026" -> every business day in 2026.
+            if (year is not null)
+                query = query.Where(d => d.BusinessDate.Year == year.Value);
+
+            // "fri" / "friday" -> every business day that fell on a Friday.
+            if (dayOfWeek is not null)
+                query = query.Where(d => d.BusinessDate.DayOfWeek == dayOfWeek.Value);
+        }
+
+        return await query
+            .OrderByDescending(d => d.BusinessDate)
+            .Take(Math.Clamp(take, 20, 200))
+            .Select(d => new BusinessDayFilter.BusinessDayChoice(
+                d.Id,
+                d.BusinessDate,
+                d.Status == BusinessDayStatus.Open))
             .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Matches a month by prefix against the invariant month names, so "aug", "august", "sep",
+    /// and "sept" all resolve - not just the exact three- and full-length forms that
+    /// DateTime.TryParseExact("MMM"/"MMMM") would require.
+    /// </summary>
+    private static int? TryParseMonth(string part)
+    {
+        if (part.Length < 3) return null;
+
+        for (var m = 1; m <= 12; m++)
+        {
+            var name = System.Globalization.CultureInfo.InvariantCulture
+                .DateTimeFormat.GetMonthName(m).ToLowerInvariant();
+
+            if (name.StartsWith(part, StringComparison.Ordinal))
+                return m;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Matches a weekday by prefix against the invariant day names, so "fri", "friday", "tue",
+    /// and "tues" all resolve.
+    /// </summary>
+    private static DayOfWeek? TryParseDayOfWeek(string part)
+    {
+        if (part.Length < 3) return null;
+
+        foreach (DayOfWeek dow in Enum.GetValues<DayOfWeek>())
+        {
+            var name = System.Globalization.CultureInfo.InvariantCulture
+                .DateTimeFormat.GetDayName(dow).ToLowerInvariant();
+
+            if (name.StartsWith(part, StringComparison.Ordinal))
+                return dow;
+        }
+
+        return null;
     }
 
     private static IQueryable<CustomerOrder> Filtered(AppDbContext db, OrderHistoryFilter filter)

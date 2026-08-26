@@ -1,0 +1,251 @@
+﻿<div class="bday-filter @(IsSet ? "is-set" : null)">
+    <button type="button"
+            class="bday-trigger"
+            disabled="@Disabled"
+            @onclick="ToggleAsync">
+        <MudIcon Icon="@Icons.Material.Outlined.CalendarMonth" Size="Size.Small" />
+
+        <span>
+            @if (Selected is not null)
+            {
+                <span>Day: @Selected.Label</span>
+            }
+            else
+            {
+                <span>Business day</span>
+            }
+        </span>
+
+        @if (IsSet)
+        {
+            <span class="bday-clear" @onclick:stopPropagation="true" @onclick="ClearAsync">
+                <MudIcon Icon="@Icons.Material.Outlined.Close" Size="Size.Small" />
+            </span>
+        }
+        else
+        {
+            <MudIcon Icon="@Icons.Material.Outlined.ExpandMore" Size="Size.Small" />
+        }
+    </button>
+
+    @if (_open)
+    {
+        @* Sits under the popover in stacking order (see CSS) and covers the full viewport, so a
+           tap anywhere outside the panel closes it. The panel itself still catches its own clicks
+           first because it renders at a higher z-index, even though both are position: fixed and
+           the popover is portaled elsewhere in the DOM by MudPopoverProvider. *@
+        <div class="bday-scrim" @onclick="CloseAsync"></div>
+
+        <MudPopover Open="true"
+                    AnchorOrigin="Origin.BottomLeft"
+                    TransformOrigin="Origin.TopLeft"
+                    Class="bday-popover">
+
+            <div class="bday-panel">
+
+                <div class="bday-search">
+                    <MudTextField T="string"
+                                  Value="@_search"
+                                  ValueChanged="OnSearchChangedAsync"
+                                  Placeholder="Search business days..."
+                                  Immediate="true"
+                                  Adornment="Adornment.Start"
+                                  AdornmentIcon="@Icons.Material.Outlined.Search"
+                                  Variant="Variant.Outlined"
+                                  Margin="Margin.Dense"
+                                  Clearable="true"
+                                  AutoFocus="true" />
+                </div>
+
+                @if (_loading)
+                {
+                    <MudProgressLinear Indeterminate="true"
+                                       Color="Color.Primary"
+                                       Class="bday-loading" />
+                }
+                else if (_months.Count == 0)
+                {
+                    <div class="bday-empty">
+                        <MudIcon Icon="@Icons.Material.Outlined.EventBusy" />
+                        <span>No business days found</span>
+                    </div>
+                }
+                else
+                {
+                    <div class="bday-list">
+                        @foreach (var month in _months)
+                        {
+                            <div class="bday-month">
+
+                                <button type="button"
+                                        class="bday-month-header"
+                                        @onclick="() => ToggleMonth(month.Key)">
+                                    <span>@month.Label</span>
+
+                                    <MudIcon Icon="@(IsMonthExpanded(month.Key)
+                                                                                                                ? Icons.Material.Outlined.ExpandLess
+                                                                                                                : Icons.Material.Outlined.ExpandMore)"
+                                             Size="Size.Small" />
+                                </button>
+
+                                @if (IsMonthExpanded(month.Key))
+                                {
+                                    <div class="bday-days">
+                                        @foreach (var day in month.Days)
+                                        {
+                                            <button type="button"
+                                                    class="bday-day @(day.Id.ToString() == Value ? "selected" : null)"
+                                                    @onclick="() => SelectAsync(day)">
+
+                                                <span class="bday-date">
+                                                    @if (!string.IsNullOrWhiteSpace(_search))
+                                                    {
+                                                        @day.Date.ToString("ddd, dd MMM yyyy")
+                                                    }
+                                                    else
+                                                    {
+                                                        @day.Date.ToString("ddd, dd MMM")
+                                                    }
+                                                </span>
+
+                                                @if (day.IsOpen)
+                                                {
+                                                    <span class="bday-status">Open</span>
+                                                }
+                                            </button>
+                                        }
+                                    </div>
+                                }
+
+                            </div>
+                        }
+                    </div>
+                }
+
+            </div>
+
+        </MudPopover>
+    }
+</div>
+
+@code {
+    [Parameter] public string Value { get; set; } = "";
+    [Parameter] public EventCallback<string> ValueChanged { get; set; }
+
+    [Parameter]
+    public Func<string, Task<IReadOnlyList<BusinessDayChoice>>> SearchAsync { get; set; } = default!;
+
+    [Parameter] public bool Disabled { get; set; }
+
+    private bool _open;
+    private bool _loading;
+    private string _search = "";
+
+    private IReadOnlyList<BusinessDayChoice> _days = [];
+    private List<BusinessDayMonth> _months = [];
+
+    private HashSet<string> _expandedMonths = [];
+
+    private bool IsSet => !string.IsNullOrEmpty(Value);
+
+    private BusinessDayChoice? Selected =>
+        _days.FirstOrDefault(x => x.Id.ToString() == Value);
+
+    private async Task ToggleAsync()
+    {
+        if (Disabled)
+            return;
+
+        _open = !_open;
+
+        if (_open && _days.Count == 0)
+            await ReloadAsync();
+    }
+
+    /// <summary>Closes the panel without changing the selection - what a tap outside means.</summary>
+    private void CloseAsync() => _open = false;
+
+    private async Task OnSearchChangedAsync(string value)
+    {
+        _search = value ?? "";
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        _loading = true;
+
+        try
+        {
+            _days = await SearchAsync(_search);
+
+            BuildMonths();
+
+            // Always open the newest month when there is no search.
+            if (string.IsNullOrWhiteSpace(_search) && _months.Count > 0)
+            {
+                _expandedMonths.Clear();
+                _expandedMonths.Add(_months[0].Key);
+            }
+            else
+            {
+                // Search results should all be visible.
+                _expandedMonths = _months
+                    .Select(x => x.Key)
+                    .ToHashSet();
+            }
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void BuildMonths()
+    {
+        _months = _days
+            .GroupBy(x => new { x.Date.Year, x.Date.Month })
+            .OrderByDescending(x => x.Key.Year)
+            .ThenByDescending(x => x.Key.Month)
+            .Select(g => new BusinessDayMonth(
+                $"{new DateTime(g.Key.Year, g.Key.Month, 1):MMMM yyyy}",
+                $"{g.Key.Year:D4}-{g.Key.Month:D2}",
+                g.OrderByDescending(x => x.Date).ToList()))
+            .ToList();
+    }
+
+    private bool IsMonthExpanded(string key) =>
+        _expandedMonths.Contains(key);
+
+    private void ToggleMonth(string key)
+    {
+        if (!_expandedMonths.Add(key))
+            _expandedMonths.Remove(key);
+    }
+
+    private async Task SelectAsync(BusinessDayChoice day)
+    {
+        await ValueChanged.InvokeAsync(day.Id.ToString());
+        _open = false;
+    }
+
+    private async Task ClearAsync()
+    {
+        await ValueChanged.InvokeAsync("");
+        _open = false;
+    }
+
+    public sealed record BusinessDayChoice(
+        int Id,
+        DateOnly Date,
+        bool IsOpen)
+    {
+        public string Label =>
+            $"{Date:dd MMM yyyy}";
+    }
+
+    private sealed record BusinessDayMonth(
+        string Label,
+        string Key,
+        IReadOnlyList<BusinessDayChoice> Days);
+}

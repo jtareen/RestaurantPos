@@ -1,0 +1,193 @@
+/* Mirrors .fsel exactly: same pill dimensions, border, and state colors, so the two filters in
+   the toolbar read as one family instead of two different controls bolted together. */
+.bday-filter {
+    position: relative;
+    display: inline-flex;
+}
+
+.bday-trigger {
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding-inline: 10px;
+    border: 1px solid var(--hairline);
+    border-radius: var(--mud-default-borderradius);
+    background: var(--surface);
+    color: var(--muted);
+    cursor: pointer;
+    font: inherit;
+    font-size: .78rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+    .bday-trigger:hover {
+        border-color: #C9D0D8;
+    }
+
+    .bday-trigger:focus-visible {
+        outline: none;
+        border-color: var(--brand-500);
+        box-shadow: 0 0 0 2px var(--brand-100, rgba(0, 92, 219, 0.15));
+    }
+
+    .bday-trigger:disabled {
+        opacity: .55;
+        cursor: default;
+    }
+
+/* Active filter is visible from across the page, same as .fsel.is-set. */
+.bday-filter.is-set .bday-trigger {
+    border-color: var(--brand-500);
+    background: var(--brand-50);
+    color: var(--brand-600);
+}
+
+.bday-trigger .mud-icon-root {
+    font-size: 1.125rem;
+    color: inherit;
+}
+
+.bday-clear {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    margin-inline-end: -4px;
+    margin-inline-start: 2px;
+    border-radius: 999px;
+    color: var(--brand-600);
+}
+
+    .bday-clear:hover {
+        background: var(--brand-100);
+    }
+
+    .bday-clear .mud-icon-root {
+        font-size: .875rem;
+    }
+
+/* Deliberately a low value, not a guess at MudPopoverProvider's own z-index. The popover is
+   rendered inside MudPopoverProvider's stacking context, which already commits to whatever
+   z-index MudBlazor's theme uses for popovers - a class on the popover itself can't out-rank
+   that ancestor, so trying to number-match it (the previous 1499/1500 pair) put the scrim
+   ABOVE the real panel instead of below it, and silently ate every tap meant for a day row or
+   the search box. Staying low here just needs to clear ordinary page content, which it does. */
+.bday-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    background: transparent;
+}
+
+/* Same radius token and shadow recipe as every other dropdown panel in the app (--dropdown-*,
+   declared in app.css), so the panel reads as part of the same design language as the pill
+   that opens it rather than a heavier, unrelated MudBlazor default. */
+.bday-panel {
+    width: 330px;
+    max-height: 520px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--surface);
+    border: var(--dropdown-border);
+    border-radius: var(--dropdown-radius);
+    box-shadow: var(--dropdown-shadow);
+}
+
+.bday-search {
+    padding: 12px;
+    border-bottom: 1px solid var(--hairline);
+}
+
+.bday-loading {
+    flex: 0 0 auto;
+}
+
+.bday-list {
+    overflow-y: auto;
+    padding: 4px 0 8px;
+}
+
+.bday-month-header {
+    width: 100%;
+    height: 38px;
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border: 0;
+    background: transparent;
+    color: var(--mud-palette-text-primary);
+    font-size: .78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    cursor: pointer;
+}
+
+    .bday-month-header:hover {
+        background: var(--mud-palette-action-default-hover);
+    }
+
+.bday-days {
+    padding-bottom: 5px;
+}
+
+.bday-day {
+    width: 100%;
+    min-height: 40px;
+    padding: 6px 14px 6px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border: 0;
+    background: transparent;
+    color: var(--mud-palette-text-primary);
+    cursor: pointer;
+    text-align: left;
+    font: inherit;
+}
+
+    .bday-day:hover {
+        background: var(--mud-palette-action-default-hover);
+    }
+
+    .bday-day.selected {
+        background: var(--brand-50);
+        color: var(--brand-600);
+        font-weight: 600;
+    }
+
+.bday-date {
+    font-size: .88rem;
+}
+
+.bday-status {
+    font-size: .72rem;
+    opacity: .65;
+}
+
+.bday-empty {
+    min-height: 120px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: var(--muted);
+    font-size: .85rem;
+}
+
+/* Touch targets, matching the floor app.css already gives every MudButton and .fsel. */
+@media (pointer: coarse) {
+    .bday-trigger {
+        min-height: 48px;
+    }
+
+    .bday-clear {
+        width: 32px;
+        height: 32px;
+    }
+}
