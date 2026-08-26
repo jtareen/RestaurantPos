@@ -129,6 +129,9 @@ public sealed class OrderPrintService(
             .OrderBy(l => l.LineNo)
             .ToList();
 
+        // A partial cancel leaves IsVoided false, so nothing downstream may filter on it here.
+        // The ids the caller passed are the whole instruction.
+
         // A voided deal header contributes nothing the kitchen can cook, but its components do,
         // so pull those in when only the header was named.
         var headerIds = order.Items
@@ -211,7 +214,8 @@ public sealed class OrderPrintService(
                 LineTotalPaisa = l.TotalPricePaisa,
                 IsDealHeader = l.LineType == LineType.DealHeader,
                 IsDealComponent = l.LineType == LineType.DealComponent,
-                IsVoided = l.IsVoided
+                IsVoided = l.IsVoided,
+                VoidedQuantity = l.VoidedQuantity
             })
             .ToList();
 
@@ -311,7 +315,13 @@ public sealed class OrderPrintService(
                 .Where(l => l.LineType != LineType.DealHeader)
                 .Select(l => new KotPrintLine
                 {
-                    Quantity = l.Quantity,
+                    // On a cancellation slip this has to be what is being *taken off*, not what
+                    // the line holds. A partial cancel says "one fewer roti"; a whole-line void
+                    // and an order-level cancel both say the full quantity, which is what these
+                    // two fallbacks give.
+                    Quantity = isCancellation && !l.IsVoided && l.VoidedQuantity > 0
+                        ? l.VoidedQuantity
+                        : l.Quantity,
                     Name = l.ItemNameSnapshot ?? "",
                     NameUr = l.ItemNameUrSnapshot,
                     VariantName = l.VariantNameSnapshot,

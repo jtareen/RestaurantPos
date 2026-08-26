@@ -313,10 +313,20 @@ public class OrderItemConfig : IEntityTypeConfiguration<OrderItem>
                 OR line_type <> 'item'
                 """);
 
-            // void_reason is deliberately optional.
+            // The stamps go with *any* cancellation, whole or partial — a partial one leaves
+            // is_voided false, so keying the shape on that flag alone would forbid it.
+            // void_reason stays deliberately optional.
             t.HasCheckConstraint("ck_order_item_voided_shape", """
-                (is_voided AND voided_at_utc IS NOT NULL AND voided_by_user_id IS NOT NULL)
-                OR (NOT is_voided AND voided_at_utc IS NULL AND voided_by_user_id IS NULL)
+                ((is_voided OR voided_quantity > 0)
+                    AND voided_at_utc IS NOT NULL AND voided_by_user_id IS NOT NULL)
+                OR (NOT is_voided AND voided_quantity = 0
+                    AND voided_at_utc IS NULL AND voided_by_user_id IS NULL)
+                """);
+
+            // Strictly less than quantity. Cancelling every unit is is_voided, so the two can
+            // never disagree about whether a line is dead.
+            t.HasCheckConstraint("ck_order_item_voided_quantity", """
+                voided_quantity >= 0 AND voided_quantity < quantity
                 """);
 
             t.HasCheckConstraint("ck_order_item_kot_batch", """
@@ -346,6 +356,10 @@ public class OrderItemConfig : IEntityTypeConfiguration<OrderItem>
         b.Property(x => x.VoidReason).HasMaxLength(200);
         b.Property(x => x.VoidedByUserId).HasMaxLength(450);
         b.Property(x => x.IsVoided).IsRequired().HasDefaultValue(false);
+
+        // Defaulted at the database too, so the migration fills existing rows without a script.
+        b.Property(x => x.VoidedQuantity).IsRequired().HasDefaultValue(0);
+
         b.Property(x => x.CreatedAtUtc).IsRequired();
 
         // --- Indexes ---

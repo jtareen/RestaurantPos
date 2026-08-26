@@ -122,3 +122,18 @@
         display: none;
     }
 }
+
+/* Cancel dialog: the count sits above the explanation, since it changes what the explanation
+   says. */
+.void-qty {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.875rem;
+}
+
+.void-qty-label {
+    font-size: 0.875rem;
+    font-weight: 600;
+}

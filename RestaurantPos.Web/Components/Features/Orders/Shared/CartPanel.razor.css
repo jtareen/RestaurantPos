@@ -192,6 +192,11 @@
     color: var(--mud-palette-text-secondary);
 }
 
+.cart-cancelled {
+    font-weight: 600;
+    color: #B54708;
+}
+
 .cart-qty-fixed {
     display: inline-grid;
     place-items: center;

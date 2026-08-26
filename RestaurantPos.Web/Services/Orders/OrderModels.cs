@@ -59,8 +59,17 @@ public sealed record OrderLineRow(
     DateTime? KotPrintedAtUtc,
     int? KotBatchNo,
     bool IsVoided,
+    int VoidedQuantity,
     string? VoidReason)
 {
+    /// <summary>How many are still being charged for. Zero on a fully voided line.</summary>
+    public int BillableQuantity => IsVoided ? 0 : Quantity - VoidedQuantity;
+
+    /// <summary>Some but not all of this line was cancelled after the kitchen had it.</summary>
+    public bool IsPartlyVoided => !IsVoided && VoidedQuantity > 0;
+
+    public int BillablePaisa => UnitPricePaisa * BillableQuantity;
+
     /// <summary>
     /// The dividing line for everything: a line the kitchen has seen can only be voided, one it
     /// has not can be edited or deleted outright.
@@ -70,7 +79,7 @@ public sealed record OrderLineRow(
     /// <summary>Components are indented and unpriced; the bundle price sits on the header.</summary>
     public bool IsComponent => LineType == LineType.DealComponent;
 
-    public string PriceText => IsComponent ? "" : Money.Format(TotalPricePaisa);
+    public string PriceText => IsComponent ? "" : Money.Format(BillablePaisa);
 }
 
 /// <summary>An order with its lines and its money. What the bill dialog and the cart both read.</summary>
@@ -189,12 +198,21 @@ public sealed class CartLine
     public int Quantity { get; set; } = 1;
     public string? Notes { get; set; }
 
+    /// <summary>
+    /// Cancelled units on a line the kitchen already has. Only ever non-zero on a printed line,
+    /// because an unprinted one is edited or deleted outright rather than voided.
+    /// </summary>
+    public int VoidedQuantity { get; init; }
+
     public bool IsPrinted { get; init; }
 
     /// <summary>Components of a saved deal, for display only. Never edited directly.</summary>
     public IReadOnlyList<string> ComponentLabels { get; init; } = [];
 
-    public int LineTotalPaisa => UnitPricePaisa * Quantity;
+    /// <summary>What is still on the order after any partial cancel.</summary>
+    public int BillableQuantity => Quantity - VoidedQuantity;
+
+    public int LineTotalPaisa => UnitPricePaisa * BillableQuantity;
 
     /// <summary>Identity for merging repeat taps and for diffing against what is saved.</summary>
     public string Key => Kind == CartLineKind.Deal ? $"d{DealId}" : $"v{VariantId}";

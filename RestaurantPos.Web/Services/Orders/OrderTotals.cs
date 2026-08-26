@@ -107,7 +107,15 @@ public static class OrderTotals
     public static int Subtotal(IEnumerable<OrderItem> lines) =>
         lines
             .Where(l => l.LineType != LineType.DealComponent && !l.IsVoided)
-            .Sum(l => l.TotalPricePaisa);
+            .Sum(Billable);
+
+    /// <summary>
+    /// What a line actually charges for. <c>TotalPricePaisa</c> stays as ordered — it is the
+    /// ledger's record of what was sent to the kitchen — so the cancelled units come off here
+    /// rather than by rewriting the row.
+    /// </summary>
+    public static int Billable(OrderItem line) =>
+        line.IsVoided ? 0 : line.UnitPricePaisa * (line.Quantity - line.VoidedQuantity);
 
     private static int Charge(ChargeType type, decimal? rate, int amountPaisa, int basePaisa) =>
         type switch

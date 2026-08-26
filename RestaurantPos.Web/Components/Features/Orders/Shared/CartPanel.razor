@@ -102,6 +102,11 @@
                                 <span class="cart-locked-note">
                                     <MudIcon Icon="@Icons.Material.Outlined.LocalFireDepartment" Size="Size.Small" />
                                     In the kitchen
+
+                                    @if (line.VoidedQuantity > 0)
+                                    {
+                                        <span class="cart-cancelled">· @line.VoidedQuantity cancelled</span>
+                                    }
                                 </span>
                             }
                         </div>
@@ -109,7 +114,9 @@
                         <div class="cart-qty">
                             @if (line.IsPrinted)
                             {
-                                <span class="cart-qty-fixed">@line.Quantity</span>
+                                @* The billable count, not the ordered one. The kitchen made five;
+                                   the bill says four, and the cart has to agree with the bill. *@
+                                <span class="cart-qty-fixed">@line.BillableQuantity</span>
                             }
                             else
                             {
@@ -129,7 +136,7 @@
                                     <MudIconButton Icon="@Icons.Material.Outlined.RemoveCircleOutline"
                                                    Size="Size.Small" Color="Color.Error"
                                                    Disabled="@Disabled"
-                                                   title="Void this — the kitchen gets a cancellation slip"
+                                                   title="Cancel some or all of this — the kitchen gets a slip"
                                                    OnClick="() => OnVoidLine.InvokeAsync(line)" />
                                 }
                             }

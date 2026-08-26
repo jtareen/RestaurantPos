@@ -239,11 +239,14 @@ public static class BillDocumentBuilder
         // Deal components are zero-priced by design — the bundle price sits on the header.
         var amount = line.IsDealComponent ? "" : PrintMoney.Amount(line.LineTotalPaisa);
 
+        // What is charged for, which is not what the kitchen made if some were cancelled.
+        var billable = line.Quantity - line.VoidedQuantity;
+
         if (language.UrduFirst && urdu is not null)
         {
             // The quantity rides with the amount on the Latin side, so nothing numeric has to
             // survive a bidi run inside the shaped Urdu text.
-            var value = line.IsDealComponent ? $"{line.Quantity} x" : $"{line.Quantity} x {amount}";
+            var value = line.IsDealComponent ? $"{billable} x" : $"{billable} x {amount}";
 
             document.UrduCols(urdu, value);
 
@@ -254,12 +257,19 @@ public static class BillDocumentBuilder
         }
         else
         {
-            document.Cols($"{line.Quantity} x {english}", amount, indent: indent);
+            document.Cols($"{billable} x {english}", amount, indent: indent);
 
             if (language.ShowSecondary)
             {
                 document.Urdu(urdu);
             }
+        }
+
+        // Said out loud rather than left to the arithmetic. A customer who cancelled one of five
+        // rotis should be able to see that on the paper instead of having to trust the total.
+        if (line.VoidedQuantity > 0)
+        {
+            document.Cols($"({line.VoidedQuantity} cancelled)", "", indent: indent + 2);
         }
     }
 

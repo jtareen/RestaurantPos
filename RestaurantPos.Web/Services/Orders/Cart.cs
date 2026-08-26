@@ -134,6 +134,7 @@ public sealed class Cart
                 VariantName = l.VariantName,
                 UnitPricePaisa = l.UnitPricePaisa,
                 Quantity = l.Quantity,
+                VoidedQuantity = l.VoidedQuantity,
                 Notes = l.Notes,
                 IsPrinted = l.IsPrinted,
                 ComponentLabels = components.GetValueOrDefault(l.Id, [])
