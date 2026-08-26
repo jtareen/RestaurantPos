@@ -84,7 +84,12 @@ public sealed class ReceiptPrinter : IReceiptPrinter
         for (var copy = 0; copy < Math.Max(config.Copies, 1); copy++)
         {
             var result = await transport.SendAsync(job, config, ct);
-            if (!result.Succeeded) return result;
+
+            if (!result.Succeeded)
+            {
+                await SaveToDiskAsync(job, config, ct);
+                return result;
+            }
         }
 
         return PrintResult.Ok();
@@ -108,6 +113,38 @@ public sealed class ReceiptPrinter : IReceiptPrinter
             .Rule('=');
 
         return PrintAsync(document, ct);
+    }
+
+    /// <summary>
+    /// The printer is dead, the order is not. Writing the job to disk means the evening is
+    /// recoverable — the bytes can be replayed at a working printer, and the text file can be
+    /// read off the screen in the meantime.
+    ///
+    /// Deliberately does not change what the caller is told: the ticket did not print, and the
+    /// person at the counter needs to know that.
+    /// </summary>
+    private async Task SaveToDiskAsync(PrintJob job, PrinterConfig config, CancellationToken ct)
+    {
+        if (config.Connection == PrinterConnection.File) return;
+
+        if (!_transports.TryGetValue(PrinterConnection.File, out var file)) return;
+
+        try
+        {
+            var saved = await file.SendAsync(job, StoredPrinterConfigProvider.PreviewPrinter, ct);
+
+            if (saved.Succeeded)
+            {
+                _logger.LogWarning(
+                    "{Printer} failed; {Description} was written to disk instead",
+                    config.Name, job.Document.Description);
+            }
+        }
+        catch (Exception ex)
+        {
+            // A fallback that throws would turn one failed ticket into a failed request.
+            _logger.LogError(ex, "Couldn't save {Description} to disk either", job.Document.Description);
+        }
     }
 
     private void SavePreview(PrintDocument document, PrinterConfig config)

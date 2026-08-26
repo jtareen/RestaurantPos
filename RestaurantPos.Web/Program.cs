@@ -19,6 +19,7 @@ using RestaurantPos.Web.Services.Media;
 using RestaurantPos.Web.Services.Menu;
 using RestaurantPos.Web.Services.Orders;
 using RestaurantPos.Web.Services.Printing;
+using RestaurantPos.Web.Services.Printing.Discovery;
 using RestaurantPos.Web.Services.Printing.Transports;
 using RestaurantPos.Web.Services.Settings;
 using RestaurantPos.Web.Services.Tables;
@@ -94,10 +95,14 @@ builder.Services.AddScoped<OrderPrintService>();
 
 
 // Printing Module
+//
+// appsettings is no longer the live source: it seeds the settings table on first run and keeps
+// Fonts and Preview, which are deployment settings rather than anything the owner picks.
 builder.Services.Configure<PrintingOptions>(
     builder.Configuration.GetSection(PrintingOptions.SectionName));
 
-builder.Services.AddSingleton<IPrinterConfigProvider, OptionsPrinterConfigProvider>();
+builder.Services.AddSingleton<PrintingSettingsStore>();
+builder.Services.AddSingleton<IPrinterConfigProvider, StoredPrinterConfigProvider>();
 builder.Services.AddSingleton<IPrintRasterizer, SkiaPrintRasterizer>();
 builder.Services.AddSingleton<EscPosRenderer>();
 builder.Services.AddSingleton<PrintPreviewRenderer>();
@@ -111,6 +116,11 @@ if (OperatingSystem.IsWindows())
 }
 
 builder.Services.AddSingleton<IReceiptPrinter, ReceiptPrinter>();
+
+// Printer setup page. Discovery holds no state worth scoping; the setup service is per-circuit
+// because it is only ever used by one open settings page.
+builder.Services.AddSingleton<IPrinterDiscovery, PrinterDiscovery>();
+builder.Services.AddScoped<PrinterSetupService>();
 
 builder.Services.AddAuthentication(options =>
 {
@@ -166,6 +176,20 @@ using (var scope = app.Services.CreateScope())
     // Roles, owner account, restaurant settings, first business day.
     // Idempotent: a no-op once these exist.
     await DatabaseSeeder.SeedAsync(scope.ServiceProvider);
+}
+
+// Printing settings into memory, after the migration that creates the table. Every ticket reads
+// this cache, so it is loaded once here rather than hit the database on the print path.
+try
+{
+    await app.Services.GetRequiredService<PrintingSettingsStore>().ReloadAsync();
+}
+catch (Exception ex)
+{
+    // Most likely the migration has not been run yet on this box. appsettings still applies, so
+    // the app prints — it just cannot save changes from the settings page until the table exists.
+    app.Services.GetRequiredService<ILogger<Program>>()
+        .LogError(ex, "Couldn't load printing settings; falling back to appsettings");
 }
 
 // Startup work, not middleware: create the media folders before anything can upload into them.

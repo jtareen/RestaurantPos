@@ -1337,6 +1337,28 @@ namespace RestaurantPos.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("RestaurantPos.Data.Entities.PrintingSettingsRecord", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("key");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("payload");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.HasKey("Key")
+                        .HasName("pk_printing_settings");
+
+                    b.ToTable("printing_settings", (string)null);
+                });
+
             modelBuilder.Entity("RestaurantPos.Data.Entities.RecipeLine", b =>
                 {
                     b.Property<int>("Id")

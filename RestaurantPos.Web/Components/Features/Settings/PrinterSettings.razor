@@ -1,0 +1,430 @@
+﻿@page "/settings/printers"
+@using RestaurantPos.Web.Services.Printing
+@using RestaurantPos.Web.Services.Printing.Discovery
+@inject PrinterSetupService Setup
+@inject IReceiptPrinter Printer
+@inject ISnackbar Snackbar
+
+@* Blazor Server with per-page render modes only. Drop this line if interactivity is global. *@
+@rendermode InteractiveServer
+
+<PageTitle>Printers</PageTitle>
+
+<MudStack Spacing="4" Class="pa-4">
+
+    <MudStack Row AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween">
+        <div>
+            <MudText Typo="Typo.h5">Printers</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                Choose which printer gets kitchen tickets and which prints bills.
+            </MudText>
+        </div>
+
+        <MudButton StartIcon="@Icons.Material.Filled.Refresh"
+                   Variant="Variant.Outlined"
+                   Disabled="@_scanning"
+                   OnClick="@(() => RefreshAsync(scanNetwork: true))">
+            Scan again
+        </MudButton>
+    </MudStack>
+
+    @if (_scanning)
+    {
+        <MudProgressLinear Indeterminate Color="Color.Primary" />
+        <MudText Typo="Typo.caption">Checking Windows printers and sweeping the network…</MudText>
+    }
+
+    <!-- ---------------------------------------------------------------- devices -->
+
+    <MudPaper Class="pa-4" Outlined>
+        <MudText Typo="Typo.subtitle1" Class="mb-2">Found on this PC and network</MudText>
+
+        <MudTable Items="@_choices" Dense Hover Elevation="0" Breakpoint="Breakpoint.Sm">
+            <HeaderContent>
+                <MudTh>Printer</MudTh>
+                <MudTh>Connection</MudTh>
+                <MudTh>Where</MudTh>
+                <MudTh>Status</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Printer">
+                    <MudText>@context.Name</MudText>
+                    @if (RoleLabel(context.Id) is { Length: > 0 } role)
+                    {
+                        <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Text">
+                            @role
+                        </MudChip>
+                    }
+                </MudTd>
+                <MudTd DataLabel="Connection">@ConnectionLabel(context)</MudTd>
+                <MudTd DataLabel="Where">
+                    <MudText Typo="Typo.body2">@context.Where</MudText>
+                    @if (context.MacAddress is { Length: > 0 })
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary">@context.MacAddress</MudText>
+                    }
+                </MudTd>
+                <MudTd DataLabel="Status">
+                    @if (context.IsPreview)
+                    {
+                        <MudChip T="string" Size="Size.Small" Variant="Variant.Text">Always available</MudChip>
+                    }
+                    else if (!context.Online)
+                    {
+                        <MudChip T="string" Size="Size.Small" Color="Color.Warning">Not found</MudChip>
+                    }
+                    else if (context.LooksVirtual)
+                    {
+                        <MudChip T="string" Size="Size.Small" Color="Color.Default">Not a real printer</MudChip>
+                    }
+                    else
+                    {
+                        <MudChip T="string" Size="Size.Small" Color="Color.Success">Ready</MudChip>
+                    }
+                </MudTd>
+            </RowTemplate>
+        </MudTable>
+
+        <MudDivider Class="my-3" />
+
+        <MudStack Row AlignItems="AlignItems.Center" Spacing="2">
+            <MudTextField @bind-Value="_manualHost"
+                          Label="Add a network printer by IP"
+                          Placeholder="192.168.1.50"
+                          Variant="Variant.Outlined"
+                          Margin="Margin.Dense"
+                          Immediate />
+            <MudNumericField @bind-Value="_manualPort"
+                             Label="Port"
+                             Variant="Variant.Outlined"
+                             Margin="Margin.Dense"
+                             Style="max-width: 8rem;" />
+            <MudButton Variant="Variant.Text"
+                       Disabled="@(_adding || string.IsNullOrWhiteSpace(_manualHost))"
+                       OnClick="AddByAddressAsync">
+                Add
+            </MudButton>
+        </MudStack>
+        <MudText Typo="Typo.caption" Class="mud-text-secondary">
+            Only needed if the scan missed it — a printer on another subnet, or one behind a firewall.
+        </MudText>
+    </MudPaper>
+
+    <!-- ------------------------------------------------------------------ roles -->
+
+    <MudPaper Class="pa-4" Outlined>
+        <MudText Typo="Typo.subtitle1" Class="mb-3">What prints where</MudText>
+
+        <MudGrid Spacing="3">
+            <MudItem xs="12" md="6">
+                <MudSelect T="string"
+                           Label="Kitchen tickets"
+                           Value="@_form.KotPrinterId"
+                           ValueChanged="@(id => OnRoleChanged(PrintRole.Kot, id))"
+                           ToStringFunc="@NameOf"
+                           Variant="Variant.Outlined"
+                           Dense>
+                    @foreach (var choice in _choices)
+                    {
+                        <MudSelectItem T="string" Value="@choice.Id">@Option(choice)</MudSelectItem>
+                    }
+                </MudSelect>
+
+                <MudButton Class="mt-2"
+                           StartIcon="@Icons.Material.Filled.Print"
+                           Variant="Variant.Text"
+                           Disabled="@_busy"
+                           OnClick="@(() => TestAsync(PrintRole.Kot))">
+                    Save and print a test ticket
+                </MudButton>
+            </MudItem>
+
+            <MudItem xs="12" md="6">
+                <MudSelect T="string"
+                           Label="Bills"
+                           Value="@_form.BillPrinterId"
+                           ValueChanged="@(id => OnRoleChanged(PrintRole.Bill, id))"
+                           ToStringFunc="@NameOf"
+                           Variant="Variant.Outlined"
+                           Dense>
+                    @foreach (var choice in _choices)
+                    {
+                        <MudSelectItem T="string" Value="@choice.Id">@Option(choice)</MudSelectItem>
+                    }
+                </MudSelect>
+
+                <MudButton Class="mt-2"
+                           StartIcon="@Icons.Material.Filled.Print"
+                           Variant="Variant.Text"
+                           Disabled="@_busy"
+                           OnClick="@(() => TestAsync(PrintRole.Bill))">
+                    Save and print a test bill
+                </MudButton>
+            </MudItem>
+        </MudGrid>
+
+        @if (Offline(_form.KotPrinterId) || Offline(_form.BillPrinterId))
+        {
+            <MudAlert Severity="Severity.Warning" Dense Class="mt-3">
+                One of the printers above was not found in the last scan. Tickets for it will be saved
+                to disk until it is back.
+            </MudAlert>
+        }
+
+        <MudText Typo="Typo.caption" Class="mud-text-secondary mt-2">
+            The test print puts the role on the paper, so pressing both buttons tells you which
+            machine is which when two printers are the same model.
+        </MudText>
+    </MudPaper>
+
+    <!-- -------------------------------------------------------------- languages -->
+
+    <MudPaper Class="pa-4" Outlined>
+        <MudText Typo="Typo.subtitle1">Language</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+            Sets which language leads on item names. Labels and totals stay in English, and an item
+            with no Urdu name always prints in English.
+        </MudText>
+
+        <MudGrid Spacing="3">
+            <MudItem xs="12" md="6">
+                <MudSelect T="PrintLanguage" Label="Kitchen tickets"
+                           @bind-Value="_form.KotLanguage" Variant="Variant.Outlined" Dense>
+                    <MudSelectItem T="PrintLanguage" Value="PrintLanguage.Urdu">Urdu first</MudSelectItem>
+                    <MudSelectItem T="PrintLanguage" Value="PrintLanguage.English">English first</MudSelectItem>
+                </MudSelect>
+
+                <MudSwitch T="bool" @bind-Value="_form.KotShowSecondaryLanguage"
+                           Color="Color.Primary" Class="mt-2">
+                    Print the other language underneath
+                </MudSwitch>
+            </MudItem>
+
+            <MudItem xs="12" md="6">
+                <MudSelect T="PrintLanguage" Label="Bills"
+                           @bind-Value="_form.BillLanguage" Variant="Variant.Outlined" Dense>
+                    <MudSelectItem T="PrintLanguage" Value="PrintLanguage.Urdu">Urdu first</MudSelectItem>
+                    <MudSelectItem T="PrintLanguage" Value="PrintLanguage.English">English first</MudSelectItem>
+                </MudSelect>
+
+                <MudSwitch T="bool" @bind-Value="_form.BillShowSecondaryLanguage"
+                           Color="Color.Primary" Class="mt-2">
+                    Print the other language underneath
+                </MudSwitch>
+            </MudItem>
+        </MudGrid>
+    </MudPaper>
+
+    <!-- ------------------------------------------------------------------ paper -->
+    @if (Assigned().Any())
+    {
+        <MudExpansionPanels Elevation="0" Outlined>
+            <MudExpansionPanel Text="Paper and cutting">
+                @foreach (var config in Assigned())
+                {
+                    <MudText Typo="Typo.subtitle2" Class="mt-2">@config.Name</MudText>
+
+                    <MudGrid Spacing="2" Class="mb-3">
+                        <MudItem xs="6" md="3">
+                            <MudNumericField T="int" Label="Paper width (dots)"
+                                             @bind-Value="config.PaperWidthDots"
+                                             Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </MudItem>
+                        <MudItem xs="6" md="3">
+                            <MudNumericField T="int" Label="Characters per line"
+                                             @bind-Value="config.CharactersPerLine"
+                                             Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </MudItem>
+                        <MudItem xs="6" md="2">
+                            <MudNumericField T="int" Label="Copies" Min="1" Max="5"
+                                             @bind-Value="config.Copies"
+                                             Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </MudItem>
+                        <MudItem xs="6" md="2">
+                            <MudNumericField T="int" Label="Feed before cut" Min="0" Max="10"
+                                             @bind-Value="config.FeedLinesBeforeCut"
+                                             Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </MudItem>
+                        <MudItem xs="12" md="2">
+                            <MudSwitch T="bool" @bind-Value="config.Cut" Color="Color.Primary">Cut</MudSwitch>
+                            <MudSwitch T="bool" @bind-Value="config.OpenDrawer" Color="Color.Primary">
+                                Kick drawer
+                            </MudSwitch>
+                        </MudItem>
+                    </MudGrid>
+                }
+
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                    576 dots and 48 characters suits an 80 mm roll. If the right margin looks wide on a
+                    test print, try 640 and 53. The two numbers have to move together.
+                </MudText>
+            </MudExpansionPanel>
+        </MudExpansionPanels>
+    }
+
+    <MudStack Row Justify="Justify.FlexEnd">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary"
+                   Disabled="@_busy" OnClick="SaveAsync">
+            Save changes
+        </MudButton>
+    </MudStack>
+
+</MudStack>
+
+@code {
+    private PrinterSetupForm _form = new();
+    private IReadOnlyList<PrinterChoice> _choices = [];
+
+    private PrinterConfig? _kot;
+    private PrinterConfig? _bill;
+
+    private string _manualHost = "";
+    private int _manualPort = 9100;
+
+    private bool _scanning;
+    private bool _adding;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _form = Setup.Form();
+
+        // The Windows queues come back instantly; the network sweep takes a couple of seconds, so
+        // paint the page with what is already known and let the scan fill it in.
+        _choices = await Setup.ChoicesAsync(scanNetwork: false);
+        Rebind();
+
+        await RefreshAsync(scanNetwork: true);
+    }
+
+    private async Task RefreshAsync(bool scanNetwork)
+    {
+        _scanning = true;
+        StateHasChanged();
+
+        try
+        {
+            _choices = await Setup.ChoicesAsync(scanNetwork);
+            Rebind();
+        }
+        finally
+        {
+            _scanning = false;
+        }
+    }
+
+    private async Task AddByAddressAsync()
+    {
+        _adding = true;
+
+        try
+        {
+            var found = await Setup.AddByAddressAsync(_manualHost, _manualPort);
+
+            if (found is null)
+            {
+                Snackbar.Add($"Nothing answered at {_manualHost}:{_manualPort}.", Severity.Warning);
+                return;
+            }
+
+            _choices = _choices.Where(c => c.Id != found.Id).Prepend(found).ToList();
+            _manualHost = "";
+
+            Snackbar.Add($"Added {found.Name}.", Severity.Success);
+        }
+        finally
+        {
+            _adding = false;
+        }
+    }
+
+    private void OnRoleChanged(PrintRole role, string id)
+    {
+        if (role == PrintRole.Kot) _form.KotPrinterId = id;
+        else _form.BillPrinterId = id;
+
+        Rebind();
+    }
+
+    /// <summary>
+    /// Rebuild the editable configs from the current selection. One shared instance when both
+    /// roles point at the same machine, so the paper settings cannot disagree with themselves.
+    /// </summary>
+    private void Rebind()
+    {
+        _kot = Setup.ConfigFor(_form.KotPrinterId, _choices);
+
+        _bill = _form.BillPrinterId == _form.KotPrinterId
+            ? _kot
+            : Setup.ConfigFor(_form.BillPrinterId, _choices);
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+
+        try
+        {
+            await Setup.SaveAsync(_form, _kot, _bill);
+            Snackbar.Add("Printer settings saved.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Couldn't save the settings: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync(PrintRole role)
+    {
+        _busy = true;
+
+        try
+        {
+            // Saved first, because the test prints through the same path a real ticket does and
+            // that path reads the stored settings, not the form.
+            await Setup.SaveAsync(_form, _kot, _bill);
+
+            var result = await Printer.TestAsync(role);
+
+            Snackbar.Add(
+                result.Succeeded ? "Test sent. Check the paper." : result.Error!,
+                result.Succeeded ? Severity.Success : Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private IEnumerable<PrinterConfig> Assigned() =>
+        new[] { _kot, _bill }.Where(c => c is not null).Distinct()!;
+
+    private bool Offline(string id) =>
+        _choices.Any(c => c.Id == id && !c.Online && !c.IsPreview);
+
+    private string NameOf(string id) =>
+        _choices.FirstOrDefault(c => c.Id == id)?.Name
+        ?? StoredPrinterConfigProvider.PreviewPrinter.Name;
+
+    private static string Option(PrinterChoice choice) =>
+        choice.IsPreview ? choice.Name : $"{choice.Name} — {choice.Where}";
+
+    private static string ConnectionLabel(PrinterChoice choice) => choice.Connection switch
+    {
+        PrinterConnection.Usb => "USB / Windows",
+        PrinterConnection.Network => "Network",
+        _ => "File"
+    };
+
+    private string RoleLabel(string id)
+    {
+        var kot = _form.KotPrinterId == id;
+        var bill = _form.BillPrinterId == id;
+
+        return kot && bill ? "Kitchen + bills" : kot ? "Kitchen" : bill ? "Bills" : "";
+    }
+}

@@ -19,6 +19,12 @@ internal static class EscPos
     /// <summary>ESC 2 — default line spacing, in case the last job changed it.</summary>
     public static ReadOnlySpan<byte> DefaultLineSpacing => [Esc, (byte)'2'];
 
+    /// <summary>
+    /// DLE EOT 1 — real-time printer status. Answered ahead of anything queued, which is what makes
+    /// it usable as an "is this actually a printer" probe during discovery.
+    /// </summary>
+    public static byte[] RealTimeStatus => [0x10, 0x04, 1];
+
     /// <summary>ESC a n</summary>
     public static byte[] Align(PrintAlign align) =>
     [
