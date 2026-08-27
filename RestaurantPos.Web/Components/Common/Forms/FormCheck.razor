@@ -1,5 +1,44 @@
-﻿<h3>FormCheck</h3>
+﻿@using System.Linq.Expressions
+
+@* Boolean sibling to FormInput. The box and its label share a line — a checkbox under a
+   stacked label reads as a heading with an orphan control under it — but the wrapper is still
+   .field, so it sits in the same vertical rhythm as the text and choice fields around it.
+
+   InputCheckbox rather than a raw <input type="checkbox">, for the same reason FormInput uses
+   InputText: it registers with the surrounding EditContext. Must be used inside an EditForm. *@
+
+<div class="field field-check">
+    <label class="check" for="@_id">
+        <InputCheckbox id="@_id"
+                       Value="@Value"
+                       ValueChanged="@ValueChanged"
+                       ValueExpression="@For"
+                       disabled="@Disabled" />
+
+        <span class="check-text">@Label</span>
+    </label>
+
+    <ValidationMessage For="@For" />
+
+    @if (!string.IsNullOrWhiteSpace(Hint))
+    {
+        <p class="field-hint">@Hint</p>
+    }
+</div>
 
 @code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
 
+    [Parameter] public bool Value { get; set; }
+    [Parameter] public EventCallback<bool> ValueChanged { get; set; }
+
+    /// <summary>Points at the model property, e.g. () => Model.ShowSecondary.</summary>
+    [Parameter, EditorRequired]
+    public Expression<Func<bool>>? For { get; set; }
+
+    [Parameter] public string? Hint { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    // Generated once so the label's for= keeps pointing at the same input across re-renders.
+    private readonly string _id = $"f{Guid.NewGuid():N}"[..9];
 }
