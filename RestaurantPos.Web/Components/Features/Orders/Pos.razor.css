@@ -115,9 +115,11 @@
         color: inherit;
     }
 
+/* auto-fit rather than a fixed pair: the row carries two buttons on a take-away order and three
+   on a dine-in one, and a fixed two-column grid would leave the third stranded on its own line. */
 .pos-secondary {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
     gap: 0.5rem;
 }
 
