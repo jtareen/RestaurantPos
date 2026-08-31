@@ -1,0 +1,256 @@
+﻿@* Moving a live order to another table, another area, or off a table entirely.
+
+   Parties move: a table of four becomes six and shifts to the big table by the window, or a
+   group waiting in the Hall gets seated in the Garden. Without this the only ways out are
+   cancelling the order and re-keying it — which loses the KOT history and reprints everything —
+   or leaving the bill on a table nobody is sitting at.
+
+   Take-away never reaches here: it has no table to leave, and the service refuses the move
+   anyway, so the action is hidden rather than offered and then denied. *@
+
+@inject OrderQueryService OrderQuery
+@inject OrderAdminService OrderAdmin
+@inject ISnackbar Snackbar
+@inject ILogger<MoveOrderDialog> Logger
+
+<AppDialog Visible="@Visible" VisibleChanged="OnVisibleChanged"
+           Title="Move order"
+           Subtitle="@Subtitle"
+           ConfirmText="Move order"
+           Busy="@_busy" BusyText="Moving"
+           OnConfirm="ConfirmAsync" OnCancel="CloseAsync">
+    @if (Visible)
+    {
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (_areas.Count == 0)
+        {
+            <MudText Typo="Typo.body2">There's nowhere to move this to.</MudText>
+        }
+        else
+        {
+            <div class="mv-areas" role="tablist">
+                @foreach (var area in _areas)
+                {
+                    var id = area.Id;
+
+                    <button type="button" role="tab" class="mv-area @(_viewAreaId == id ? "is-on" : null)"
+                            aria-selected="@(_viewAreaId == id)"
+                            disabled="@_busy"
+                            @onclick="() => ShowAreaAsync(id)">
+                        @area.Name
+                    </button>
+                }
+            </div>
+
+            @* The overflow destination. Worth its own row rather than hiding at the end of the
+               table grid, because "seated in the Garden, no table yet" is a real answer and the
+               grid is a list of tables. *@
+            <button type="button" class="mv-areaonly @(IsTarget(null) ? "is-on" : null)"
+                    disabled="@_busy"
+                    @onclick="() => Select(null)">
+                <MudIcon Icon="@Icons.Material.Outlined.Groups" Size="Size.Small" />
+                Keep in @CurrentViewName, no table
+            </button>
+
+            @if (_tables.Count == 0)
+            {
+                <p class="mv-empty">This area has no tables.</p>
+            }
+            else
+            {
+                <div class="mv-grid">
+                    @foreach (var table in _tables)
+                    {
+                        var t = table;
+
+                        @* An occupied table is shown, not hidden. Knowing G3 is taken is the
+                           reason someone picks G4, and a grid with gaps in it is harder to read
+                           than one with everything greyed in place. *@
+                        var taken = t.IsOccupied && t.OrderId != OrderId;
+                        var current = t.Id == CurrentTableId;
+
+                        <button type="button" @key="t.Id"
+                                class="mv-tbl @(IsTarget(t.Id) ? "is-on" : null) @(taken ? "is-taken" : null) @(current ? "is-current" : null)"
+                                disabled="@(_busy || taken)"
+                                title="@(taken ? $"{t.TakenByName} has an open order here" : null)"
+                                @onclick="() => Select(t.Id)">
+                            <span class="mv-tbl-code">@t.Code</span>
+
+                            @if (current)
+                            {
+                                <span class="mv-tbl-note">Here now</span>
+                            }
+                            else if (taken)
+                            {
+                                <span class="mv-tbl-note">Taken</span>
+                            }
+                        </button>
+                    }
+                </div>
+            }
+
+            <p class="mv-note">
+                The bill, its items and everything already sent to the kitchen move with it.
+                Nothing reprints and the waiter who took it keeps it.
+            </p>
+        }
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    [Parameter] public int OrderId { get; set; }
+    [Parameter] public int? CurrentAreaId { get; set; }
+    [Parameter] public int? CurrentTableId { get; set; }
+
+    /// <summary>Where it is now, for the subtitle. "G3", "Garden".</summary>
+    [Parameter] public string? CurrentLabel { get; set; }
+
+    /// <summary>Raised after a successful move, so the caller can reload and notify.</summary>
+    [Parameter] public EventCallback OnMoved { get; set; }
+
+    private IReadOnlyList<(int Id, string Name, string Prefix)> _areas = [];
+    private IReadOnlyList<TableTile> _tables = [];
+
+    /// <summary>The area whose tables are on screen. Not necessarily the chosen destination.</summary>
+    private int? _viewAreaId;
+
+    private int? _targetAreaId;
+    private int? _targetTableId;
+
+    private bool _loading;
+    private bool _busy;
+    private int _loadedFor;
+
+    private string Subtitle =>
+        string.IsNullOrWhiteSpace(CurrentLabel) ? "" : $"Currently at {CurrentLabel}";
+
+    private string CurrentViewName =>
+        _areas.FirstOrDefault(a => a.Id == _viewAreaId).Name ?? "this area";
+
+    private bool IsTarget(int? tableId) =>
+        _targetAreaId == _viewAreaId && _targetTableId == tableId;
+
+    private bool Changed =>
+        _targetAreaId != CurrentAreaId || _targetTableId != CurrentTableId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible)
+        {
+            _loadedFor = 0;
+            return;
+        }
+
+        if (_loadedFor == OrderId) return;
+
+        _loadedFor = OrderId;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+
+        // Opens on where the order already is, so the common move — one table to its neighbour —
+        // is a single tap.
+        _targetAreaId = CurrentAreaId;
+        _targetTableId = CurrentTableId;
+        _viewAreaId = CurrentAreaId;
+
+        try
+        {
+            // The owner is the only role that reaches this, so every active area is fair game.
+            _areas = await OrderQuery.ListAreasForUserAsync("", isOwner: true);
+
+            _viewAreaId ??= _areas.FirstOrDefault().Id is var first && first != 0 ? first : null;
+
+            await LoadTablesAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load destinations for order {OrderId}", OrderId);
+            _areas = [];
+            _tables = [];
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task LoadTablesAsync()
+    {
+        _tables = _viewAreaId is { } id
+            ? await OrderQuery.ListTableTilesAsync(id)
+            : [];
+    }
+
+    private async Task ShowAreaAsync(int areaId)
+    {
+        if (_viewAreaId == areaId) return;
+
+        _viewAreaId = areaId;
+        await LoadTablesAsync();
+    }
+
+    private void Select(int? tableId)
+    {
+        _targetAreaId = _viewAreaId;
+        _targetTableId = tableId;
+    }
+
+    private async Task ConfirmAsync()
+    {
+        if (_busy || _targetAreaId is not { } areaId) return;
+
+        if (!Changed)
+        {
+            Snackbar.Add("That's where it already is.", Severity.Info);
+            return;
+        }
+
+        _busy = true;
+
+        try
+        {
+            var result = await OrderAdmin.MoveAsync(OrderId, areaId, _targetTableId);
+
+            if (!result.Succeeded)
+            {
+                // Almost always TableOccupied: someone seated that table while this dialog was
+                // open. Reload so the grid tells the truth before they try again.
+                Snackbar.Add(result.FirstMessage("Couldn't move that order."), Severity.Error);
+                await LoadTablesAsync();
+                return;
+            }
+
+            Snackbar.Add("Order moved.", Severity.Success);
+
+            await OnMoved.InvokeAsync();
+            await CloseAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to move order {OrderId}", OrderId);
+            Snackbar.Add("Couldn't move that order. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task OnVisibleChanged(bool visible) => visible ? Task.CompletedTask : CloseAsync();
+
+    private async Task CloseAsync()
+    {
+        _loadedFor = 0;
+        await VisibleChanged.InvokeAsync(false);
+    }
+}

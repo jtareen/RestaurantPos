@@ -47,6 +47,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<ExpenseCategory> ExpenseCategories => Set<ExpenseCategory>();
     public DbSet<Expense> Expenses => Set<Expense>();
 
+    // --- Printing ---
+    public DbSet<PrintingSettingsRecord> PrintingSettings => Set<PrintingSettingsRecord>();
+
     protected override void OnModelCreating(ModelBuilder b)
     {
         base.OnModelCreating(b);   // required - configures Identity tables

@@ -1,0 +1,41 @@
+/* The stacked label/box rule from .field would put the caption on its own line, which reads as
+   a heading with a stray control beneath it. Only this one field type opts out. */
+.field-check {
+    display: block;
+}
+
+.check {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+    /* Overrides the block label .field gives every other field. */
+    margin: 0;
+}
+
+    /* ::deep because the input is InputCheckbox's markup, not this component's. */
+    .check ::deep input[type="checkbox"] {
+        flex: none;
+        width: 1rem;
+        height: 1rem;
+        margin: 0;
+        cursor: pointer;
+        /* One line instead of a hand-drawn box: the native control keeps its focus ring,
+           its keyboard behaviour and the platform's own checked state. */
+        accent-color: var(--mud-palette-primary);
+    }
+
+        .check ::deep input[type="checkbox"]:disabled {
+            cursor: default;
+        }
+
+.check-text {
+    font-size: 0.82rem;
+    line-height: 1.35;
+    color: var(--ink);
+}
+
+.check ::deep input[type="checkbox"]:disabled ~ .check-text,
+.check:has(::deep input[type="checkbox"]:disabled) .check-text {
+    color: var(--muted);
+}

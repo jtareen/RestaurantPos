@@ -76,6 +76,7 @@
                                                    Disabled="@_busy"
                                                    OnToggle="ToggleAsync"
                                                    OnOpen="Open"
+                                                   OnMove="RequestMove"
                                                    OnConfirm="ConfirmAsync"
                                                    OnReady="MarkReadyAsync"
                                                    OnServed="MarkServedAsync"
@@ -92,6 +93,13 @@
         }
     </ChildContent>
 </TablePanel>
+
+<MoveOrderDialog Visible="@_moveOpen" VisibleChanged="v => { if (!v) _moveOpen = false; }"
+                 OrderId="@(_moveTarget?.Id ?? 0)"
+                 CurrentAreaId="@_moveTarget?.AreaId"
+                 CurrentTableId="@_moveTarget?.TableId"
+                 CurrentLabel="@_moveTarget?.PlacementLabel"
+                 OnMoved="OnMovedAsync" />
 
 <PaymentDialog Visible="@_payOpen" VisibleChanged="v => { if (!v) ClosePayment(); }"
                OrderId="@_payTarget?.Id" Busy="@_busy"
@@ -138,6 +146,9 @@
 
     private bool _payOpen;
     private LiveOrderRow? _payTarget;
+
+    private bool _moveOpen;
+    private LiveOrderRow? _moveTarget;
 
     private bool _cancelOpen;
     private LiveOrderRow? _cancelTarget;
@@ -223,6 +234,22 @@
         {
             _loading = false;
         }
+    }
+
+    private void RequestMove(LiveOrderRow order)
+    {
+        if (_busy) return;
+
+        _moveTarget = order;
+        _moveOpen = true;
+    }
+
+    private async Task OnMovedAsync()
+    {
+        // Everyone's tables just changed, not only this board's — a waiter looking at the grid
+        // needs the old table to go free and the new one to fill.
+        Notifier.NotifyBoardChanged();
+        await LoadAsync();
     }
 
     /// <summary>

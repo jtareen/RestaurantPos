@@ -7,8 +7,15 @@ namespace RestaurantPos.Web.Services.Expenses;
 /// <summary>
 /// Read-only. Expenses are fully standalone (see schema notes) — nothing here touches
 /// orders, menu, or table state.
+///
+/// Every method opens its own short-lived context from the factory rather than sharing an
+/// injected one. Under InteractiveServer the DI scope lasts for the whole circuit, so a
+/// single AppDbContext would be shared by this service, ExpenseAdminService, and the
+/// categories dialog at once — and DbContext is neither thread-safe nor reentrant. The
+/// table's first ServerData load overlapping the page's category load was enough to throw
+/// "A second operation was started on this context instance".
 /// </summary>
-public class ExpenseQueryService(AppDbContext db)
+public class ExpenseQueryService(IDbContextFactory<AppDbContext> factory)
 {
     private static readonly HashSet<string> SortableColumns = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -23,9 +30,12 @@ public class ExpenseQueryService(AppDbContext db)
         bool descending,
         CancellationToken ct)
     {
-        var query = db.Expenses.AsNoTracking()
-            .Include(e => e.ExpenseCategory)
-            .AsQueryable();
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        // No Include: the Select below projects into ExpenseListItem, so EF generates the
+        // join to expense_category on its own. An Include here would only add columns that
+        // get thrown away.
+        var query = db.Expenses.AsNoTracking().AsQueryable();
 
         if (filter.CategoryId is int categoryId)
         {
@@ -96,9 +106,18 @@ public class ExpenseQueryService(AppDbContext db)
         return new PagedResult<ExpenseListItem>(items, total);
     }
 
-    /// <summary>For the entry-form picker — active categories only.</summary>
-    public Task<List<ExpenseCategoryListItem>> GetActiveCategoriesAsync(CancellationToken ct) =>
-        db.ExpenseCategories.AsNoTracking()
+    /// <summary>
+    /// For the entry-form picker — active categories only.
+    ///
+    /// Written as a full async method, not an expression body. With `await using` the context
+    /// has to outlive the enumeration, and returning the Task unawaited would dispose it
+    /// before ToListAsync ever ran.
+    /// </summary>
+    public async Task<List<ExpenseCategoryListItem>> GetActiveCategoriesAsync(CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.ExpenseCategories.AsNoTracking()
             .Where(c => c.IsActive)
             .OrderBy(c => c.SortOrder).ThenBy(c => c.Name)
             .Select(c => new ExpenseCategoryListItem
@@ -110,10 +129,14 @@ public class ExpenseQueryService(AppDbContext db)
                 ExpenseCount = c.Expenses.Count
             })
             .ToListAsync(ct);
+    }
 
     /// <summary>For the category admin dialog — every category, active or not, with usage counts.</summary>
-    public Task<List<ExpenseCategoryListItem>> GetAllCategoriesAsync(CancellationToken ct) =>
-        db.ExpenseCategories.AsNoTracking()
+    public async Task<List<ExpenseCategoryListItem>> GetAllCategoriesAsync(CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.ExpenseCategories.AsNoTracking()
             .OrderBy(c => c.SortOrder).ThenBy(c => c.Name)
             .Select(c => new ExpenseCategoryListItem
             {
@@ -124,4 +147,5 @@ public class ExpenseQueryService(AppDbContext db)
                 ExpenseCount = c.Expenses.Count
             })
             .ToListAsync(ct);
+    }
 }

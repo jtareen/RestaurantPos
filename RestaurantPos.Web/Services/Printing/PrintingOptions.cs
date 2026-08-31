@@ -46,6 +46,12 @@ public sealed class PrinterConfig
 
     // ---- network ----
 
+    /// <summary>
+    /// Set when the printer was found on the local subnet. The durable identity for a network
+    /// printer: DHCP can move the address, the MAC follows the box.
+    /// </summary>
+    public string? MacAddress { get; set; }
+
     public string? Host { get; set; }
     public int Port { get; set; } = 9100;
 

@@ -80,6 +80,16 @@
                            title="Open this order to add or remove items"
                            OnClick="() => OnOpen.InvokeAsync(Order)" />
 
+            @* Take-away has no table to leave, and the service refuses the move anyway — so
+               the action is hidden rather than offered and then denied. *@
+            @if (Order.OrderType == OrderType.DineIn)
+            {
+                <MudIconButton Icon="@Icons.Material.Outlined.SwapHoriz"
+                               Size="Size.Small" Disabled="@Disabled"
+                               title="Move to another table or area"
+                               OnClick="() => OnMove.InvokeAsync(Order)" />
+            }
+
             <MudIconButton Icon="@Icons.Material.Outlined.ReceiptLong"
                            Size="Size.Small" Disabled="@Disabled"
                            title="Print the bill for the customer to check"
@@ -145,6 +155,7 @@
 
     [Parameter] public EventCallback<LiveOrderRow> OnToggle { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnOpen { get; set; }
+    [Parameter] public EventCallback<LiveOrderRow> OnMove { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnConfirm { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnReady { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnServed { get; set; }

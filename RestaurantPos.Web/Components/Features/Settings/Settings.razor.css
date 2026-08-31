@@ -31,8 +31,11 @@
         margin-top: 1.25rem;
     }
 
-.set-note {
-    margin-top: 1rem;
+/* ::deep, and anchored on .set-body: MudAlert renders its own root element, so the scope
+   attribute never lands on it and a bare .set-note compiles to a selector matching nothing —
+   which is why these notes have been sitting flush against whatever precedes them. */
+.set-body ::deep .set-note {
+    margin-top: 1.25rem;
 }
 
 .set-preview {

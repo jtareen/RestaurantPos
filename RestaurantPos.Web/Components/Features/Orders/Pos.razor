@@ -126,6 +126,15 @@ else
                                    StartIcon="@Icons.Material.Outlined.ReceiptLong"
                                    Disabled="@(_busy || _detail is null)"
                                    OnClick="PrintBillAsync">Print bill</MudButton>
+
+                        @* Dine-in only: take-away has no table to leave. *@
+                        @if (_detail is { OrderType: OrderType.DineIn })
+                        {
+                            <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
+                                       StartIcon="@Icons.Material.Outlined.SwapHoriz"
+                                       Disabled="@_busy"
+                                       OnClick="() => _moveOpen = true">Move</MudButton>
+                        }
                     </div>
 
                     <MudButton Variant="Variant.Filled" Color="@PrimaryColour" Size="Size.Large" FullWidth="true"
@@ -148,6 +157,13 @@ else
 <VariantPickerDialog Visible="@_pickerOpen" VisibleChanged="v => _pickerOpen = v"
                      Item="_pickerItem" Variants="_pickerVariants" Language="@_language"
                      OnPicked="OnVariantPickedAsync" />
+
+<MoveOrderDialog Visible="@_moveOpen" VisibleChanged="v => { if (!v) _moveOpen = false; }"
+                 OrderId="@(_detail?.Id ?? 0)"
+                 CurrentAreaId="@_detail?.AreaId"
+                 CurrentTableId="@_detail?.TableId"
+                 CurrentLabel="@_detail?.PlacementLabel"
+                 OnMoved="OnMovedAsync" />
 
 <PaymentDialog Visible="@_payOpen" VisibleChanged="v => { if (!v) _payOpen = false; }"
                OrderId="@_detail?.Id" Busy="@_busy"
@@ -232,7 +248,7 @@ else
     private MenuTile? _pickerItem;
     private IReadOnlyList<VariantChoice> _pickerVariants = [];
 
-    private bool _payOpen, _voidOpen, _cancelOpen;
+    private bool _payOpen, _voidOpen, _cancelOpen, _moveOpen;
     private CartLine? _voidTarget;
     private string? _voidReason, _cancelReason;
     private int _voidQuantity = 1;
@@ -350,6 +366,14 @@ else
         {
             _busy = false;
         }
+    }
+
+    private async Task OnMovedAsync()
+    {
+        // The tables everyone else is looking at just changed too — the old one goes free and
+        // the new one fills.
+        Notifier.NotifyBoardChanged();
+        await ReloadDetailAsync();
     }
 
     private async Task ReloadDetailAsync()

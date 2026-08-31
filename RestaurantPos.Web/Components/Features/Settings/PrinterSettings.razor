@@ -1,0 +1,758 @@
+﻿@page "/settings/printers"
+@using System.ComponentModel.DataAnnotations
+@using System.Globalization
+@using RestaurantPos.Web.Services.Printing
+@using RestaurantPos.Web.Services.Printing.Discovery
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject PrinterSetupService Setup
+@inject IReceiptPrinter Printer
+@inject ISnackbar Snackbar
+@inject ILogger<PrinterSettings> Logger
+
+@if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <div class="prn-layout">
+
+        @* ---------------- devices ---------------- *@
+
+        <div class="prn-column">
+            <TablePanel Title="Printers found" Subtitle="@DevicesSubtitle">
+
+                <Actions>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.Refresh"
+                               Disabled="@_scanning"
+                               OnClick="@(() => ScanAsync())">
+                        @(_scanning ? "Scanning" : "Scan again")
+                    </MudButton>
+                </Actions>
+
+                <Toolbar>
+                    @* Only needed when the sweep cannot reach it — another subnet, or a printer
+                       behind a router. Everything on this LAN turns up on its own. *@
+                    <MudTextField @bind-Value="_manualAddress" Class="panel-search"
+                                  Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Immediate="true" Disabled="@_adding"
+                                  Placeholder="Add by address, e.g. 192.168.1.50"
+                                  Adornment="Adornment.Start"
+                                  AdornmentIcon="@Icons.Material.Outlined.Lan"
+                                  OnKeyDown="@OnAddressKeyAsync" />
+
+                    <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
+                               Disabled="@(_adding || string.IsNullOrWhiteSpace(_manualAddress))"
+                               OnClick="AddByAddressAsync">
+                        @(_adding ? "Checking" : "Add")
+                    </MudButton>
+                </Toolbar>
+
+                <ChildContent>
+                    @if (_scanning)
+                    {
+                        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                    }
+
+                    <MudTable Items="@_choices" Hover="true" Elevation="0"
+                              Breakpoint="Breakpoint.Sm" T="PrinterChoice">
+                        <HeaderContent>
+                            <MudTh>Printer</MudTh>
+                            <MudTh>Connection</MudTh>
+                            <MudTh>Where</MudTh>
+                            <MudTh>Status</MudTh>
+                        </HeaderContent>
+
+                        <RowTemplate>
+                            <MudTd DataLabel="Printer">
+                                <span class="prn-name">@context.Name</span>
+                                @if (RoleTag(context.Id) is { Length: > 0 } tag)
+                                {
+                                    <span class="prn-role">@tag</span>
+                                }
+                            </MudTd>
+
+                            <MudTd DataLabel="Connection">@ConnectionLabel(context)</MudTd>
+
+                            <MudTd DataLabel="Where">
+                                <span class="prn-where">@context.Where</span>
+                                @if (context.MacAddress is { Length: > 0 })
+                                {
+                                    <span class="prn-mac">@context.MacAddress</span>
+                                }
+                            </MudTd>
+
+                            <MudTd DataLabel="Status">
+                                <span class="prn-status @StatusClass(context)">
+                                    <span class="prn-dot"></span>@StatusLabel(context)
+                                </span>
+                            </MudTd>
+                        </RowTemplate>
+
+                        <NoRecordsContent>
+                            Nothing found. Tickets will be saved to disk until a printer appears.
+                        </NoRecordsContent>
+                    </MudTable>
+                </ChildContent>
+            </TablePanel>
+        </div>
+
+        @* ---------------- assignment, language, paper ---------------- *@
+
+        <div class="prn-column">
+
+            <TablePanel Title="What prints where" Subtitle="Kitchen tickets and bills, per printer">
+
+                <Actions>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.Save"
+                               Disabled="@_busy"
+                               OnClick="SaveRolesAsync">
+                        @(_savingRoles ? "Saving" : "Save printers")
+                    </MudButton>
+                </Actions>
+
+                <ChildContent>
+                    <div class="prn-body">
+                        @if (_rolesCtx is not null)
+                        {
+                            <EditForm EditContext="_rolesCtx" OnValidSubmit="SaveRolesAsync">
+                                <DataAnnotationsValidator />
+
+                                <FormSelect T="string" Label="Kitchen tickets" Disabled="@_busy"
+                                            Value="@_roles.KotPrinterId"
+                                            ValueChanged="@(id => OnRoleChanged(PrintRole.Kot, id))"
+                                            For="@(() => _roles.KotPrinterId)">
+                                    @foreach (var choice in _choices)
+                                    {
+                                        <option value="@choice.Id">@Option(choice)</option>
+                                    }
+                                </FormSelect>
+
+                                <FormSelect T="string" Label="Bills" Disabled="@_busy"
+                                            Value="@_roles.BillPrinterId"
+                                            ValueChanged="@(id => OnRoleChanged(PrintRole.Bill, id))"
+                                            For="@(() => _roles.BillPrinterId)">
+                                    @foreach (var choice in _choices)
+                                    {
+                                        <option value="@choice.Id">@Option(choice)</option>
+                                    }
+                                </FormSelect>
+
+                                <EnterSubmit />
+                            </EditForm>
+                        }
+
+                        @* The slip names its own role, so pressing both is how you tell two
+                           identical machines apart without tracing the cables. *@
+                        <div class="prn-tests">
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                                       StartIcon="@Icons.Material.Outlined.Print"
+                                       Disabled="@_busy"
+                                       OnClick="@(() => TestAsync(PrintRole.Kot))">
+                                Test kitchen
+                            </MudButton>
+
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                                       StartIcon="@Icons.Material.Outlined.Print"
+                                       Disabled="@_busy"
+                                       OnClick="@(() => TestAsync(PrintRole.Bill))">
+                                Test bills
+                            </MudButton>
+
+                            <span class="prn-tests-hint">Saves first, then prints a sample.</span>
+                        </div>
+
+                        @if (MissingPrinter)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="prn-note">
+                                A printer chosen here wasn't found in the last scan. Its tickets are
+                                written to disk until it's back.
+                            </MudAlert>
+                        }
+                        else
+                        {
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="prn-note">
+                                A printer that stops answering falls back to disk on its own, so no
+                                ticket is lost while it's sorted out.
+                            </MudAlert>
+                        }
+                    </div>
+                </ChildContent>
+            </TablePanel>
+
+            <TablePanel Title="Language" Subtitle="Which language leads on item names">
+
+                <Actions>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.Save"
+                               Disabled="@_busy"
+                               OnClick="SaveLanguageAsync">
+                        @(_savingLanguage ? "Saving" : "Save language")
+                    </MudButton>
+                </Actions>
+
+                <ChildContent>
+                    <div class="prn-body">
+                        @if (_languageCtx is not null)
+                        {
+                            <EditForm EditContext="_languageCtx" OnValidSubmit="SaveLanguageAsync">
+                                <DataAnnotationsValidator />
+
+                                <p class="prn-group-title">Kitchen tickets</p>
+
+                                <FormSelect T="PrintLanguage" Label="Item names" Disabled="@_busy"
+                                            @bind-Value="_language.KotLanguage"
+                                            For="@(() => _language.KotLanguage)">
+                                    <option value="@PrintLanguage.Urdu">Urdu first</option>
+                                    <option value="@PrintLanguage.English">English first</option>
+                                </FormSelect>
+
+                                <FormCheck Label="Print the other language underneath"
+                                           Disabled="@_busy"
+                                           @bind-Value="_language.KotShowSecondaryLanguage"
+                                           For="@(() => _language.KotShowSecondaryLanguage)" />
+
+                                <p class="prn-group-title">Bills</p>
+
+                                <FormSelect T="PrintLanguage" Label="Item names" Disabled="@_busy"
+                                            @bind-Value="_language.BillLanguage"
+                                            For="@(() => _language.BillLanguage)">
+                                    <option value="@PrintLanguage.Urdu">Urdu first</option>
+                                    <option value="@PrintLanguage.English">English first</option>
+                                </FormSelect>
+
+                                <FormCheck Label="Print the other language underneath"
+                                           Disabled="@_busy"
+                                           @bind-Value="_language.BillShowSecondaryLanguage"
+                                           For="@(() => _language.BillShowSecondaryLanguage)" />
+
+                                <EnterSubmit />
+                            </EditForm>
+                        }
+
+                        @* Worth saying plainly: this setting is narrower than it sounds, and an
+                           owner who expects a fully Urdu bill should find that out here rather
+                           than off the paper. *@
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="prn-note">
+                            Labels and totals stay in English either way, and an item with no Urdu
+                            name always prints in English.
+                        </MudAlert>
+                    </div>
+                </ChildContent>
+            </TablePanel>
+
+            @if (_paper.Count > 0)
+            {
+                <TablePanel Title="Paper and cutting" Subtitle="@PaperSubtitle">
+
+                    <Actions>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Outlined.Save"
+                                   Disabled="@_busy"
+                                   OnClick="SavePaperAsync">
+                            @(_savingPaper ? "Saving" : "Save paper")
+                        </MudButton>
+                    </Actions>
+
+                    <ChildContent>
+                        <div class="prn-body">
+                            @foreach (var paper in _paper)
+                            {
+                                @if (_paper.Count > 1)
+                                {
+                                    <p class="prn-group-title">@paper.PrinterName</p>
+                                }
+
+                                <EditForm EditContext="@paper.Context" OnValidSubmit="SavePaperAsync">
+                                    <DataAnnotationsValidator />
+
+                                    <div class="prn-pair">
+                                        <FormInput Label="Paper width" Required="true" Disabled="@_busy"
+                                                   Placeholder="576" InputMode="numeric" MaxLength="5"
+                                                   Hint="Dots across the roll"
+                                                   @bind-Value="paper.WidthDots"
+                                                   For="@(() => paper.WidthDots)" />
+
+                                        <FormInput Label="Characters per line" Required="true" Disabled="@_busy"
+                                                   Placeholder="48" InputMode="numeric" MaxLength="3"
+                                                   Hint="Must match the width"
+                                                   @bind-Value="paper.CharactersPerLine"
+                                                   For="@(() => paper.CharactersPerLine)" />
+                                    </div>
+
+                                    <div class="prn-pair">
+                                        <FormInput Label="Copies" Required="true" Disabled="@_busy"
+                                                   Placeholder="1" InputMode="numeric" MaxLength="2"
+                                                   @bind-Value="paper.Copies"
+                                                   For="@(() => paper.Copies)" />
+
+                                        <FormInput Label="Feed before cut" Required="true" Disabled="@_busy"
+                                                   Placeholder="4" InputMode="numeric" MaxLength="2"
+                                                   Hint="Clears the tear bar"
+                                                   @bind-Value="paper.FeedLinesBeforeCut"
+                                                   For="@(() => paper.FeedLinesBeforeCut)" />
+                                    </div>
+
+                                    <FormCheck Label="Cut the paper after each ticket" Disabled="@_busy"
+                                               @bind-Value="paper.Cut"
+                                               For="@(() => paper.Cut)" />
+
+                                    <FormCheck Label="Open the cash drawer" Disabled="@_busy"
+                                               @bind-Value="paper.OpenDrawer"
+                                               For="@(() => paper.OpenDrawer)" />
+
+                                    <EnterSubmit />
+                                </EditForm>
+                            }
+
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="prn-note">
+                                576 and 48 suit an 80&nbsp;mm roll. If the right margin looks wide on a
+                                test print, try 640 and 53 — the two numbers move together.
+                            </MudAlert>
+                        </div>
+                    </ChildContent>
+                </TablePanel>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private bool _loading = true;
+    private bool _scanning, _adding;
+    private bool _savingRoles, _savingLanguage, _savingPaper;
+
+    private IReadOnlyList<PrinterChoice> _choices = [];
+
+    private RolesModel _roles = new();
+    private LanguageModel _language = new();
+    private readonly List<PaperModel> _paper = [];
+
+    private EditContext? _rolesCtx;
+    private EditContext? _languageCtx;
+
+    /// <summary>The configs the paper forms write into, and what gets saved.</summary>
+    private PrinterConfig? _kot;
+    private PrinterConfig? _bill;
+
+    private string _manualAddress = "";
+
+    // ---- derived ----
+
+    private bool _busy => _savingRoles || _savingLanguage || _savingPaper || _scanning || _adding;
+
+    private string DevicesSubtitle
+    {
+        get
+        {
+            var real = _choices.Count(c => !c.IsPreview);
+
+            return real switch
+            {
+                0 => "Nothing connected — everything is written to disk",
+                1 => "1 printer available",
+                _ => $"{real} printers available"
+            };
+        }
+    }
+
+    private string PaperSubtitle =>
+        _paper.Count > 1 ? "Per printer" : _paper.FirstOrDefault()?.PrinterName ?? "";
+
+    private bool MissingPrinter =>
+        Missing(_roles.KotPrinterId) || Missing(_roles.BillPrinterId);
+
+    private bool Missing(string id) =>
+        _choices.Any(c => c.Id == id && !c.Online && !c.IsPreview);
+
+    // ---- load ----
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            // Windows queues come back instantly. Paint with those, then sweep the network in the
+            // background rather than holding a blank page for a couple of seconds.
+            _choices = await Setup.ChoicesAsync(scanNetwork: false);
+            Load();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load printer settings");
+            Snackbar.Add("Couldn't load the printers. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _loading = false;
+        }
+
+        await ScanAsync(quiet: true);
+    }
+
+    private void Load()
+    {
+        var form = Setup.Form();
+
+        _roles = new RolesModel
+        {
+            KotPrinterId = form.KotPrinterId,
+            BillPrinterId = form.BillPrinterId
+        };
+
+        _language = new LanguageModel
+        {
+            KotLanguage = form.KotLanguage,
+            BillLanguage = form.BillLanguage,
+            KotShowSecondaryLanguage = form.KotShowSecondaryLanguage,
+            BillShowSecondaryLanguage = form.BillShowSecondaryLanguage
+        };
+
+        _rolesCtx = new EditContext(_roles);
+        _languageCtx = new EditContext(_language);
+
+        Rebind();
+    }
+
+    private async Task ScanAsync(bool quiet = false)
+    {
+        _scanning = true;
+
+        try
+        {
+            _choices = await Setup.ChoicesAsync(scanNetwork: true);
+            Rebind();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Printer scan failed");
+
+            if (!quiet) Snackbar.Add("Couldn't scan for printers.", Severity.Error);
+        }
+        finally
+        {
+            _scanning = false;
+        }
+    }
+
+    private async Task OnAddressKeyAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await AddByAddressAsync();
+    }
+
+    private async Task AddByAddressAsync()
+    {
+        if (_adding || string.IsNullOrWhiteSpace(_manualAddress)) return;
+
+        _adding = true;
+
+        try
+        {
+            var (host, port) = SplitAddress(_manualAddress);
+            var found = await Setup.AddByAddressAsync(host, port);
+
+            if (found is null)
+            {
+                Snackbar.Add($"Nothing answered at {host}:{port}.", Severity.Warning);
+                return;
+            }
+
+            _choices = _choices.Where(c => c.Id != found.Id).Prepend(found).ToList();
+            _manualAddress = "";
+
+            Snackbar.Add($"Added {found.Name}.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to probe {Address}", _manualAddress);
+            Snackbar.Add("Couldn't check that address.", Severity.Error);
+        }
+        finally
+        {
+            _adding = false;
+        }
+    }
+
+    /// <summary>"192.168.1.50" or "192.168.1.50:9100". The port is the unusual case.</summary>
+    private static (string Host, int Port) SplitAddress(string raw)
+    {
+        var value = raw.Trim();
+        var colon = value.LastIndexOf(':');
+
+        if (colon > 0 && int.TryParse(value[(colon + 1)..], out var port))
+        {
+            return (value[..colon], port);
+        }
+
+        return (value, 9100);
+    }
+
+    private void OnRoleChanged(PrintRole role, string? id)
+    {
+        var chosen = id ?? StoredPrinterConfigProvider.PreviewId;
+
+        if (role == PrintRole.Kot) _roles.KotPrinterId = chosen;
+        else _roles.BillPrinterId = chosen;
+
+        Rebind();
+    }
+
+    /// <summary>
+    /// Rebuild the editable configs and their paper forms from the current selection. One shared
+    /// instance when both roles point at the same machine, so the paper settings cannot end up
+    /// disagreeing with themselves.
+    /// </summary>
+    private void Rebind()
+    {
+        _kot = Setup.ConfigFor(_roles.KotPrinterId, _choices);
+
+        _bill = _roles.BillPrinterId == _roles.KotPrinterId
+            ? _kot
+            : Setup.ConfigFor(_roles.BillPrinterId, _choices);
+
+        _paper.Clear();
+
+        foreach (var config in new[] { _kot, _bill })
+        {
+            if (config is null) continue;
+            if (_paper.Any(p => p.PrinterId == config.Id)) continue;
+
+            _paper.Add(PaperModel.From(config));
+        }
+    }
+
+    // ---- save ----
+
+    private Task SaveRolesAsync() =>
+        SaveAsync(_rolesCtx, () => _savingRoles = true, () => _savingRoles = false, "Printers saved");
+
+    private Task SaveLanguageAsync() =>
+        SaveAsync(_languageCtx, () => _savingLanguage = true, () => _savingLanguage = false, "Language saved");
+
+    private Task SavePaperAsync() =>
+        SaveAsync(null, () => _savingPaper = true, () => _savingPaper = false, "Paper settings saved");
+
+    /// <summary>
+    /// Each panel saves on its own, as everywhere else in settings. There is one printing document
+    /// underneath, so whichever button is pressed writes all three panels — which is why the paper
+    /// forms are validated on every save, not just their own.
+    /// </summary>
+    private async Task SaveAsync(EditContext? context, Action begin, Action end, string message)
+    {
+        if (_busy) return;
+        if (context is not null && !context.Validate()) return;
+        if (_paper.Any(p => !p.Context.Validate())) return;
+
+        begin();
+
+        try
+        {
+            foreach (var paper in _paper) paper.ApplyTo();
+
+            await Setup.SaveAsync(
+                new PrinterSetupForm
+                {
+                    KotPrinterId = _roles.KotPrinterId,
+                    BillPrinterId = _roles.BillPrinterId,
+                    KotLanguage = _language.KotLanguage,
+                    BillLanguage = _language.BillLanguage,
+                    KotShowSecondaryLanguage = _language.KotShowSecondaryLanguage,
+                    BillShowSecondaryLanguage = _language.BillShowSecondaryLanguage
+                },
+                _kot,
+                _bill);
+
+            Snackbar.Add(message, Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save printer settings");
+            Snackbar.Add("Couldn't save those settings. Try again.", Severity.Error);
+        }
+        finally
+        {
+            end();
+        }
+    }
+
+    private async Task TestAsync(PrintRole role)
+    {
+        if (_busy) return;
+        if (_rolesCtx is not null && !_rolesCtx.Validate()) return;
+        if (_paper.Any(p => !p.Context.Validate())) return;
+
+        _savingRoles = true;
+
+        try
+        {
+            // Saved first: the test goes through the same path a real ticket does, and that path
+            // reads the stored settings rather than what is on screen.
+            foreach (var paper in _paper) paper.ApplyTo();
+
+            await Setup.SaveAsync(
+                new PrinterSetupForm
+                {
+                    KotPrinterId = _roles.KotPrinterId,
+                    BillPrinterId = _roles.BillPrinterId,
+                    KotLanguage = _language.KotLanguage,
+                    BillLanguage = _language.BillLanguage,
+                    KotShowSecondaryLanguage = _language.KotShowSecondaryLanguage,
+                    BillShowSecondaryLanguage = _language.BillShowSecondaryLanguage
+                },
+                _kot,
+                _bill);
+
+            var result = await Printer.TestAsync(role);
+
+            Snackbar.Add(
+                result.Succeeded ? "Test sent. Check the paper." : result.Error!,
+                result.Succeeded ? Severity.Success : Severity.Error);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Test print failed for {Role}", role);
+            Snackbar.Add("Couldn't send the test print.", Severity.Error);
+        }
+        finally
+        {
+            _savingRoles = false;
+        }
+    }
+
+    // ---- labels ----
+
+    private string RoleTag(string id)
+    {
+        var kot = _roles.KotPrinterId == id;
+        var bill = _roles.BillPrinterId == id;
+
+        return kot && bill ? "Kitchen + bills" : kot ? "Kitchen" : bill ? "Bills" : "";
+    }
+
+    private static string Option(PrinterChoice choice) =>
+        choice.IsPreview ? choice.Name : $"{choice.Name} — {choice.Where}";
+
+    private static string ConnectionLabel(PrinterChoice choice) => choice.Connection switch
+    {
+        PrinterConnection.Usb => "USB",
+        PrinterConnection.Network => "Network",
+        _ => "Disk"
+    };
+
+    private static string StatusLabel(PrinterChoice choice) =>
+        choice.IsPreview ? "Always on" :
+        !choice.Online ? "Not found" :
+        choice.LooksVirtual ? "Not a printer" : "Ready";
+
+    private static string StatusClass(PrinterChoice choice) =>
+        choice.IsPreview ? "is-idle" :
+        !choice.Online ? "is-warn" :
+        choice.LooksVirtual ? "is-idle" : "is-ok";
+
+    // ---- form models ----
+
+    public sealed class RolesModel
+    {
+        [Required] public string KotPrinterId { get; set; } = StoredPrinterConfigProvider.PreviewId;
+        [Required] public string BillPrinterId { get; set; } = StoredPrinterConfigProvider.PreviewId;
+    }
+
+    public sealed class LanguageModel
+    {
+        public PrintLanguage KotLanguage { get; set; } = PrintLanguage.Urdu;
+        public PrintLanguage BillLanguage { get; set; } = PrintLanguage.English;
+        public bool KotShowSecondaryLanguage { get; set; } = true;
+        public bool BillShowSecondaryLanguage { get; set; } = true;
+    }
+
+    /// <summary>
+    /// Numbers as text, like the charges form: an empty box has to be a validation message rather
+    /// than a silent zero, and a numeric input that coerces on every keystroke fights whoever is
+    /// halfway through typing.
+    /// </summary>
+    public sealed class PaperModel : IValidatableObject
+    {
+        public string PrinterId { get; set; } = "";
+        public string PrinterName { get; set; } = "";
+
+        public string WidthDots { get; set; } = "";
+        public string CharactersPerLine { get; set; } = "";
+        public string Copies { get; set; } = "";
+        public string FeedLinesBeforeCut { get; set; } = "";
+
+        public bool Cut { get; set; }
+        public bool OpenDrawer { get; set; }
+
+        public EditContext Context { get; private set; } = default!;
+
+        private PrinterConfig Config { get; set; } = default!;
+
+        public static PaperModel From(PrinterConfig config)
+        {
+            var model = new PaperModel
+            {
+                PrinterId = config.Id,
+                PrinterName = config.Name,
+                WidthDots = config.PaperWidthDots.ToString(CultureInfo.InvariantCulture),
+                CharactersPerLine = config.CharactersPerLine.ToString(CultureInfo.InvariantCulture),
+                Copies = config.Copies.ToString(CultureInfo.InvariantCulture),
+                FeedLinesBeforeCut = config.FeedLinesBeforeCut.ToString(CultureInfo.InvariantCulture),
+                Cut = config.Cut,
+                OpenDrawer = config.OpenDrawer,
+                Config = config
+            };
+
+            model.Context = new EditContext(model);
+
+            return model;
+        }
+
+        /// <summary>Writes the parsed values onto the config the save will persist.</summary>
+        public void ApplyTo()
+        {
+            Config.PaperWidthDots = Parse(WidthDots, Config.PaperWidthDots);
+            Config.CharactersPerLine = Parse(CharactersPerLine, Config.CharactersPerLine);
+            Config.Copies = Parse(Copies, Config.Copies);
+            Config.FeedLinesBeforeCut = Parse(FeedLinesBeforeCut, Config.FeedLinesBeforeCut);
+            Config.Cut = Cut;
+            Config.OpenDrawer = OpenDrawer;
+        }
+
+        public IEnumerable<ValidationResult> Validate(ValidationContext context)
+        {
+            foreach (var result in Check(WidthDots, nameof(WidthDots), 128, 2048)) yield return result;
+            foreach (var result in Check(CharactersPerLine, nameof(CharactersPerLine), 16, 96)) yield return result;
+            foreach (var result in Check(Copies, nameof(Copies), 1, 5)) yield return result;
+            foreach (var result in Check(FeedLinesBeforeCut, nameof(FeedLinesBeforeCut), 0, 10)) yield return result;
+        }
+
+        private static IEnumerable<ValidationResult> Check(string raw, string field, int min, int max)
+        {
+            var value = (raw ?? "").Trim();
+
+            if (value.Length == 0)
+            {
+                yield return new ValidationResult("Enter a number.", [field]);
+                yield break;
+            }
+
+            if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+            {
+                yield return new ValidationResult("Whole numbers only.", [field]);
+                yield break;
+            }
+
+            if (parsed < min || parsed > max)
+            {
+                yield return new ValidationResult($"Must be between {min} and {max}.", [field]);
+            }
+        }
+
+        private static int Parse(string raw, int fallback) =>
+            int.TryParse((raw ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed)
+                ? parsed
+                : fallback;
+    }
+}
