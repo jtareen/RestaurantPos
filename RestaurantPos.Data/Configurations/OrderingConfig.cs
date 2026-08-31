@@ -39,6 +39,22 @@ public class RestaurantSettingsConfig : IEntityTypeConfiguration<RestaurantSetti
                 (service_charge_amount_paisa IS NULL OR service_charge_amount_paisa >= 0)
                 AND (tax_amount_paisa IS NULL OR tax_amount_paisa >= 0)
                 """);
+
+            // --- Purchase tax: what the restaurant pays its suppliers, not what it charges
+            //     its customers. Off by default. ---
+
+            t.HasCheckConstraint("ck_settings_purchase_tax_mode",
+                "purchase_tax_mode IS NULL OR " + EnumSql.In<TaxMode>("purchase_tax_mode"));
+
+            // Enabled means both defaults are set; disabled means neither is. One state,
+            // one representation, same as every other shape check in this schema.
+            t.HasCheckConstraint("ck_settings_purchase_tax_shape", """
+                (purchase_tax_enabled AND purchase_tax_rate IS NOT NULL AND purchase_tax_mode IS NOT NULL)
+                OR (NOT purchase_tax_enabled AND purchase_tax_rate IS NULL AND purchase_tax_mode IS NULL)
+                """);
+
+            t.HasCheckConstraint("ck_settings_purchase_tax_rate_range",
+                "purchase_tax_rate IS NULL OR (purchase_tax_rate >= 0 AND purchase_tax_rate <= 100)");
         });
 
         b.HasKey(x => x.Id);
@@ -58,6 +74,12 @@ public class RestaurantSettingsConfig : IEntityTypeConfiguration<RestaurantSetti
             .HasConversion(new SnakeCaseEnumConverter<ChargeType>())
             .IsRequired().HasMaxLength(10);
         b.Property(x => x.TaxRate).HasPrecision(5, 2);
+
+        b.Property(x => x.PurchaseTaxEnabled).IsRequired().HasDefaultValue(false);
+        b.Property(x => x.PurchaseTaxRate).HasPrecision(5, 2);
+        b.Property(x => x.PurchaseTaxMode)
+            .HasConversion(new SnakeCaseEnumConverter<TaxMode>())
+            .HasMaxLength(10);
     }
 }
 
