@@ -85,16 +85,29 @@ public enum ExpensePaymentStatus
     Unpaid
 }
 
-/// <summary>kg_g | litre_ml | dozen_pcs | kg_only | litre_only | pcs_only | pack_pcs | custom</summary>
+/// <summary>
+/// kg_g | litre_ml | dozen_pcs | pack_pcs | box_pcs | carton_bottles | kg_only | litre_only
+/// | pcs_only | custom
+///
+/// How an ingredient is bought against how it is used, and the only thing that decides what
+/// the UI locks on the item form. The three "only" presets mean there is no smaller unit at
+/// all — bought and used the same way, factor 1.
+///
+/// Stored so the form can re-highlight the button the Owner originally pressed. Everything
+/// functional lives in the three columns it fills in — purchase_unit, base_unit and
+/// units_per_purchase — so a preset is a shortcut, never a constraint on what can be entered.
+/// </summary>
 public enum UnitPreset
 {
     KgG,
     LitreMl,
     DozenPcs,
+    PackPcs,
+    BoxPcs,
+    CartonBottles,
     KgOnly,
     LitreOnly,
     PcsOnly,
-    PackPcs,
     Custom
 }
 

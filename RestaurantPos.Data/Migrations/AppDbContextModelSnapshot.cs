@@ -1044,7 +1044,7 @@ namespace RestaurantPos.Data.Migrations
 
                             t.HasCheckConstraint("ck_inventory_thresholds_non_negative", "reorder_threshold_base IS NULL OR reorder_threshold_base >= 0");
 
-                            t.HasCheckConstraint("ck_inventory_unit_preset", "unit_preset IN ('kg_g', 'litre_ml', 'dozen_pcs', 'kg_only', 'litre_only', 'pcs_only', 'pack_pcs', 'custom')");
+                            t.HasCheckConstraint("ck_inventory_unit_preset", "unit_preset IN ('kg_g', 'litre_ml', 'dozen_pcs', 'pack_pcs', 'box_pcs', 'carton_bottles', 'kg_only', 'litre_only', 'pcs_only', 'custom')");
 
                             t.HasCheckConstraint("ck_inventory_units_positive", "units_per_purchase > 0");
                         });
