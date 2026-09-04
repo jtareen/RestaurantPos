@@ -1,0 +1,91 @@
+.count-search {
+    margin: 12px 0;
+}
+
+.count-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 42vh;
+    overflow-y: auto;
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+}
+
+.count-head,
+.count-row {
+    display: grid;
+    grid-template-columns: 1fr 5rem 6rem 4.5rem;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--hairline);
+}
+
+.count-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: #FAFBFC;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.count-row:last-child {
+    border-bottom: none;
+}
+
+.count-name {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
+.count-unit {
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: var(--muted);
+}
+
+.count-system {
+    text-align: right;
+    color: var(--muted);
+    font-size: 0.82rem;
+}
+
+.count-input {
+    padding: 6px 10px;
+    font-size: 0.84rem;
+    text-align: right;
+}
+
+.count-diff {
+    text-align: right;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--muted);
+}
+
+    /* Green for more than expected, amber for less. Less is the one worth looking at — it is
+       either shrinkage or a movement nobody recorded. */
+    .count-diff.is-up {
+        color: #166534;
+    }
+
+    .count-diff.is-down {
+        color: #B54708;
+    }
+
+@media (max-width: 560px) {
+    .count-head,
+    .count-row {
+        grid-template-columns: 1fr 4rem 5rem 3.5rem;
+        padding: 6px 8px;
+    }
+}

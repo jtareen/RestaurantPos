@@ -1,0 +1,251 @@
+﻿@* Writing stock off.
+   
+   A reason is required, and it is an enum rather than free text — "how much did we waste last
+   month, and on what" is a question the Owner will ask, and a note field cannot answer it.
+   
+   The value is shown before the button is pressed. Rs 4,180 of thrown-away chicken should feel
+   like something. *@
+
+@inject InventoryQueryService Query
+@inject StockService Stock
+@inject ISnackbar Snackbar
+@inject ILogger<WastageDialog> Logger
+
+<AppDialog Visible="@Visible" VisibleChanged="HandleVisibleChanged"
+           Title="@($"Write off {_item?.Name}")"
+           ConfirmText="Write it off" ConfirmColor="Color.Warning" BusyText="Saving"
+           Busy="@_saving" OnConfirm="SaveAsync" OnCancel="Close">
+
+    @if (_item is null || _ctx is null)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-3" />
+    }
+    else
+    {
+        <EditForm EditContext="_ctx" OnValidSubmit="SaveAsync">
+            <DataAnnotationsValidator />
+
+            <FormSelect T="int" Label="Where from" Disabled="@_saving"
+                        @bind-Value="_form.LocationId" For="@(() => _form.LocationId)">
+                @foreach (var l in _item.Locations)
+                {
+                    <option value="@l.StorageLocationId">@l.LocationName</option>
+                }
+            </FormSelect>
+
+            <p class="op-available">
+                @if (Source is not null && !Source.IsShort)
+                {
+                    <text>On hand: </text>
+                    <span class="num">@Source.Text</span>
+                }
+                else if (Source is not null)
+                {
+                    <span class="state state-short">@Source.Text</span>
+                    <text> — count it before writing anything off.</text>
+                }
+            </p>
+
+            <FormInput Label="@($"How much? ({_item.PurchaseUnit})")" Required="true" Disabled="@_saving"
+                       InputMode="decimal" MaxLength="12"
+                       @bind-Value="_form.Quantity" For="@(() => _form.Quantity)" />
+
+            <div class="op-step">
+                <span class="unit-legend">Why?</span>
+
+                <div class="op-chips">
+                    @foreach (var reason in Reasons)
+                    {
+                        <button type="button" class="op-chip @(_form.Reason == reason.Value ? "is-on" : null)"
+                                disabled="@_saving" @onclick="() => _form.Reason = reason.Value">
+                            @reason.Label
+                        </button>
+                    }
+                </div>
+            </div>
+
+            @if (_batches.Count > 0)
+            {
+                <FormSelect T="int" Label="Which batch" Disabled="@_saving"
+                            @bind-Value="_form.BatchId" For="@(() => _form.BatchId)">
+                    @* Default is FEFO, which is what a write-off almost always is: the lot that
+                       was going to expire first is the one in your hand. *@
+                    <option value="0">Nearest expiry first (recommended)</option>
+                    @foreach (var b in _batches)
+                    {
+                        <option value="@b.BatchId">
+                            @(b.ExpiryDate?.ToString("dd MMM yyyy") ?? "No expiry") — @b.RemainingText
+                        </option>
+                    }
+                </FormSelect>
+            }
+
+            <FormTextArea Label="Notes" Disabled="@_saving" Placeholder="Optional"
+                          @bind-Value="_form.Notes" For="@(() => _form.Notes)" />
+
+            @if (ValuePaisa > 0)
+            {
+                <div class="op-value">
+                    Writing off <span class="num">@Money.Format(ValuePaisa)</span> at current cost.
+                </div>
+            }
+
+            <EnterSubmit />
+        </EditForm>
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+    [Parameter] public int? ItemId { get; set; }
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private ItemDetail? _item;
+    private List<BatchRow> _batches = [];
+
+    private WastageFormModel _form = new();
+    private EditContext? _ctx;
+    private bool _saving;
+
+    private int? _loadedFor;
+
+    // CountCorrection is deliberately absent: a count is not wastage, and the service refuses it
+    // anyway. Offering it here would only teach the Owner to file counts as waste, which is
+    // exactly what would poison the wastage report.
+    private static readonly (StockReason Value, string Label)[] Reasons =
+    [
+        (StockReason.Spoiled, "Spoiled"),
+        (StockReason.Expired, "Expired"),
+        (StockReason.Damaged, "Damaged"),
+        (StockReason.Spillage, "Spillage"),
+        (StockReason.StaffMeal, "Staff meal"),
+        (StockReason.Other, "Other")
+    ];
+
+    private LocationQuantity? Source =>
+        _item?.Locations.FirstOrDefault(l => l.StorageLocationId == _form.LocationId);
+
+    private int ValuePaisa =>
+        _item is not null && decimal.TryParse(_form.Quantity, out var q) && q > 0
+            ? (int)decimal.Round(
+                Quantities.ToBaseUnits(q, _item.UnitsPerPurchase) * _item.AvgCostPerBasePaisa, 0)
+            : 0;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible || ItemId is null) { _loadedFor = null; return; }
+        if (_loadedFor == ItemId) return;
+
+        _loadedFor = ItemId;
+        await LoadAsync(ItemId.Value);
+    }
+
+    private async Task LoadAsync(int itemId)
+    {
+        try
+        {
+            _item = await Query.ItemAsync(itemId);
+            if (_item is null) return;
+
+            _form = new WastageFormModel
+            {
+                LocationId = _item.Locations
+                    .OrderByDescending(l => l.QuantityBase)
+                    .FirstOrDefault()?.StorageLocationId ?? 0
+            };
+
+            _ctx = new EditContext(_form);
+
+            _batches = _item.TracksExpiry ? await Query.BatchesAsync(itemId) : [];
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load item {ItemId} for write-off", itemId);
+            Snackbar.Add("Couldn't open that item.", Severity.Error);
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving || _item is null || _ctx is null || !_ctx.Validate()) return;
+
+        _saving = true;
+
+        try
+        {
+            var quantity = decimal.Parse(_form.Quantity);
+            var value = ValuePaisa;
+
+            var result = await Stock.WasteAsync(
+                _item.Id,
+                _form.LocationId,
+                Quantities.ToBaseUnits(quantity, _item.UnitsPerPurchase),
+                _form.Reason,
+                _form.Notes,
+                stockBatchId: _form.BatchId == 0 ? null : _form.BatchId);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't write that off."), Severity.Error);
+                return;
+            }
+
+            Snackbar.Add($"Wrote off {Money.Format(value)} of {_item.Name}", Severity.Success);
+
+            await OnSaved.InvokeAsync();
+            await Close();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Write-off failed for item {ItemId}", _item.Id);
+            Snackbar.Add("Couldn't write that off. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void HandleVisibleChanged(bool visible)
+    {
+        if (!visible) _ = Close();
+    }
+
+    private async Task Close()
+    {
+        _item = null;
+        _batches = [];
+        _ctx = null;
+        _loadedFor = null;
+        await VisibleChanged.InvokeAsync(false);
+    }
+
+    public sealed class WastageFormModel : IValidatableObject
+    {
+        [Range(1, int.MaxValue, ErrorMessage = "Pick a location.")]
+        public int LocationId { get; set; }
+
+        [Required(ErrorMessage = "Enter a quantity.")]
+        [RegularExpression(@"^\d{1,9}(\.\d{1,3})?$", ErrorMessage = "Numbers only.")]
+        public string Quantity { get; set; } = "";
+
+        /// <summary>Chips rather than a select, so it needs no For and no validation attribute —
+        /// it always holds a legal value.</summary>
+        public StockReason Reason { get; set; } = StockReason.Spoiled;
+
+        /// <summary>Zero means "let FEFO choose".</summary>
+        public int BatchId { get; set; }
+
+        [StringLength(300, ErrorMessage = "Notes are too long.")]
+        public string Notes { get; set; } = "";
+
+        public IEnumerable<ValidationResult> Validate(ValidationContext context)
+        {
+            if (decimal.TryParse(Quantity, out var q) && q <= 0)
+            {
+                yield return new ValidationResult("Enter a quantity above zero.", [nameof(Quantity)]);
+            }
+        }
+    }
+}

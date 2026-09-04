@@ -1,0 +1,74 @@
+.op-available {
+    margin: 8px 0 14px;
+    font-size: 0.8rem;
+    color: var(--muted);
+}
+
+.op-step {
+    margin: 16px 0;
+}
+
+.unit-legend {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 8px;
+}
+
+.op-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.op-chip {
+    padding: 7px 13px;
+    border: 1px solid var(--hairline);
+    border-radius: 999px;
+    background: var(--surface);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color .12s, background .12s, color .12s;
+}
+
+    .op-chip:hover:not(:disabled) {
+        border-color: var(--brand-300);
+        background: var(--brand-50);
+    }
+
+    .op-chip.is-on {
+        border-color: var(--brand-500);
+        background: var(--brand-500);
+        color: #fff;
+    }
+
+    .op-chip:disabled {
+        opacity: .55;
+        cursor: not-allowed;
+    }
+
+    .op-chip:focus-visible {
+        outline: 2px solid var(--brand-500);
+        outline-offset: 2px;
+    }
+
+/* Money, before the button is pressed. Throwing away four thousand rupees of chicken should
+   read as a number, not as a quantity. */
+.op-value {
+    margin-top: 16px;
+    padding: 10px 12px;
+    border: 1px solid #FDE68A;
+    border-radius: 8px;
+    background: #FFFBEB;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: #92400E;
+}
+
+.state-short {
+    background: #FEE2E2;
+    color: #991B1B;
+}

@@ -1,0 +1,253 @@
+﻿@page "/inventory"
+@using RestaurantPos.Web.Components.Features.Inventory.Shared
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject InventoryQueryService Inventory
+@inject PurchasingQueryService Purchasing
+@inject NavigationManager Nav
+@inject ILogger<Overview> Logger
+
+@* The only screen the Owner needs to open daily.
+   
+   Six figures in the order he asks them, each a link, then three lists of things to actually do.
+   Every list is capped — an Owner who scrolls a dashboard is an Owner who stops opening it. *@
+
+<TablePanel Title="Inventory" Subtitle="@SubtitleText">
+
+    <Actions>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Inventory2"
+                   Href="/inventory/stock">Stock</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Add"
+                   Href="/inventory/purchases/new">New purchase</MudButton>
+    </Actions>
+
+    <ChildContent>
+        <div class="stats">
+            <StatCard Label="To buy"
+                      Value="@_stock.NeedsBuyingCount.ToString()"
+                      Note="@(_stock.OutOfStockCount > 0 ? $"{_stock.OutOfStockCount} out of stock" : "Nothing running low")"
+                      Tone="StatCard.CardTone.Warning"
+                      Muted="@(_stock.NeedsBuyingCount == 0)" />
+
+            <StatCard Label="Stock value"
+                      Value="@_stock.StockValueText"
+                      Note="at current average cost" />
+
+            <StatCard Label="You owe"
+                      Value="@_money.PayableText"
+                      Note="@(_money.OverduePaisa > 0 ? $"{Money.Format(_money.OverduePaisa)} overdue" : "nothing overdue")"
+                      Tone="StatCard.CardTone.Warning"
+                      Muted="@(_money.PayablePaisa == 0)" />
+
+            <StatCard Label="Bought this month"
+                      Value="@_money.BoughtText"
+                      Note="@($"{_money.PurchaseCountThisMonth} bill{(_money.PurchaseCountThisMonth == 1 ? "" : "s")}")" />
+
+            @* Accrual and cash side by side. They are different questions and the notes say so —
+               what was bought this month is not what was handed over this month. *@
+            <StatCard Label="Paid this month"
+                      Value="@_money.PaidText"
+                      Note="@(_money.GapPaisa > 0 ? $"{Money.Format(_money.GapPaisa)} less than bought" : "cash out to suppliers")" />
+
+            <StatCard Label="Wasted this month"
+                      Value="@_stock.WastageText"
+                      Note="at current cost"
+                      Muted="@(_stock.WastageThisMonthPaisa == 0)" />
+        </div>
+
+        @if (_stock.PendingDeductionCount > 0)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mx-4 mb-2">
+                @_stock.PendingDeductionCount kitchen line@(_stock.PendingDeductionCount == 1 ? "" : "s")
+                @(_stock.PendingDeductionCount == 1 ? "has" : "have") not had stock deducted yet.
+                Your stock figures are higher than reality until that clears.
+            </MudAlert>
+        }
+
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mx-4" />
+        }
+        else if (AllClear)
+        {
+            <div class="ov-clear">
+                <EmptyState Icon="@Icons.Material.Outlined.CheckCircle"
+                            Title="Nothing needs attention"
+                            Description="Stock is above its alert levels, nothing is near expiry, and no bill is overdue." />
+            </div>
+        }
+        else
+        {
+            <div class="ov-lists">
+
+                @if (_toBuy.Count > 0)
+                {
+                    <section class="ov-card">
+                        <header class="ov-head">
+                            <span class="eyebrow">Needs buying</span>
+                            <a href="/inventory/stock">See all</a>
+                        </header>
+
+                        <ul class="ov-list">
+                            @foreach (var item in _toBuy)
+                            {
+                                <li class="ov-row">
+                                    <div class="ov-main">
+                                        <span class="ov-name">@item.Name</span>
+                                        <span class="ov-meta">
+                                            @(item.IsOutOfStock ? "out of stock" : $"{item.TotalText} left")
+                                        </span>
+                                    </div>
+
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary"
+                                               Href="/inventory/purchases/new">Buy</MudButton>
+                                </li>
+                            }
+                        </ul>
+                    </section>
+                }
+
+                @if (_expiring.Count > 0)
+                {
+                    <section class="ov-card">
+                        <header class="ov-head">
+                            <span class="eyebrow">Expiring</span>
+                            <a href="/inventory/stock">See all</a>
+                        </header>
+
+                        <ul class="ov-list">
+                            @foreach (var batch in _expiring)
+                            {
+                                <li class="ov-row">
+                                    <div class="ov-main">
+                                        <span class="ov-name">@batch.ItemName</span>
+                                        <span class="ov-meta">
+                                            @batch.RemainingText in @batch.LocationName ·
+                                            <span class="@(batch.Status == ExpiryStatus.Expired ? "is-late" : null)">
+                                                @ExpiryText(batch)
+                                            </span>
+                                        </span>
+                                    </div>
+
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Warning"
+                                               OnClick="() => OpenWaste(batch.ItemId)">Write off</MudButton>
+                                </li>
+                            }
+                        </ul>
+                    </section>
+                }
+
+                @if (_overdue.Count > 0)
+                {
+                    <section class="ov-card">
+                        <header class="ov-head">
+                            <span class="eyebrow">Overdue bills</span>
+                            <a href="/inventory/suppliers">See all</a>
+                        </header>
+
+                        <ul class="ov-list">
+                            @foreach (var supplier in _overdue)
+                            {
+                                <li class="ov-row">
+                                    <div class="ov-main">
+                                        <span class="ov-name">@supplier.Name</span>
+                                        <span class="ov-meta is-late">
+                                            @Money.Format(supplier.OverduePaisa) past due
+                                        </span>
+                                    </div>
+
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary"
+                                               Href="@($"/inventory/suppliers/{supplier.Id}")">Pay</MudButton>
+                                </li>
+                            }
+                        </ul>
+                    </section>
+                }
+            </div>
+        }
+    </ChildContent>
+</TablePanel>
+
+<WastageDialog Visible="@_wasteOpen" VisibleChanged="OnWasteVisibleChanged"
+               ItemId="@_wasteItemId" OnSaved="ReloadAsync" />
+
+@code {
+    private InventorySummary _stock = new(0, 0, 0, 0, 0, 0, 0);
+    private PurchasingSummary _money = new(0, 0, 0, 0, 0, 0, 0);
+
+    private List<StockGridRow> _toBuy = [];
+    private List<BatchRow> _expiring = [];
+    private List<SupplierRow> _overdue = [];
+
+    private readonly DateOnly _today = DateOnly.FromDateTime(DateTime.Now);
+
+    private bool _loading = true;
+    private bool _wasteOpen;
+    private int? _wasteItemId;
+
+    private bool AllClear => _toBuy.Count == 0 && _expiring.Count == 0 && _overdue.Count == 0;
+
+    private string SubtitleText =>
+        AllClear && !_loading ? "All clear" : DateTime.Now.ToString("dddd, dd MMMM");
+
+    protected override async Task OnInitializedAsync() => await ReloadAsync();
+
+    private async Task ReloadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            _stock = await Inventory.SummaryAsync();
+            _money = await Purchasing.SummaryAsync();
+
+            _toBuy = await Inventory.NeedsBuyingAsync(5);
+
+            _expiring = (await Inventory.BatchesAsync(onlyExpiring: true)).Take(5).ToList();
+
+            _overdue = (await Purchasing.SuppliersAsync())
+                .Where(s => s.OverduePaisa > 0)
+                .OrderByDescending(s => s.OverduePaisa)
+                .Take(5)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load the inventory overview");
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>"Expired 3 days ago" / "2 days left" — the number he acts on, not a date.</summary>
+    private string ExpiryText(BatchRow batch)
+    {
+        var days = batch.DaysLeft(_today);
+
+        return days switch
+        {
+            null => "no expiry",
+            < 0 => $"expired {-days.Value} day{(days.Value == -1 ? "" : "s")} ago",
+            0 => "expires today",
+            _ => $"{days.Value} day{(days.Value == 1 ? "" : "s")} left"
+        };
+    }
+
+    private void OpenWaste(int itemId)
+    {
+        _wasteItemId = itemId;
+        _wasteOpen = true;
+    }
+
+    private void OnWasteVisibleChanged(bool visible)
+    {
+        _wasteOpen = visible;
+        if (!visible) _wasteItemId = null;
+    }
+}

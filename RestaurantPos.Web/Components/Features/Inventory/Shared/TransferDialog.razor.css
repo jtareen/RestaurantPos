@@ -1,0 +1,24 @@
+.op-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+@media (max-width: 520px) {
+    .op-pair {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Sits directly under the source picker, so the constraint is visible before the quantity box
+   is touched rather than after the save is refused. */
+.op-available {
+    margin: 8px 0 14px;
+    font-size: 0.8rem;
+    color: var(--muted);
+}
+
+.state-short {
+    background: #FEE2E2;
+    color: #991B1B;
+}

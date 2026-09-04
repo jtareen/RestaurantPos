@@ -1,0 +1,230 @@
+﻿@* Moving stock between rooms.
+   
+   Blocked outright when the source holds less than asked for — including out of the kitchen.
+   A transfer happens between rushes with the sacks in front of you, so there is no cost to
+   stopping and no reason to let bad data through. The available figure is shown live beside
+   the source so the refusal is visible before it happens. *@
+
+@inject InventoryQueryService Query
+@inject StockService Stock
+@inject ISnackbar Snackbar
+@inject ILogger<TransferDialog> Logger
+
+<AppDialog Visible="@Visible" VisibleChanged="HandleVisibleChanged"
+           Title="@($"Move {_item?.Name}")"
+           ConfirmText="Move stock" BusyText="Moving"
+           Busy="@_saving" OnConfirm="SaveAsync" OnCancel="Close">
+
+    @if (_item is null || _ctx is null)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-3" />
+    }
+    else
+    {
+        <EditForm EditContext="_ctx" OnValidSubmit="SaveAsync">
+            <DataAnnotationsValidator />
+
+            <div class="op-pair">
+                <FormSelect T="int" Label="From" Disabled="@_saving"
+                            @bind-Value="_form.FromId" For="@(() => _form.FromId)">
+                    @foreach (var l in _item.Locations)
+                    {
+                        <option value="@l.StorageLocationId">@l.LocationName</option>
+                    }
+                </FormSelect>
+
+                <FormSelect T="int" Label="To" Disabled="@_saving"
+                            @bind-Value="_form.ToId" For="@(() => _form.ToId)">
+                    @foreach (var l in _item.Locations.Where(l => l.StorageLocationId != _form.FromId))
+                    {
+                        <option value="@l.StorageLocationId">@l.LocationName</option>
+                    }
+                </FormSelect>
+            </div>
+
+            <p class="op-available">
+                @if (Source is null)
+                {
+                    <text>—</text>
+                }
+                else if (Source.IsShort)
+                {
+                    <span class="state state-short">@Source.Text</span>
+                    <text> — nothing here to move. Count it or bring stock in first.</text>
+                }
+                else
+                {
+                    <text>Available in @Source.LocationName: </text>
+                    <span class="num">@Source.Text</span>
+                }
+            </p>
+
+            <FormInput Label="@($"How much? ({_item.PurchaseUnit})")" Required="true" Disabled="@_saving"
+                       InputMode="decimal" MaxLength="12" Placeholder="e.g. 5"
+                       @bind-Value="_form.Quantity" For="@(() => _form.Quantity)" />
+
+            @if (TooMuch)
+            {
+                @* The service refuses this too. Saying it here only stops the Owner finding out
+                   after he has pressed the button. *@
+                <p class="validation-message">
+                    That's more than @Source!.LocationName holds. Move @Source.Text or less.
+                </p>
+            }
+
+            <FormTextArea Label="Notes" Disabled="@_saving" Placeholder="Optional"
+                          @bind-Value="_form.Notes" For="@(() => _form.Notes)" />
+
+            @if (_item.TracksExpiry)
+            {
+                <p class="field-hint">
+                    Batches travel with the stock — the oldest lots move first, and their expiry
+                    dates go with them.
+                </p>
+            }
+
+            <EnterSubmit />
+        </EditForm>
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+    [Parameter] public int? ItemId { get; set; }
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private ItemDetail? _item;
+    private TransferFormModel _form = new();
+    private EditContext? _ctx;
+    private bool _saving;
+
+    private int? _loadedFor;
+
+    private LocationQuantity? Source =>
+        _item?.Locations.FirstOrDefault(l => l.StorageLocationId == _form.FromId);
+
+    private bool TooMuch =>
+        Source is not null && _item is not null
+        && decimal.TryParse(_form.Quantity, out var q) && q > 0
+        && Quantities.ToBaseUnits(q, _item.UnitsPerPurchase) > Source.QuantityBase;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible || ItemId is null) { _loadedFor = null; return; }
+        if (_loadedFor == ItemId) return;
+
+        _loadedFor = ItemId;
+        await LoadAsync(ItemId.Value);
+    }
+
+    private async Task LoadAsync(int itemId)
+    {
+        try
+        {
+            _item = await Query.ItemAsync(itemId);
+            if (_item is null) return;
+
+            // Defaults to moving out of the fullest room into somewhere else, which is what a
+            // transfer almost always is.
+            var source = _item.Locations.OrderByDescending(l => l.QuantityBase).FirstOrDefault();
+            var target = _item.Locations.FirstOrDefault(
+                l => l.StorageLocationId != source?.StorageLocationId);
+
+            _form = new TransferFormModel
+            {
+                FromId = source?.StorageLocationId ?? 0,
+                ToId = target?.StorageLocationId ?? 0
+            };
+
+            _ctx = new EditContext(_form);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load item {ItemId} for transfer", itemId);
+            Snackbar.Add("Couldn't open that item.", Severity.Error);
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving || _item is null || _ctx is null || !_ctx.Validate()) return;
+
+        _saving = true;
+
+        try
+        {
+            var quantity = decimal.Parse(_form.Quantity);
+
+            var result = await Stock.TransferAsync(
+                _item.Id, _form.FromId, _form.ToId,
+                Quantities.ToBaseUnits(quantity, _item.UnitsPerPurchase),
+                quantityEntered: quantity,
+                notes: _form.Notes);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't move that stock."), Severity.Error);
+                return;
+            }
+
+            Snackbar.Add($"Moved {quantity:0.###} {_item.PurchaseUnit} of {_item.Name}", Severity.Success);
+
+            await OnSaved.InvokeAsync();
+            await Close();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Transfer failed for item {ItemId}", _item.Id);
+            Snackbar.Add("Couldn't move that stock. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void HandleVisibleChanged(bool visible)
+    {
+        if (!visible) _ = Close();
+    }
+
+    private async Task Close()
+    {
+        _item = null;
+        _ctx = null;
+        _loadedFor = null;
+        await VisibleChanged.InvokeAsync(false);
+    }
+
+    public sealed class TransferFormModel : IValidatableObject
+    {
+        [Range(1, int.MaxValue, ErrorMessage = "Pick a location.")]
+        public int FromId { get; set; }
+
+        [Range(1, int.MaxValue, ErrorMessage = "Pick a location.")]
+        public int ToId { get; set; }
+
+        [Required(ErrorMessage = "Enter a quantity.")]
+        [RegularExpression(@"^\d{1,9}(\.\d{1,3})?$", ErrorMessage = "Numbers only.")]
+        public string Quantity { get; set; } = "";
+
+        [StringLength(300, ErrorMessage = "Notes are too long.")]
+        public string Notes { get; set; } = "";
+
+        // Zero passes the regex but is not a transfer, and the two pickers can land on the same
+        // room when an item only exists in one.
+        public IEnumerable<ValidationResult> Validate(ValidationContext context)
+        {
+            if (FromId == ToId && FromId != 0)
+            {
+                yield return new ValidationResult("Pick two different locations.", [nameof(ToId)]);
+            }
+
+            if (decimal.TryParse(Quantity, out var q) && q <= 0)
+            {
+                yield return new ValidationResult("Enter a quantity above zero.", [nameof(Quantity)]);
+            }
+        }
+    }
+}
