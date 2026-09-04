@@ -1,0 +1,312 @@
+﻿@page "/inventory/payments"
+@using RestaurantPos.Web.Components.Features.Purchasing.Shared
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject PurchasingQueryService Query
+@inject SupplierPaymentService Payments
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+@inject ILogger<PaymentsRegister> Logger
+
+<TablePanel Title="Payments" Subtitle="@SubtitleText">
+
+    <Actions>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Add"
+                   OnClick="() => _paymentOpen = true">Record payment</MudButton>
+    </Actions>
+
+    <Toolbar>
+        <div class="reg-filters">
+            <FilterSelect Label="Supplier" Options="_supplierOptions"
+                          Value="@_supplierId" ValueChanged="OnSupplierChangedAsync"
+                          Disabled="@_loading" />
+
+            <FilterSelect Label="Direction" Options="DirectionOptions"
+                          Value="@_directionId" ValueChanged="OnDirectionChangedAsync"
+                          Disabled="@_loading" />
+
+            <FilterSelect Label="Method" Options="MethodOptions"
+                          Value="@_methodId" ValueChanged="OnMethodChangedAsync"
+                          Disabled="@_loading" />
+        </div>
+
+        <DateRangeFilter Value="@_dates" ValueChanged="OnDatesChangedAsync" Disabled="@_loading" />
+    </Toolbar>
+
+    <ChildContent>
+        <div class="stats">
+            <StatCard Label="Paid out"
+                      Value="@Money.Format(_paidOut)"
+                      Note="@($"{_paidCount} payment{(_paidCount == 1 ? "" : "s")}")" />
+
+            <StatCard Label="Refunded back"
+                      Value="@Money.Format(_received)"
+                      Note="@(_received == 0 ? "None" : "money returned by suppliers")"
+                      Muted="@(_received == 0)" />
+
+            @* Money handed over that is not against any particular bill. Not a mistake — it is
+               credit sitting on the supplier's account — but worth being able to see. *@
+            <StatCard Label="On account"
+                      Value="@Money.Format(_onAccount)"
+                      Note="@(_onAccount == 0 ? "All applied to bills" : "not applied to a bill")"
+                      Muted="@(_onAccount == 0)" />
+        </div>
+
+        <MudTable T="PaymentRow" @ref="_table" ServerData="LoadServerDataAsync"
+                  Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
+            <HeaderContent>
+                <MudTh>Payment</MudTh>
+                <MudTh>Date</MudTh>
+                <MudTh>Supplier</MudTh>
+                <MudTh>Method</MudTh>
+                <MudTh Class="text-right">Amount</MudTh>
+                <MudTh Class="text-right">On account</MudTh>
+                <MudTh></MudTh>
+            </HeaderContent>
+
+            <RowTemplate>
+                <MudTd DataLabel="Payment">
+                    <div class="reg-doc">
+                        <span class="reg-no @(context.IsVoided ? "is-void" : null)">@context.PaymentNo</span>
+                        @if (context.Reference is not null)
+                        {
+                            <span class="reg-sub">@context.Reference</span>
+                        }
+                    </div>
+                </MudTd>
+
+                <MudTd DataLabel="Date">@context.PaymentDate.ToString("dd MMM yyyy")</MudTd>
+
+                <MudTd DataLabel="Supplier">
+                    <a class="reg-link" href="/inventory/suppliers/@context.SupplierId">@context.SupplierName</a>
+                </MudTd>
+
+                <MudTd DataLabel="Method">
+                    @context.MethodLabel
+                    @if (context.IsRefund)
+                    {
+                        <span class="state state-served">Refund</span>
+                    }
+                </MudTd>
+
+                <MudTd DataLabel="Amount" Class="text-right">
+                    <span class="num @(context.IsVoided ? "is-void" : null)">@context.AmountText</span>
+                </MudTd>
+
+                <MudTd DataLabel="On account" Class="text-right">
+                    @if (context.OnAccountPaisa > 0 && !context.IsVoided)
+                    {
+                        <span class="num is-account">@Money.Format(context.OnAccountPaisa)</span>
+                    }
+                    else
+                    {
+                        <span class="reg-sub">—</span>
+                    }
+                </MudTd>
+
+                <MudTd Class="text-right">
+                    @if (context.IsVoided)
+                    {
+                        <span class="state state-inactive">Voided</span>
+                    }
+                    else
+                    {
+                        <MudIconButton Icon="@Icons.Material.Outlined.Block" Size="Size.Small"
+                                       Color="Color.Error" Disabled="@_saving" title="Void"
+                                       OnClick="() => RequestVoid(context)" />
+                    }
+                </MudTd>
+            </RowTemplate>
+
+            <NoRecordsContent>
+                @if (HasFilters)
+                {
+                    <text>No payment matches those filters.</text>
+                }
+                else
+                {
+                    <EmptyState Icon="@Icons.Material.Outlined.Payments"
+                                Title="No payments yet"
+                                Description="Record what you hand over, and every supplier balance keeps itself." />
+                }
+            </NoRecordsContent>
+
+            <LoadingContent><text>Loading payments</text></LoadingContent>
+
+            <PagerContent>
+                <div class="panel-footer">
+                    <MudTablePager PageSizeOptions="new[] { 25, 50, 100 }"
+                                   InfoFormat="{first_item}-{last_item} of {all_items}" />
+                </div>
+            </PagerContent>
+        </MudTable>
+    </ChildContent>
+</TablePanel>
+
+<SupplierPaymentDialog Visible="@_paymentOpen" VisibleChanged="v => _paymentOpen = v"
+                       OnSaved="ReloadAsync" />
+
+<AppDialog Visible="@_voidOpen" VisibleChanged="OnVoidVisibleChanged"
+           Title="@($"Void {_voidTarget?.PaymentNo}?")"
+           ConfirmText="Void payment" ConfirmColor="Color.Error"
+           Busy="@_saving" BusyText="Voiding"
+           OnConfirm="ConfirmVoidAsync" OnCancel="CloseVoid">
+    <MudText Typo="Typo.body2">
+        @* Money that did not actually change hands can always be un-said, so there is no gate
+           here — but the bills it settled go straight back to outstanding. *@
+        @_voidTarget?.SupplierName will be owed @(_voidTarget is null ? "" : Money.Format(_voidTarget.AmountPaisa))
+        again, and any bill this settled goes back to outstanding.
+    </MudText>
+</AppDialog>
+
+@code {
+    private MudTable<PaymentRow>? _table;
+
+    private string _supplierId = "", _directionId = "", _methodId = "";
+    private DatePeriod _dates;
+
+    private IReadOnlyList<FilterChoice> _supplierOptions = [];
+
+    private static readonly FilterChoice[] DirectionOptions =
+    [
+        new(nameof(PaymentDirection.Paid), "Paid out"),
+        new(nameof(PaymentDirection.Received), "Refunds")
+    ];
+
+    private static readonly FilterChoice[] MethodOptions =
+    [
+        new(nameof(PaymentMethod.Cash), "Cash"),
+        new(nameof(PaymentMethod.BankTransfer), "Bank transfer"),
+        new(nameof(PaymentMethod.Cheque), "Cheque"),
+        new(nameof(PaymentMethod.Card), "Card"),
+        new(nameof(PaymentMethod.Other), "Other")
+    ];
+
+    private int _total, _paidOut, _received, _onAccount, _paidCount;
+    private bool _loading, _saving, _paymentOpen, _voidOpen;
+    private PaymentRow? _voidTarget;
+
+    private bool HasFilters =>
+        _supplierId.Length > 0 || _directionId.Length > 0 || _methodId.Length > 0 || _dates.HasValue;
+
+    private string SubtitleText => HasFilters ? $"{_total} matching" : $"{_total} recorded";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _supplierOptions = (await Query.SuppliersAsync(includeInactive: true))
+                .Select(s => new FilterChoice(s.Id.ToString(), s.Name))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load suppliers for the payment filter");
+        }
+    }
+
+    private async Task<TableData<PaymentRow>> LoadServerDataAsync(TableState state, CancellationToken ct)
+    {
+        _loading = true;
+
+        try
+        {
+            var result = await Query.PaymentsAsync(CurrentFilter(), state.Page + 1, state.PageSize, ct);
+
+            _total = result.Total;
+
+            // Voided rows stay visible but contribute nothing — the register has to show that a
+            // payment was entered and undone, without that showing up in the totals.
+            var live = result.Items.Where(p => !p.IsVoided).ToList();
+
+            _paidOut = live.Where(p => !p.IsRefund).Sum(p => p.AmountPaisa);
+            _received = live.Where(p => p.IsRefund).Sum(p => p.AmountPaisa);
+            _onAccount = live.Sum(p => p.OnAccountPaisa);
+            _paidCount = live.Count(p => !p.IsRefund);
+
+            await InvokeAsync(StateHasChanged);
+
+            return new TableData<PaymentRow> { Items = result.Items, TotalItems = result.Total };
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load payments");
+            Snackbar.Add("Couldn't load payments. Try again.", Severity.Error);
+            return new TableData<PaymentRow> { Items = [], TotalItems = 0 };
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private PaymentFilter CurrentFilter() => new(
+        _dates.From,
+        _dates.To,
+        _supplierId.Length == 0 ? null : int.Parse(_supplierId),
+        _directionId.Length == 0 ? null : Enum.Parse<PaymentDirection>(_directionId),
+        _methodId.Length == 0 ? null : Enum.Parse<PaymentMethod>(_methodId));
+
+    private async Task OnSupplierChangedAsync(string id) { _supplierId = id; await ReloadAsync(); }
+    private async Task OnDirectionChangedAsync(string id) { _directionId = id; await ReloadAsync(); }
+    private async Task OnMethodChangedAsync(string id) { _methodId = id; await ReloadAsync(); }
+    private async Task OnDatesChangedAsync(DatePeriod range) { _dates = range; await ReloadAsync(); }
+
+    private async Task ReloadAsync()
+    {
+        if (_table is not null) await _table.ReloadServerData();
+    }
+
+    private void RequestVoid(PaymentRow row)
+    {
+        _voidTarget = row;
+        _voidOpen = true;
+    }
+
+    private void OnVoidVisibleChanged(bool visible)
+    {
+        if (!visible) CloseVoid();
+    }
+
+    private void CloseVoid()
+    {
+        _voidOpen = false;
+        _voidTarget = null;
+    }
+
+    private async Task ConfirmVoidAsync()
+    {
+        if (_voidTarget is null || _saving) return;
+
+        _saving = true;
+
+        try
+        {
+            var result = await Payments.VoidAsync(_voidTarget.Id);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't void that payment."), Severity.Error);
+                return;
+            }
+
+            Snackbar.Add("Payment voided", Severity.Success);
+            CloseVoid();
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to void payment {PaymentId}", _voidTarget.Id);
+            Snackbar.Add("Couldn't void that payment. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

@@ -1,0 +1,305 @@
+﻿@page "/inventory/suppliers/{SupplierId:int}"
+@using RestaurantPos.Web.Components.Features.Purchasing.Shared
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject PurchasingQueryService Query
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+@inject ILogger<SupplierDetail> Logger
+
+@* The khata.
+   
+   Every entry in date order with the balance as it stood after each — computed here, not stored,
+   because documents get backdated and a stored figure would be right in posting order and wrong
+   in the order the Owner reads. *@
+
+@if (_supplier is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <TablePanel Title="@_supplier.Name" Subtitle="@SubtitleText">
+
+        <Actions>
+            <MudButton Variant="Variant.Text" Size="Size.Small"
+                       StartIcon="@Icons.Material.Outlined.ArrowBack"
+                       Href="/inventory/suppliers">Back</MudButton>
+
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                       StartIcon="@Icons.Material.Outlined.ReceiptLong"
+                       Href="/inventory/purchases/new">New purchase</MudButton>
+
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                       StartIcon="@Icons.Material.Outlined.Payments"
+                       OnClick="() => OpenPayment(null)">Record payment</MudButton>
+        </Actions>
+
+        <ChildContent>
+            <div class="sd-head">
+                <div class="sd-balance @(_supplier.InAdvance ? "is-advance" : null)">
+                    <span class="sd-balance-label">
+                        @(_supplier.WeOwe ? "You owe" : _supplier.InAdvance ? "In advance with them" : "Settled up")
+                    </span>
+                    <span class="sd-balance-value num">@_supplier.BalanceText</span>
+
+                    @if (_supplier.OverduePaisa > 0)
+                    {
+                        <span class="sd-overdue">@Money.Format(_supplier.OverduePaisa) past due</span>
+                    }
+                </div>
+
+                <div class="sd-facts">
+                    <div><span class="sd-key">Phone</span><span>@(_supplier.Phone ?? "—")</span></div>
+                    <div>
+                        <span class="sd-key">Terms</span>
+                        <span>@(_supplier.CreditDays is int d ? $"{d} days credit" : "Cash")</span>
+                    </div>
+                    <div><span class="sd-key">Last bought</span><span>@(_supplier.LastPurchaseDate?.ToString("dd MMM yyyy") ?? "—")</span></div>
+                    <div><span class="sd-key">Last paid</span><span>@(_supplier.LastPaymentDate?.ToString("dd MMM yyyy") ?? "—")</span></div>
+                </div>
+            </div>
+
+            <div class="dlg-tabs sd-tabs">
+                <button type="button" class="dlg-tab @(_tab == Tab.Statement ? "is-current" : null)"
+                        @onclick="() => _tab = Tab.Statement">
+                    Statement
+                </button>
+                <button type="button" class="dlg-tab @(_tab == Tab.Outstanding ? "is-current" : null)"
+                        @onclick="() => _tab = Tab.Outstanding">
+                    Open bills@(_bills.Count > 0 ? $" ({_bills.Count})" : "")
+                </button>
+            </div>
+
+            @if (_tab == Tab.Statement)
+            {
+                <div class="sd-toolbar">
+                    <DateRangeFilter Value="@_dates" ValueChanged="OnDatesChangedAsync" Disabled="@_loading" />
+                </div>
+
+                <MudTable T="StatementRow" Items="_statement" Loading="@_loading"
+                          Dense="true" Hover="false" Elevation="0" Breakpoint="Breakpoint.Sm">
+                    <HeaderContent>
+                        <MudTh>Date</MudTh>
+                        <MudTh>What</MudTh>
+                        <MudTh Class="text-right">They charged</MudTh>
+                        <MudTh Class="text-right">You paid</MudTh>
+                        <MudTh Class="text-right">Balance</MudTh>
+                    </HeaderContent>
+
+                    <RowTemplate>
+                        <MudTd DataLabel="Date">@context.EntryDate.ToString("dd MMM yyyy")</MudTd>
+
+                        <MudTd DataLabel="What">
+                            <div class="sd-what @(context.IsReversal ? "is-reversal" : null)">
+                                <span class="sd-type">
+                                    @context.TypeLabel
+                                    @if (context.EntryType == SupplierLedgerEntryType.Adjustment)
+                                    {
+                                        @* Its own pill so nobody mistakes a hand correction for
+                                           a document that actually happened. *@
+                                        <span class="state state-draft">Manual</span>
+                                    }
+                                </span>
+
+                                @if (context.DocumentNo is not null)
+                                {
+                                    <span class="sd-ref">@context.DocumentNo</span>
+                                }
+                                @if (context.Notes is not null && context.DocumentNo != context.Notes)
+                                {
+                                    <span class="sd-ref">@context.Notes</span>
+                                }
+                            </div>
+                        </MudTd>
+
+                        @* Credit is what they put on the account, debit what came off. Labelled in
+                           the Owner's words rather than in bookkeeping ones. *@
+                        <MudTd DataLabel="They charged" Class="text-right">
+                            @if (context.CreditPaisa is int credit)
+                            {
+                                <span class="num">@Money.Format(credit)</span>
+                            }
+                        </MudTd>
+
+                        <MudTd DataLabel="You paid" Class="text-right">
+                            @if (context.DebitPaisa is int debit)
+                            {
+                                <span class="num sd-paid">@Money.Format(debit)</span>
+                            }
+                        </MudTd>
+
+                        <MudTd DataLabel="Balance" Class="text-right">
+                            <span class="num sd-running">@context.BalanceText</span>
+                        </MudTd>
+                    </RowTemplate>
+
+                    <NoRecordsContent>
+                        @if (_dates.HasValue)
+                        {
+                            <text>Nothing in that period.</text>
+                        }
+                        else
+                        {
+                            <EmptyState Icon="@Icons.Material.Outlined.MenuBook"
+                                        Title="Nothing on their account yet"
+                                        Description="Record a purchase or an opening balance to start the khata." />
+                        }
+                    </NoRecordsContent>
+
+                    <LoadingContent><text>Loading statement</text></LoadingContent>
+                </MudTable>
+            }
+            else
+            {
+                <MudTable T="OutstandingBill" Items="_bills" Loading="@_loading"
+                          Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm"
+                          OnRowClick="OpenBill">
+                    <HeaderContent>
+                        <MudTh>Bill</MudTh>
+                        <MudTh>Date</MudTh>
+                        <MudTh>Due</MudTh>
+                        <MudTh Class="text-right">Total</MudTh>
+                        <MudTh Class="text-right">Outstanding</MudTh>
+                        <MudTh></MudTh>
+                    </HeaderContent>
+
+                    <RowTemplate>
+                        <MudTd DataLabel="Bill"><span class="num">@context.PurchaseNo</span></MudTd>
+                        <MudTd DataLabel="Date">@context.PurchaseDate.ToString("dd MMM yyyy")</MudTd>
+
+                        <MudTd DataLabel="Due">
+                            @if (context.DueDate is null)
+                            {
+                                <span class="sd-key">—</span>
+                            }
+                            else if (context.IsOverdue(_today))
+                            {
+                                <span class="sd-late">@context.DueDate.Value.ToString("dd MMM yyyy")</span>
+                            }
+                            else
+                            {
+                                <text>@context.DueDate.Value.ToString("dd MMM yyyy")</text>
+                            }
+                        </MudTd>
+
+                        <MudTd DataLabel="Total" Class="text-right">
+                            <span class="num">@Money.Format(context.TotalPaisa)</span>
+                        </MudTd>
+
+                        <MudTd DataLabel="Outstanding" Class="text-right">
+                            <span class="num sd-owing">@Money.Format(context.OutstandingPaisa)</span>
+                        </MudTd>
+
+                        <MudTd Class="text-right">
+                            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary"
+                                       OnClick="() => OpenPayment(context.PurchaseId)">Pay</MudButton>
+                        </MudTd>
+                    </RowTemplate>
+
+                    <NoRecordsContent>
+                        <text>Nothing outstanding — every bill is settled.</text>
+                    </NoRecordsContent>
+                </MudTable>
+
+                @if (_bills.Count > 1)
+                {
+                    <div class="sd-payall">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                                   OnClick="() => OpenPayment(null)">
+                            Pay all — @Money.Format(_bills.Sum(b => b.OutstandingPaisa))
+                        </MudButton>
+                    </div>
+                }
+            }
+        </ChildContent>
+    </TablePanel>
+
+    <SupplierPaymentDialog Visible="@_paymentOpen" VisibleChanged="OnPaymentVisibleChanged"
+                           SupplierId="@SupplierId" PurchaseId="@_paymentPurchaseId"
+                           OnSaved="ReloadAsync" />
+}
+
+@code {
+    [Parameter] public int SupplierId { get; set; }
+
+    private enum Tab { Statement, Outstanding }
+
+    private SupplierRow? _supplier;
+    private List<StatementRow> _statement = [];
+    private List<OutstandingBill> _bills = [];
+
+    private readonly DateOnly _today = DateOnly.FromDateTime(DateTime.Now);
+
+    private Tab _tab = Tab.Statement;
+    private DatePeriod _dates;
+    private bool _loading = true;
+
+    private bool _paymentOpen;
+    private int? _paymentPurchaseId;
+
+    private string SubtitleText =>
+        _supplier is null ? "" :
+        _bills.Count == 0 ? "No open bills" :
+        $"{_bills.Count} open bill{(_bills.Count == 1 ? "" : "s")}";
+
+    protected override async Task OnParametersSetAsync() => await ReloadAsync();
+
+    private async Task ReloadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            _supplier = (await Query.SuppliersAsync(includeInactive: true))
+                .FirstOrDefault(s => s.Id == SupplierId);
+
+            if (_supplier is null)
+            {
+                Snackbar.Add("That supplier no longer exists.", Severity.Warning);
+                Nav.NavigateTo("/inventory/suppliers");
+                return;
+            }
+
+            _statement = await Query.StatementAsync(SupplierId, _dates.From, _dates.To);
+            _bills = await Query.OutstandingAsync(SupplierId);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load supplier {SupplierId}", SupplierId);
+            Snackbar.Add("Couldn't load that supplier.", Severity.Error);
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task OnDatesChangedAsync(DatePeriod range)
+    {
+        _dates = range;
+
+        // Only the statement is filtered. Open bills are open whatever period is on screen, and
+        // hiding one because it predates the filter would be a way to forget a debt.
+        _statement = await Query.StatementAsync(SupplierId, _dates.From, _dates.To);
+    }
+
+    private void OpenBill(TableRowClickEventArgs<OutstandingBill> args)
+    {
+        if (args.Item is not null) Nav.NavigateTo($"/inventory/purchases/{args.Item.PurchaseId}");
+    }
+
+    private void OpenPayment(int? purchaseId)
+    {
+        _paymentPurchaseId = purchaseId;
+        _paymentOpen = true;
+    }
+
+    private void OnPaymentVisibleChanged(bool visible)
+    {
+        _paymentOpen = visible;
+        if (!visible) _paymentPurchaseId = null;
+    }
+}

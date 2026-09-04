@@ -1,0 +1,576 @@
+﻿@page "/inventory/purchases/new"
+@using Microsoft.EntityFrameworkCore
+
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject InventoryQueryService Inventory
+@inject PurchasingQueryService Purchasing
+@inject PurchaseService Purchases
+@inject IDbContextFactory<AppDbContext> Factory
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+@inject ILogger<PurchaseEntry> Logger
+
+@* Recording a delivery.
+   
+   Deliberately the same shape as the order pad: a picker on the left, a running document on the
+   right. There is no draft — nothing exists until "Record purchase", and then the bill, its
+   lines, the stock movements, the supplier ledger entry and optionally the payment are all
+   written in one transaction. A delivery abandoned halfway through entry leaves nothing behind. *@
+
+@* Everything sits inside one EditForm. The Form* components render a ValidationMessage
+   whenever For is set, and that throws without a cascading EditContext — so the context is not
+   optional decoration, it is what lets the fields render at all.
+   OnSubmit is a no-op: Enter should not record a delivery. *@
+<EditForm EditContext="_ctx" OnSubmit="NoSubmit">
+
+    <div class="pe">
+
+        <div class="pe-left">
+            <div class="pe-pick">
+                <SearchBox @bind-Value="_search" Placeholder="Search ingredients" OnSearch="OnSearchAsync" />
+
+                @if (_items.Count == 0)
+                {
+                    <EmptyState Icon="@Icons.Material.Outlined.Inventory2"
+                                Title="@(string.IsNullOrWhiteSpace(_search) ? "No ingredients yet" : "Nothing matches that")"
+                                Description="@(string.IsNullOrWhiteSpace(_search) ? "Add them on the stock screen first." : "Try a shorter search.")" />
+                }
+                else
+                {
+                    <ul class="pe-items">
+                        @foreach (var item in _items)
+                        {
+                            <li>
+                                <button type="button" class="pe-item @(_draft?.ItemId == item.ItemId ? "is-on" : null)"
+                                        @onclick="() => StartLine(item)">
+                                    <span class="pe-item-name">@item.Name</span>
+                                    <span class="pe-item-meta">@item.CategoryName · @item.PurchaseUnit</span>
+                                </button>
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+
+            @if (_draft is not null)
+            {
+                <div class="pe-line">
+                    <div class="pe-line-head">
+                        <span class="pe-line-title">@_draft.Name</span>
+                        <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small"
+                                       title="Cancel" OnClick="() => _draft = null" />
+                    </div>
+
+                    <div class="pe-line-grid">
+                        <FormInput Label="@($"Quantity ({_draft.EnteredUnit})")" InputMode="decimal"
+                                   MaxLength="12" Value="@_draft.Quantity"
+                                   ValueChanged="OnQuantityChanged" For="@(() => _draft.Quantity)" />
+
+                        <FormInput Label="@($"Rate per {_draft.EnteredUnit} (Rs)")" InputMode="decimal"
+                                   MaxLength="12" Value="@_draft.Rate"
+                                   ValueChanged="OnRateChanged" For="@(() => _draft.Rate)" />
+
+                        <FormInput Label="Line total (Rs)" InputMode="decimal"
+                                   MaxLength="12" Value="@_draft.Total"
+                                   ValueChanged="OnTotalChanged" For="@(() => _draft.Total)" />
+                    </div>
+
+                    @* The item says what a gram means; the bill says what you counted in. Flour is
+                   normally bought by the bori — when it turns up in 5 kg bags, this is where
+                   that gets said, and both the unit and its factor are snapshotted onto the line. *@
+                    <FormCheck Label="@($"This delivery came in a different unit (not {_draft.DefaultUnit})")"
+                               @bind-Value="_draft.UseOtherUnit" For="@(() => _draft.UseOtherUnit)" />
+
+                    @if (_draft.UseOtherUnit)
+                    {
+                        <div class="pe-line-grid">
+                            <FormInput Label="Unit it came in" MaxLength="20" Placeholder="bag"
+                                       Value="@_draft.OtherUnit" ValueChanged="OnOtherUnitChanged"
+                                       For="@(() => _draft.OtherUnit)" />
+
+                            <FormInput Label="@($"{_draft.BaseUnit} in one {_draft.EnteredUnit}")"
+                                       InputMode="decimal" MaxLength="10" Placeholder="5000"
+                                       Value="@_draft.OtherFactor" ValueChanged="OnOtherFactorChanged"
+                                       For="@(() => _draft.OtherFactor)" />
+                        </div>
+                    }
+
+                    @if (_draft.TracksExpiry)
+                    {
+                        <div class="pe-line-grid">
+                            <FormDate TValue="DateOnly?" Label="Expiry date" Required="true"
+                                      @bind-Value="_draft.ExpiryDate" For="@(() => _draft.ExpiryDate)" />
+
+                            <FormInput Label="Batch code" MaxLength="40" Placeholder="Optional"
+                                       @bind-Value="_draft.BatchCode" For="@(() => _draft.BatchCode)" />
+                        </div>
+                    }
+
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.Add"
+                               Disabled="@(!_draft.IsValid)"
+                               OnClick="AddLine">Add to bill</MudButton>
+                </div>
+            }
+        </div>
+
+        <div class="pe-right">
+            <div class="pe-bill">
+                <div class="pe-bill-head">
+                    <span class="pe-bill-title">New purchase</span>
+                    @if (_lines.Count > 0)
+                    {
+                        <TagPill Text="@($"{_lines.Count} line{(_lines.Count == 1 ? "" : "s")}")" />
+                    }
+                </div>
+
+                <div class="pe-bill-body">
+                    <FormSelect T="int" Label="Supplier" Required="true" Disabled="@_saving"
+                                Value="_supplierId" ValueChanged="OnSupplierChanged"
+                                For="@(() => _supplierId)">
+                        <option value="0">— Choose a supplier —</option>
+                        @foreach (var s in _suppliers)
+                        {
+                            <option value="@s.Id">@s.Name</option>
+                        }
+                    </FormSelect>
+
+                    <div class="pe-line-grid">
+                        <FormDate TValue="DateOnly?" Label="Bill date" Required="true" Disabled="@_saving"
+                                  @bind-Value="_purchaseDate" For="@(() => _purchaseDate)" />
+
+                        <FormDate TValue="DateOnly?" Label="Due date" Disabled="@_saving"
+                                  @bind-Value="_dueDate" For="@(() => _dueDate)" />
+                    </div>
+
+                    <FormSelect T="int" Label="Received into" Required="true" Disabled="@_saving"
+                                @bind-Value="_locationId" For="@(() => _locationId)">
+                        @foreach (var l in _locations)
+                        {
+                            <option value="@l.Id">@l.Name</option>
+                        }
+                    </FormSelect>
+
+                    <FormInput Label="Their invoice number" Disabled="@_saving" MaxLength="50"
+                               Placeholder="Optional"
+                               @bind-Value="_invoiceNo" For="@(() => _invoiceNo)" />
+
+                    @if (_lines.Count == 0)
+                    {
+                        <EmptyState Icon="@Icons.Material.Outlined.ReceiptLong"
+                                    Title="Nothing on the bill yet"
+                                    Description="Pick an ingredient on the left to start." />
+                    }
+                    else
+                    {
+                        <ul class="pe-list">
+                            @foreach (var line in _lines)
+                            {
+                                <li class="pe-row" @key="line.Key">
+                                    <div class="pe-row-main">
+                                        <span class="pe-row-name">@line.Name</span>
+                                        <span class="pe-row-meta">
+                                            @line.QuantityValue.ToString("0.###") @line.EnteredUnit
+                                            @@ @Money.Format(line.RatePaisa)
+                                            @if (line.ExpiryDate is not null)
+                                            {
+                                                <text> · exp @line.ExpiryDate.Value.ToString("dd MMM yy")</text>
+                                            }
+                                        </span>
+                                    </div>
+
+                                    <span class="pe-row-amount num">@Money.Format(line.TotalPaisa)</span>
+
+                                    <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small"
+                                                   Disabled="@_saving" title="Remove"
+                                                   OnClick="() => _lines.Remove(line)" />
+                                </li>
+                            }
+                        </ul>
+
+                        <div class="pe-charges">
+                            <FormInput Label="Discount (Rs)" Disabled="@_saving" InputMode="decimal"
+                                       MaxLength="12" @bind-Value="_discount" For="@(() => _discount)" />
+
+                            @if (_taxEnabled)
+                            {
+                                <FormInput Label="Tax rate (%)" Disabled="@_saving" InputMode="decimal"
+                                           MaxLength="6" @bind-Value="_taxRate" For="@(() => _taxRate)" />
+
+                                @* "Exclusive" and "inclusive" never reach the screen. What the Owner
+                               needs to know is whether the supplier's rates already contain it. *@
+                                <div class="pe-taxmode">
+                                    <button type="button" class="op-chip @(_taxInclusive ? null : "is-on")"
+                                            disabled="@_saving" @onclick="() => _taxInclusive = false">
+                                        Tax added on top
+                                    </button>
+                                    <button type="button" class="op-chip @(_taxInclusive ? "is-on" : null)"
+                                            disabled="@_saving" @onclick="() => _taxInclusive = true">
+                                        Tax already included
+                                    </button>
+                                </div>
+                            }
+
+                            <FormInput Label="Freight / other charges (Rs)" Disabled="@_saving"
+                                       InputMode="decimal" MaxLength="12"
+                                       Hint="Owed to the supplier, but not added into item cost."
+                                       @bind-Value="_otherCharges" For="@(() => _otherCharges)" />
+                        </div>
+                    }
+                </div>
+
+                <div class="pe-bill-foot">
+                    @{
+                        var totals = Totals();
+                    }
+
+                    <div class="pe-sum">
+                        <span>Subtotal</span>
+                        <span class="num">@Money.Format(totals.SubtotalPaisa)</span>
+                    </div>
+
+                    @if (totals.DiscountPaisa > 0)
+                    {
+                        <div class="pe-sum">
+                            <span>Discount</span>
+                            <span class="num">− @Money.Format(totals.DiscountPaisa)</span>
+                        </div>
+                    }
+
+                    @if (_taxEnabled && totals.TaxPaisa > 0)
+                    {
+                        <div class="pe-sum">
+                            <span>@(_taxInclusive ? "of which tax" : "Tax")</span>
+                            <span class="num">@Money.Format(totals.TaxPaisa)</span>
+                        </div>
+                    }
+
+                    @if (totals.OtherChargesPaisa > 0)
+                    {
+                        <div class="pe-sum">
+                            <span>Other charges</span>
+                            <span class="num">@Money.Format(totals.OtherChargesPaisa)</span>
+                        </div>
+                    }
+
+                    <div class="pe-total">
+                        <span>Total</span>
+                        <span class="num">@Money.Format(totals.TotalPaisa)</span>
+                    </div>
+
+                    @* The reason a cash purchase is not a special case: tick this and the payment
+                   and its allocation are written in the same transaction as the bill, so the
+                   supplier balance nets to zero without the Owner thinking about payments. *@
+                    <FormCheck Label="Paid in full now" Disabled="@_saving" @bind-Value="_payNow"
+                               For="@(() => _payNow)" />
+
+                    @if (_payNow)
+                    {
+                        <FormSelect T="PaymentMethod" Label="How" Disabled="@_saving"
+                                    @bind-Value="_payMethod" For="@(() => _payMethod)">
+                            <option value="@PaymentMethod.Cash">Cash</option>
+                            <option value="@PaymentMethod.BankTransfer">Bank transfer</option>
+                            <option value="@PaymentMethod.Cheque">Cheque</option>
+                            <option value="@PaymentMethod.Card">Card</option>
+                            <option value="@PaymentMethod.Other">Other</option>
+                        </FormSelect>
+                    }
+
+                    <div class="pe-buttons">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Large"
+                                   FullWidth="true" Disabled="@(_saving || !CanSave)"
+                                   OnClick="SaveAsync">
+                            @(_saving ? "Recording…" : "Record purchase")
+                        </MudButton>
+
+                        <MudButton Variant="Variant.Text" Size="Size.Small" FullWidth="true"
+                                   Disabled="@_saving" Href="/inventory/purchases">Cancel</MudButton>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+</EditForm>
+
+@code {
+    private List<StockGridRow> _items = [];
+    private List<SupplierRow> _suppliers = [];
+    private List<StorageLocation> _locations = [];
+
+    private readonly List<DraftLine> _lines = [];
+    private DraftLine? _draft;
+
+    private string _search = "";
+    private int _supplierId;
+    private int _locationId;
+    private DateOnly? _purchaseDate = DateOnly.FromDateTime(DateTime.Today);
+    private DateOnly? _dueDate;
+    private string _invoiceNo = "";
+
+    private string _discount = "";
+    private string _otherCharges = "";
+    private string _taxRate = "";
+    private bool _taxInclusive = true;
+    private bool _taxEnabled;
+
+    private bool _payNow;
+    private PaymentMethod _payMethod = PaymentMethod.Cash;
+
+    private bool _saving;
+
+    // Anchors the EditContext. The real values live in the fields below and on each draft line,
+    // so this holds nothing — it exists so For has somewhere to point.
+    private readonly object _form = new();
+    private EditContext? _ctx;
+
+    private static Task NoSubmit(EditContext _) => Task.CompletedTask;
+
+    private bool CanSave => _supplierId > 0 && _locationId > 0 && _lines.Count > 0 && _purchaseDate is not null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _ctx = new EditContext(_form);
+
+        try
+        {
+            _suppliers = (await Purchasing.SuppliersAsync()).ToList();
+            _locations = await Inventory.LocationsAsync();
+            _locationId = _locations.FirstOrDefault(l => l.IsDefaultReceiving)?.Id
+                          ?? _locations.FirstOrDefault()?.Id ?? 0;
+
+            // Read straight from settings rather than through a query service, which has no
+            // method for it yet. Worth moving into SettingsQueryService when one is added.
+            await using var db = await Factory.CreateDbContextAsync();
+
+            var settings = await db.Set<RestaurantSettings>().AsNoTracking()
+                .Where(s => s.Id == 1)
+                .Select(s => new { s.PurchaseTaxEnabled, s.PurchaseTaxRate, s.PurchaseTaxMode })
+                .FirstOrDefaultAsync();
+
+            if (settings is not null)
+            {
+                _taxEnabled = settings.PurchaseTaxEnabled;
+                _taxRate = settings.PurchaseTaxRate?.ToString("0.##") ?? "";
+                _taxInclusive = settings.PurchaseTaxMode != TaxMode.Exclusive;
+            }
+
+            await LoadItemsAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to open the purchase form");
+            Snackbar.Add("Couldn't open the purchase form.", Severity.Error);
+        }
+    }
+
+    private async Task LoadItemsAsync() =>
+        _items = await Inventory.StockGridAsync(new StockGridFilter(Search: _search));
+
+    private async Task OnSearchAsync(string _) => await LoadItemsAsync();
+
+    private void OnSupplierChanged(int id)
+    {
+        _supplierId = id;
+
+        // Credit terms are the supplier's, so the due date follows from picking one — and a
+        // cash supplier pre-ticks "paid in full now", which is what he is.
+        var supplier = _suppliers.FirstOrDefault(s => s.Id == id);
+
+        if (supplier?.CreditDays is int days && _purchaseDate is DateOnly date)
+        {
+            _dueDate = date.AddDays(days);
+            _payNow = false;
+        }
+        else
+        {
+            _dueDate = null;
+            _payNow = supplier is not null;
+        }
+    }
+
+    // ---- line entry ----
+
+    private void StartLine(StockGridRow item) =>
+        _draft = new DraftLine
+        {
+            ItemId = item.ItemId,
+            Name = item.Name,
+            DefaultUnit = item.PurchaseUnit,
+            BaseUnit = item.BaseUnit,
+            DefaultFactor = item.UnitsPerPurchase,
+            TracksExpiry = item.TracksExpiry
+        };
+
+    private void OnQuantityChanged(string value)
+    {
+        _draft!.Quantity = value;
+        _draft.RecalculateFromRate();
+    }
+
+    private void OnRateChanged(string value)
+    {
+        _draft!.Rate = value;
+        _draft.RecalculateFromRate();
+    }
+
+    /// <summary>
+    /// Typing a total works backwards to a rate. Suppliers quote both ways — "250 a kilo" and
+    /// "8,500 for the bori" — and making the Owner convert is how a bill ends up a rupee out.
+    /// </summary>
+    private void OnTotalChanged(string value)
+    {
+        _draft!.Total = value;
+        _draft.RecalculateFromTotal();
+    }
+
+    private void OnOtherUnitChanged(string value) => _draft!.OtherUnit = value;
+
+    private void OnOtherFactorChanged(string value)
+    {
+        _draft!.OtherFactor = value;
+        _draft.RecalculateFromRate();
+    }
+
+    private void AddLine()
+    {
+        if (_draft is null || !_draft.IsValid) return;
+
+        _lines.Add(_draft);
+        _draft = null;
+    }
+
+    // ---- totals ----
+
+    private PurchaseTotals.Result Totals() => PurchaseTotals.Compute(new PurchaseTotals.Input(
+        _lines.Sum(l => l.TotalPaisa),
+        ParsePaisa(_discount),
+        _taxEnabled && ParseDecimal(_taxRate) > 0 ? ChargeType.Percent : ChargeType.None,
+        ParseDecimal(_taxRate),
+        0,
+        _taxInclusive ? TaxMode.Inclusive : TaxMode.Exclusive,
+        ParsePaisa(_otherCharges)));
+
+    private async Task SaveAsync()
+    {
+        if (_saving || !CanSave) return;
+
+        _saving = true;
+
+        try
+        {
+            var taxOn = _taxEnabled && ParseDecimal(_taxRate) > 0;
+
+            var draft = new PurchaseDraft(
+                _supplierId,
+                _purchaseDate!.Value,
+                _locationId,
+                _lines.Select(l => new PurchaseLineDraft(l.ItemId, l.QuantityValue, l.TotalPaisa)
+                {
+                    ExpiryDate = l.ExpiryDate,
+                    BatchCode = l.BatchCode,
+                    EnteredUnit = l.UseOtherUnit ? l.OtherUnit : null,
+                    UnitsPerPurchaseOverride = l.UseOtherUnit ? l.FactorValue : null
+                }).ToList())
+            {
+                DueDate = _dueDate,
+                SupplierInvoiceNo = _invoiceNo,
+                DiscountPaisa = ParsePaisa(_discount),
+                OtherChargesPaisa = ParsePaisa(_otherCharges),
+                TaxType = taxOn ? ChargeType.Percent : ChargeType.None,
+                TaxRate = taxOn ? ParseDecimal(_taxRate) : null,
+                TaxMode = taxOn ? (_taxInclusive ? TaxMode.Inclusive : TaxMode.Exclusive) : null,
+                TaxAmountPaisa = taxOn ? Totals().TaxPaisa : 0,
+                PayNowMethod = _payNow ? _payMethod : null
+            };
+
+            var (result, purchaseId) = await Purchases.CreateAsync(draft);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't record that purchase."), Severity.Error);
+                return;
+            }
+
+            Snackbar.Add("Purchase recorded", Severity.Success);
+            Nav.NavigateTo($"/inventory/purchases/{purchaseId}");
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to record purchase");
+            Snackbar.Add("Couldn't record that purchase. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private static int ParsePaisa(string value) =>
+        Money.TryParseRupees(value, out var paisa) ? paisa : 0;
+
+    private static decimal? ParseDecimal(string value) =>
+        decimal.TryParse(value, out var d) ? d : null;
+
+    /// <summary>
+    /// One line being built. Mutable and page-owned — nothing exists in the database until the
+    /// whole bill is recorded, same as a cart.
+    /// </summary>
+    public sealed class DraftLine
+    {
+        public string Key { get; } = Guid.NewGuid().ToString("N");
+
+        public int ItemId { get; init; }
+        public string Name { get; init; } = "";
+        public string DefaultUnit { get; init; } = "";
+        public string BaseUnit { get; init; } = "";
+        public decimal DefaultFactor { get; init; } = 1m;
+        public bool TracksExpiry { get; init; }
+
+        public string Quantity { get; set; } = "";
+        public string Rate { get; set; } = "";
+        public string Total { get; set; } = "";
+
+        public bool UseOtherUnit { get; set; }
+        public string OtherUnit { get; set; } = "";
+        public string OtherFactor { get; set; } = "";
+
+        public DateOnly? ExpiryDate { get; set; }
+        public string BatchCode { get; set; } = "";
+
+        public string EnteredUnit => UseOtherUnit && OtherUnit.Length > 0 ? OtherUnit : DefaultUnit;
+
+        public decimal FactorValue =>
+            UseOtherUnit && decimal.TryParse(OtherFactor, out var f) && f > 0 ? f : DefaultFactor;
+
+        public decimal QuantityValue => decimal.TryParse(Quantity, out var q) ? q : 0m;
+
+        public int TotalPaisa => Money.TryParseRupees(Total, out var p) ? p : 0;
+
+        public int RatePaisa =>
+            QuantityValue <= 0 ? 0 : (int)decimal.Round(TotalPaisa / QuantityValue, 0);
+
+        public bool IsValid =>
+            QuantityValue > 0
+            && TotalPaisa >= 0
+            && Total.Length > 0
+            && (!TracksExpiry || ExpiryDate is not null)
+            && (!UseOtherUnit || (OtherUnit.Trim().Length > 0 && FactorValue > 0));
+
+        /// <summary>Rate is what the supplier quoted; the total is what gets stored.</summary>
+        public void RecalculateFromRate()
+        {
+            if (!Money.TryParseRupees(Rate, out var ratePaisa) || QuantityValue <= 0) return;
+
+            Total = Money.ToEditString((int)decimal.Round(ratePaisa * QuantityValue, 0));
+        }
+
+        public void RecalculateFromTotal()
+        {
+            if (QuantityValue <= 0) return;
+
+            Rate = Money.ToEditString(RatePaisa);
+        }
+    }
+}

@@ -1,0 +1,48 @@
+.reg-filters {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.reg-doc {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.reg-no {
+    font-size: 0.84rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.reg-sub {
+    font-size: 0.72rem;
+    color: var(--muted);
+}
+
+.reg-link {
+    color: var(--brand-600);
+    text-decoration: none;
+}
+
+    .reg-link:hover {
+        text-decoration: underline;
+    }
+
+/* Voided rows stay in the register — a payment that was entered and undone is part of the
+   record — but they contribute nothing to the cards above. */
+.is-void {
+    text-decoration: line-through;
+    color: var(--muted);
+}
+
+.is-account {
+    color: var(--blue-700);
+    font-weight: 600;
+}
+
+.state-served {
+    margin-left: 6px;
+}

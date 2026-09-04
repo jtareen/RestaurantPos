@@ -1,0 +1,230 @@
+/* Picker left, document right — the same shape as the order pad, because the Owner has already
+   learned that screen and a delivery is the same job in the other direction. */
+.pe {
+    display: grid;
+    grid-template-columns: 1fr 24rem;
+    gap: 12px;
+    align-items: start;
+    padding: 12px 16px;
+}
+
+@media (max-width: 960px) {
+    .pe {
+        grid-template-columns: 1fr;
+    }
+}
+
+.pe-left,
+.pe-right {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.pe-pick,
+.pe-line,
+.pe-bill {
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+}
+
+.pe-pick {
+    padding: 12px;
+}
+
+.pe-items {
+    list-style: none;
+    margin: 12px 0 0;
+    padding: 0;
+    max-height: 22rem;
+    overflow-y: auto;
+}
+
+.pe-item {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: none;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+    .pe-item:hover {
+        background: #F1F4F7;
+    }
+
+    .pe-item.is-on {
+        border-color: var(--brand-500);
+        background: var(--brand-50);
+    }
+
+.pe-item-name {
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
+.pe-item-meta {
+    font-size: 0.72rem;
+    color: var(--muted);
+}
+
+.pe-line {
+    padding: 12px;
+}
+
+.pe-line-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+}
+
+.pe-line-title {
+    font-size: 0.9rem;
+    font-weight: 700;
+}
+
+/* Quantity, rate and total side by side. Suppliers quote both ways — "250 a kilo" and "8,500
+   for the bori" — so all three are visible and any one of them can be the one you type. */
+.pe-line-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+    gap: 10px;
+}
+
+.pe-bill {
+    display: flex;
+    flex-direction: column;
+    position: sticky;
+    top: 12px;
+}
+
+.pe-bill-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--hairline);
+}
+
+.pe-bill-title {
+    font-size: 0.9rem;
+    font-weight: 700;
+}
+
+.pe-bill-body {
+    padding: 12px 14px;
+    max-height: 46vh;
+    overflow-y: auto;
+}
+
+.pe-list {
+    list-style: none;
+    margin: 12px 0;
+    padding: 0;
+    border-top: 1px solid var(--hairline);
+}
+
+.pe-row {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--hairline);
+}
+
+.pe-row-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.pe-row-name {
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
+.pe-row-meta {
+    font-size: 0.72rem;
+    color: var(--muted);
+}
+
+.pe-row-amount {
+    font-size: 0.84rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.pe-charges {
+    display: grid;
+    gap: 10px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--hairline);
+}
+
+.pe-taxmode {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.pe-bill-foot {
+    padding: 12px 14px;
+    border-top: 1px solid var(--hairline);
+}
+
+.pe-sum {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 0.82rem;
+    color: var(--muted);
+    padding: 2px 0;
+}
+
+.pe-total {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 8px 0 12px;
+    padding-top: 8px;
+    border-top: 1px solid var(--hairline);
+    font-size: 1.05rem;
+    font-weight: 700;
+}
+
+.pe-buttons {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 12px;
+}
+
+.op-chip {
+    padding: 7px 13px;
+    border: 1px solid var(--hairline);
+    border-radius: 999px;
+    background: var(--surface);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+    .op-chip.is-on {
+        border-color: var(--brand-500);
+        background: var(--brand-500);
+        color: #fff;
+    }
+
+    .op-chip:disabled {
+        opacity: .55;
+        cursor: not-allowed;
+    }

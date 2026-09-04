@@ -1,0 +1,439 @@
+﻿@* Recording a payment.
+   
+   The allocation panel is the whole point. Without it every payment is a matching exercise;
+   with it, "paid Rs 20,000 to Ali Traders" is three taps and the bills go green by themselves.
+   It fills down the open bills oldest first as the amount is typed, and anything left over is
+   on account rather than an unexplained remainder. *@
+
+@inject PurchasingQueryService Query
+@inject SupplierPaymentService Payments
+@inject ISnackbar Snackbar
+@inject ILogger<SupplierPaymentDialog> Logger
+
+<AppDialog Visible="@Visible" VisibleChanged="HandleVisibleChanged"
+           Title="Record payment"
+           ConfirmText="Record payment" BusyText="Saving"
+           Busy="@_saving" OnConfirm="SaveAsync" OnCancel="Close">
+
+    @if (_ctx is null)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-3" />
+    }
+    else
+    {
+        <EditForm EditContext="_ctx" OnValidSubmit="SaveAsync">
+            <DataAnnotationsValidator />
+
+            @if (SupplierId is null)
+            {
+                <FormSelect T="int" Label="Supplier" Required="true" Disabled="@_saving"
+                            Value="_form.SupplierId" ValueChanged="OnSupplierChangedAsync"
+                            For="@(() => _form.SupplierId)">
+                    <option value="0">— Choose a supplier —</option>
+                    @foreach (var s in _suppliers)
+                    {
+                        <option value="@s.Id">@s.Name</option>
+                    }
+                </FormSelect>
+            }
+
+            @if (_balancePaisa != 0)
+            {
+                <p class="pay-balance">
+                    @if (_balancePaisa > 0)
+                    {
+                        <text>You owe </text><span class="num">@Money.Format(_balancePaisa)</span>
+                    }
+                    else
+                    {
+                        <text>They hold </text>
+                        <span class="num">@Money.Format(-_balancePaisa)</span>
+                        <text> of your money as advance</text>
+                    }
+                </p>
+            }
+
+            <div class="pay-grid">
+                <FormDate TValue="DateOnly?" Label="Date" Required="true" Disabled="@_saving"
+                          @bind-Value="_form.Date" For="@(() => _form.Date)" />
+
+                <FormInput Label="Amount (Rs)" Required="true" Disabled="@_saving"
+                           InputMode="decimal" MaxLength="12"
+                           Value="@_form.Amount" ValueChanged="OnAmountChanged"
+                           For="@(() => _form.Amount)" />
+            </div>
+
+            <div class="pay-grid">
+                <FormSelect T="PaymentMethod" Label="How" Disabled="@_saving"
+                            @bind-Value="_form.Method" For="@(() => _form.Method)">
+                    <option value="@PaymentMethod.Cash">Cash</option>
+                    <option value="@PaymentMethod.BankTransfer">Bank transfer</option>
+                    <option value="@PaymentMethod.Cheque">Cheque</option>
+                    <option value="@PaymentMethod.Card">Card</option>
+                    <option value="@PaymentMethod.Other">Other</option>
+                </FormSelect>
+
+                <FormInput Label="Reference" Disabled="@_saving" MaxLength="60"
+                           Placeholder="Cheque no, transaction id…"
+                           @bind-Value="_form.Reference" For="@(() => _form.Reference)" />
+            </div>
+
+            @* A refund relates to a return, not to a bill, so it never allocates. *@
+            <FormCheck Label="This is money coming back from the supplier (a refund)"
+                       Disabled="@_saving" Value="_form.IsRefund"
+                       ValueChanged="OnDirectionChanged" For="@(() => _form.IsRefund)" />
+
+            @if (_form.IsRefund)
+            {
+                <p class="field-hint">
+                    Record the goods going back as a purchase return first — this only records
+                    the money.
+                </p>
+            }
+            else if (_bills.Count > 0)
+            {
+                <div class="pay-alloc">
+                    <span class="unit-legend">Applying it to</span>
+
+                    <ul class="pay-list">
+                        @foreach (var bill in _bills)
+                        {
+                            <li class="pay-row" @key="bill.PurchaseId">
+                                <input type="checkbox" class="pay-check" disabled="@_saving"
+                                       checked="@bill.Selected"
+                                       @onchange="e => ToggleBill(bill, e)" />
+
+                                <div class="pay-row-main">
+                                    <span class="pay-no">@bill.PurchaseNo</span>
+                                    <span class="pay-meta">
+                                        @bill.PurchaseDate.ToString("dd MMM yyyy") ·
+                                        owing @Money.Format(bill.OutstandingPaisa)
+                                    </span>
+                                </div>
+
+                                <input class="input pay-amount" inputmode="decimal" maxlength="12"
+                                       disabled="@(_saving || !bill.Selected)"
+                                       @bind="bill.Amount" @bind:event="oninput" />
+                            </li>
+                        }
+                    </ul>
+
+                    <div class="pay-summary">
+                        <span>Applied <span class="num">@Money.Format(AllocatedPaisa)</span></span>
+                        <span class="@(OnAccountPaisa > 0 ? "is-account" : "")">
+                            On account <span class="num">@Money.Format(OnAccountPaisa)</span>
+                        </span>
+                    </div>
+
+                    @if (OverAllocated)
+                    {
+                        <p class="validation-message">
+                            That's more than the payment. Reduce one of the bills.
+                        </p>
+                    }
+                </div>
+            }
+            else if (_form.SupplierId > 0)
+            {
+                <p class="field-hint">
+                    No open bills — this will sit on their account as credit.
+                </p>
+            }
+
+            <FormTextArea Label="Notes" Disabled="@_saving" Placeholder="Optional"
+                          @bind-Value="_form.Notes" For="@(() => _form.Notes)" />
+
+            <EnterSubmit />
+        </EditForm>
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    /// <summary>Fixed when opened from a supplier or a bill; null lets the Owner pick.</summary>
+    [Parameter] public int? SupplierId { get; set; }
+
+    /// <summary>Pre-selects this bill and leaves the rest unticked.</summary>
+    [Parameter] public int? PurchaseId { get; set; }
+
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private List<SupplierRow> _suppliers = [];
+    private List<BillRow> _bills = [];
+    private int _balancePaisa;
+
+    private PaymentFormModel _form = new();
+    private EditContext? _ctx;
+    private bool _saving;
+    private bool _wasVisible;
+
+    private int AllocatedPaisa => _bills.Where(b => b.Selected).Sum(b => b.AmountPaisa);
+
+    private int AmountPaisa => Money.TryParseRupees(_form.Amount, out var p) ? p : 0;
+
+    private int OnAccountPaisa => Math.Max(AmountPaisa - AllocatedPaisa, 0);
+
+    private bool OverAllocated => AllocatedPaisa > AmountPaisa;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Visible && !_wasVisible)
+        {
+            _wasVisible = true;
+            await OpenAsync();
+        }
+        else if (!Visible)
+        {
+            _wasVisible = false;
+        }
+    }
+
+    private async Task OpenAsync()
+    {
+        _form = new PaymentFormModel
+        {
+            SupplierId = SupplierId ?? 0,
+            Date = DateOnly.FromDateTime(DateTime.Today)
+        };
+
+        _ctx = new EditContext(_form);
+        _bills = [];
+        _balancePaisa = 0;
+
+        try
+        {
+            if (SupplierId is null)
+            {
+                _suppliers = (await Query.SuppliersAsync()).ToList();
+            }
+
+            if (_form.SupplierId > 0) await LoadBillsAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to open the payment dialog");
+            Snackbar.Add("Couldn't open the payment form.", Severity.Error);
+        }
+    }
+
+    private async Task OnSupplierChangedAsync(int id)
+    {
+        _form.SupplierId = id;
+        await LoadBillsAsync();
+    }
+
+    private async Task LoadBillsAsync()
+    {
+        if (_form.SupplierId <= 0) { _bills = []; return; }
+
+        var bills = await Query.OutstandingAsync(_form.SupplierId);
+        var suppliers = _suppliers.Count > 0 ? _suppliers : await Query.SuppliersAsync();
+
+        _balancePaisa = suppliers.FirstOrDefault(s => s.Id == _form.SupplierId)?.BalancePaisa ?? 0;
+
+        _bills = bills
+            .Select(b => new BillRow
+            {
+                PurchaseId = b.PurchaseId,
+                PurchaseNo = b.PurchaseNo,
+                PurchaseDate = b.PurchaseDate,
+                OutstandingPaisa = b.OutstandingPaisa
+            })
+            .ToList();
+
+        // Opened from one bill: that bill and nothing else, pre-filled with what it owes.
+        if (PurchaseId is int id)
+        {
+            var target = _bills.FirstOrDefault(b => b.PurchaseId == id);
+
+            if (target is not null)
+            {
+                target.Selected = true;
+                target.Amount = Money.ToEditString(target.OutstandingPaisa);
+                _form.Amount = target.Amount;
+            }
+        }
+        else
+        {
+            Reallocate();
+        }
+    }
+
+    private void OnAmountChanged(string value)
+    {
+        _form.Amount = value;
+
+        // Only re-fills when the Owner has not started picking bills himself. Overwriting his
+        // choices because he corrected a digit would be maddening.
+        if (PurchaseId is null) Reallocate();
+    }
+
+    private void OnDirectionChanged(bool isRefund)
+    {
+        _form.IsRefund = isRefund;
+
+        if (isRefund)
+        {
+            foreach (var bill in _bills) { bill.Selected = false; bill.Amount = ""; }
+        }
+        else
+        {
+            Reallocate();
+        }
+    }
+
+    /// <summary>
+    /// Oldest first, until the money runs out. The same order the service would choose on its
+    /// own — done here so the Owner sees it before he commits rather than afterwards.
+    /// </summary>
+    private void Reallocate()
+    {
+        var remaining = AmountPaisa;
+
+        foreach (var bill in _bills)
+        {
+            var take = Math.Min(bill.OutstandingPaisa, remaining);
+
+            bill.Selected = take > 0;
+            bill.Amount = take > 0 ? Money.ToEditString(take) : "";
+
+            remaining -= take;
+        }
+    }
+
+    private void ToggleBill(BillRow bill, ChangeEventArgs e)
+    {
+        bill.Selected = e.Value is true;
+
+        if (!bill.Selected)
+        {
+            bill.Amount = "";
+            return;
+        }
+
+        // Ticking a bill offers what is still unapplied, capped at what it owes.
+        var spare = Math.Max(AmountPaisa - AllocatedPaisa, 0);
+        bill.Amount = Money.ToEditString(Math.Min(bill.OutstandingPaisa, spare));
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving || _ctx is null || !_ctx.Validate()) return;
+
+        if (_form.SupplierId <= 0)
+        {
+            Snackbar.Add("Choose a supplier.", Severity.Warning);
+            return;
+        }
+
+        if (OverAllocated)
+        {
+            Snackbar.Add("You've applied more than the payment amount.", Severity.Warning);
+            return;
+        }
+
+        _saving = true;
+
+        try
+        {
+            var allocations = _form.IsRefund
+                ? []
+                : _bills.Where(b => b.Selected && b.AmountPaisa > 0)
+                        .Select(b => new AllocationDraft(b.PurchaseId, b.AmountPaisa))
+                        .ToList();
+
+            var draft = new PaymentDraft(
+                _form.SupplierId,
+                _form.Date!.Value,
+                _form.IsRefund ? PaymentDirection.Received : PaymentDirection.Paid,
+                AmountPaisa,
+                _form.Method)
+            {
+                Reference = _form.Reference,
+                Notes = _form.Notes,
+                Allocations = allocations
+            };
+
+            var (result, _) = await Payments.RecordAsync(draft);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't record that payment."), Severity.Error);
+                return;
+            }
+
+            Snackbar.Add($"Recorded {Money.Format(AmountPaisa)}", Severity.Success);
+
+            await OnSaved.InvokeAsync();
+            await Close();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to record payment");
+            Snackbar.Add("Couldn't record that payment. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void HandleVisibleChanged(bool visible)
+    {
+        if (!visible) _ = Close();
+    }
+
+    private async Task Close()
+    {
+        _ctx = null;
+        _bills = [];
+        await VisibleChanged.InvokeAsync(false);
+    }
+
+    /// <summary>One open bill, and how much of this payment is going at it.</summary>
+    private sealed class BillRow
+    {
+        public int PurchaseId { get; init; }
+        public string PurchaseNo { get; init; } = "";
+        public DateOnly PurchaseDate { get; init; }
+        public int OutstandingPaisa { get; init; }
+
+        public bool Selected { get; set; }
+        public string Amount { get; set; } = "";
+
+        public int AmountPaisa => Money.TryParseRupees(Amount, out var p) ? p : 0;
+    }
+
+    public sealed class PaymentFormModel : IValidatableObject
+    {
+        public int SupplierId { get; set; }
+
+        public DateOnly? Date { get; set; } = DateOnly.FromDateTime(DateTime.Today);
+
+        [Required(ErrorMessage = "Enter an amount.")]
+        [RegularExpression(@"^\d{1,9}(\.\d{1,2})?$", ErrorMessage = "Numbers only.")]
+        public string Amount { get; set; } = "";
+
+        public PaymentMethod Method { get; set; } = PaymentMethod.Cash;
+
+        [StringLength(60)] public string Reference { get; set; } = "";
+        [StringLength(500)] public string Notes { get; set; } = "";
+
+        public bool IsRefund { get; set; }
+
+        public IEnumerable<ValidationResult> Validate(ValidationContext context)
+        {
+            if (Date is null)
+            {
+                yield return new ValidationResult("Choose a date.", [nameof(Date)]);
+            }
+
+            if (Money.TryParseRupees(Amount, out var paisa) && paisa <= 0)
+            {
+                yield return new ValidationResult("Enter an amount above zero.", [nameof(Amount)]);
+            }
+        }
+    }
+}
