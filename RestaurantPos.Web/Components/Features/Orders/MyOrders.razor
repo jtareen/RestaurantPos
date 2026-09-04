@@ -1,4 +1,6 @@
 ﻿@page "/my-orders"
+@using RestaurantPos.Web.Components.Features.Orders.Shared
+
 @rendermode InteractiveServer
 @attribute [Authorize(Roles = "Owner,Waiter")]
 @implements IDisposable
