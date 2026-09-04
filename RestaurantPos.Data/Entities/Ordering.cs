@@ -38,6 +38,26 @@ public class RestaurantSettings
 
     public int? TaxAmountPaisa { get; set; }
 
+    // --- Purchase tax. A different tax from the one above: this is what the restaurant pays
+    //     its suppliers, not what it charges its customers. Off by default, because most
+    //     restaurants here do not track input tax at all. ---
+
+    /// <summary>
+    /// Shows or hides the tax row on the purchase form. When false, every purchase is written
+    /// with TaxType = None and the Owner never sees the field.
+    /// </summary>
+    public bool PurchaseTaxEnabled { get; set; }
+
+    /// <summary>Pre-fills the rate on a new purchase. Set only when PurchaseTaxEnabled.</summary>
+    public decimal? PurchaseTaxRate { get; set; }
+
+    /// <summary>
+    /// Pre-fills the mode on a new purchase. Set only when PurchaseTaxEnabled.
+    /// Exclusive: supplier rates are net and the tax is added on top.
+    /// Inclusive: supplier rates already contain the tax.
+    /// </summary>
+    public TaxMode? PurchaseTaxMode { get; set; }
+
     public DateTime? UpdatedAtUtc { get; set; }
 }
 

@@ -1,0 +1,245 @@
+﻿@page "/inventory/returns"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject PurchasingQueryService Query
+@inject PurchaseReturnService Returns
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+@inject ILogger<ReturnsRegister> Logger
+
+@* History only. A return is always created from the bill it is against — that is what makes
+   "you cannot send back more than you bought" a countable rule — so there is no New button here. *@
+
+<TablePanel Title="Purchase returns" Subtitle="@SubtitleText">
+
+    <Actions>
+        <MudButton Variant="Variant.Text" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.ReceiptLong"
+                   Href="/inventory/purchases">Purchases</MudButton>
+    </Actions>
+
+    <Toolbar>
+        <div class="reg-filters">
+            <FilterSelect Label="Supplier" Options="_supplierOptions"
+                          Value="@_supplierId" ValueChanged="OnSupplierChangedAsync"
+                          Disabled="@_loading" />
+        </div>
+
+        <DateRangeFilter Value="@_dates" ValueChanged="OnDatesChangedAsync" Disabled="@_loading" />
+    </Toolbar>
+
+    <ChildContent>
+        <div class="stats">
+            <StatCard Label="Sent back"
+                      Value="@Money.Format(_credited)"
+                      Note="@($"{_liveCount} return{(_liveCount == 1 ? "" : "s")}")"
+                      Muted="@(_credited == 0)" />
+        </div>
+
+        <MudTable T="ReturnRow" @ref="_table" ServerData="LoadServerDataAsync"
+                  Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm"
+                  OnRowClick="OpenBill">
+            <HeaderContent>
+                <MudTh>Return</MudTh>
+                <MudTh>Date</MudTh>
+                <MudTh>Against</MudTh>
+                <MudTh>Supplier</MudTh>
+                <MudTh>Reason</MudTh>
+                <MudTh Class="text-right">Credit</MudTh>
+                <MudTh></MudTh>
+            </HeaderContent>
+
+            <RowTemplate>
+                <MudTd DataLabel="Return">
+                    <span class="reg-no @(context.IsVoided ? "is-void" : null)">@context.ReturnNo</span>
+                </MudTd>
+
+                <MudTd DataLabel="Date">@context.ReturnDate.ToString("dd MMM yyyy")</MudTd>
+                <MudTd DataLabel="Against"><span class="num">@context.PurchaseNo</span></MudTd>
+                <MudTd DataLabel="Supplier">@context.SupplierName</MudTd>
+                <MudTd DataLabel="Reason">@(context.Reason ?? "—")</MudTd>
+
+                <MudTd DataLabel="Credit" Class="text-right">
+                    <span class="num @(context.IsVoided ? "is-void" : null)">@context.TotalText</span>
+                </MudTd>
+
+                <MudTd Class="text-right">
+                    @if (context.IsVoided)
+                    {
+                        <span class="state state-inactive">Voided</span>
+                    }
+                    else
+                    {
+                        <MudIconButton Icon="@Icons.Material.Outlined.Block" Size="Size.Small"
+                                       Color="Color.Error" Disabled="@_saving" title="Void"
+                                       OnClick="() => RequestVoid(context)" />
+                    }
+                </MudTd>
+            </RowTemplate>
+
+            <NoRecordsContent>
+                @if (HasFilters)
+                {
+                    <text>No return matches those filters.</text>
+                }
+                else
+                {
+                    <EmptyState Icon="@Icons.Material.Outlined.AssignmentReturn"
+                                Title="Nothing has gone back"
+                                Description="Open a bill and use Return items when goods go back to a supplier." />
+                }
+            </NoRecordsContent>
+
+            <LoadingContent><text>Loading returns</text></LoadingContent>
+
+            <PagerContent>
+                <div class="panel-footer">
+                    <MudTablePager PageSizeOptions="new[] { 25, 50, 100 }"
+                                   InfoFormat="{first_item}-{last_item} of {all_items}" />
+                </div>
+            </PagerContent>
+        </MudTable>
+    </ChildContent>
+</TablePanel>
+
+<AppDialog Visible="@_voidOpen" VisibleChanged="OnVoidVisibleChanged"
+           Title="@($"Void {_voidTarget?.ReturnNo}?")"
+           ConfirmText="Void return" ConfirmColor="Color.Error"
+           Busy="@_saving" BusyText="Voiding"
+           OnConfirm="ConfirmVoidAsync" OnCancel="CloseVoid">
+    <MudText Typo="Typo.body2">
+        @* Putting stock back is an increase, so nothing can refuse it — the only consequence is
+           that the debt comes back too. *@
+        The stock comes back in, and @_voidTarget?.SupplierName is owed
+        @(_voidTarget is null ? "" : Money.Format(_voidTarget.TotalPaisa)) again.
+    </MudText>
+</AppDialog>
+
+@code {
+    private MudTable<ReturnRow>? _table;
+
+    private string _supplierId = "";
+    private DatePeriod _dates;
+
+    private IReadOnlyList<FilterChoice> _supplierOptions = [];
+
+    private int _total, _credited, _liveCount;
+    private bool _loading, _saving, _voidOpen;
+    private ReturnRow? _voidTarget;
+
+    private bool HasFilters => _supplierId.Length > 0 || _dates.HasValue;
+
+    private string SubtitleText => HasFilters ? $"{_total} matching" : $"{_total} recorded";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _supplierOptions = (await Query.SuppliersAsync(includeInactive: true))
+                .Select(s => new FilterChoice(s.Id.ToString(), s.Name))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load suppliers for the returns filter");
+        }
+    }
+
+    private async Task<TableData<ReturnRow>> LoadServerDataAsync(TableState state, CancellationToken ct)
+    {
+        _loading = true;
+
+        try
+        {
+            var supplierId = _supplierId.Length == 0 ? (int?)null : int.Parse(_supplierId);
+
+            var result = await Query.ReturnsAsync(
+                _dates.From, _dates.To, supplierId, state.Page + 1, state.PageSize, ct);
+
+            _total = result.Total;
+
+            var live = result.Items.Where(r => !r.IsVoided).ToList();
+            _credited = live.Sum(r => r.TotalPaisa);
+            _liveCount = live.Count;
+
+            await InvokeAsync(StateHasChanged);
+
+            return new TableData<ReturnRow> { Items = result.Items, TotalItems = result.Total };
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load returns");
+            Snackbar.Add("Couldn't load returns. Try again.", Severity.Error);
+            return new TableData<ReturnRow> { Items = [], TotalItems = 0 };
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task OnSupplierChangedAsync(string id) { _supplierId = id; await ReloadAsync(); }
+    private async Task OnDatesChangedAsync(DatePeriod range) { _dates = range; await ReloadAsync(); }
+
+    private async Task ReloadAsync()
+    {
+        if (_table is not null) await _table.ReloadServerData();
+    }
+
+    private void OpenBill(TableRowClickEventArgs<ReturnRow> args)
+    {
+        if (args.Item is not null) Nav.NavigateTo($"/inventory/purchases/{args.Item.PurchaseId}");
+    }
+
+    private void RequestVoid(ReturnRow row)
+    {
+        _voidTarget = row;
+        _voidOpen = true;
+    }
+
+    private void OnVoidVisibleChanged(bool visible)
+    {
+        if (!visible) CloseVoid();
+    }
+
+    private void CloseVoid()
+    {
+        _voidOpen = false;
+        _voidTarget = null;
+    }
+
+    private async Task ConfirmVoidAsync()
+    {
+        if (_voidTarget is null || _saving) return;
+
+        _saving = true;
+
+        try
+        {
+            var result = await Returns.VoidAsync(_voidTarget.Id);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't void that return."), Severity.Error);
+                return;
+            }
+
+            Snackbar.Add("Return voided", Severity.Success);
+            CloseVoid();
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to void return {ReturnId}", _voidTarget.Id);
+            Snackbar.Add("Couldn't void that return. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

@@ -1,0 +1,165 @@
+.ret-list {
+    list-style: none;
+    margin: 0 0 12px;
+    padding: 0;
+    max-height: 40vh;
+    overflow-y: auto;
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+}
+
+.ret-head,
+.ret-row {
+    display: grid;
+    grid-template-columns: 1fr 7rem 9rem 6rem;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--hairline);
+}
+
+.ret-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: #FAFBFC;
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.ret-row:last-child {
+    border-bottom: none;
+}
+
+.ret-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.ret-name {
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
+/* The rate is shown and never editable. A return is credited at what it was bought at; a
+   different figure would make it a renegotiation. */
+.ret-meta {
+    font-size: 0.72rem;
+    color: var(--muted);
+}
+
+.ret-remaining {
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-end;
+    gap: 4px;
+    font-size: 0.82rem;
+}
+
+.ret-unit {
+    font-size: 0.7rem;
+    color: var(--muted);
+}
+
+.ret-entry {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.ret-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 6px 8px;
+    font-size: 0.82rem;
+    text-align: right;
+}
+
+/* Passes the exact remaining base quantity rather than the rounded display figure, so sending
+   everything back is never refused for being a gram over. */
+.ret-all {
+    flex: 0 0 auto;
+    padding: 5px 8px;
+    border: 1px solid var(--hairline);
+    border-radius: 6px;
+    background: var(--surface);
+    font: inherit;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--brand-600);
+    cursor: pointer;
+}
+
+    .ret-all:hover:not(:disabled) {
+        background: var(--brand-50);
+    }
+
+.ret-credit {
+    text-align: right;
+    font-size: 0.82rem;
+    font-weight: 600;
+}
+
+.ret-total {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    background: #FAFBFC;
+    font-size: 0.9rem;
+    font-weight: 700;
+}
+
+.ret-step {
+    margin: 16px 0;
+}
+
+.unit-legend {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 8px;
+}
+
+.ret-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.op-chip {
+    padding: 7px 13px;
+    border: 1px solid var(--hairline);
+    border-radius: 999px;
+    background: var(--surface);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+    .op-chip.is-on {
+        border-color: var(--brand-500);
+        background: var(--brand-500);
+        color: #fff;
+    }
+
+    .op-chip:disabled {
+        opacity: .55;
+        cursor: not-allowed;
+    }
+
+@media (max-width: 620px) {
+    .ret-head,
+    .ret-row {
+        grid-template-columns: 1fr 5rem 7rem 5rem;
+        padding: 8px;
+    }
+}

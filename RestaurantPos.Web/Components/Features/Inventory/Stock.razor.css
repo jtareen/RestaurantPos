@@ -1,0 +1,63 @@
+/* Same fight as the expenses toolbar: SearchBox is width:100% internally and the Toolbar slot
+   applies flex-grow to its direct children, so the wrapper has to be pinned. */
+.stock-search {
+    flex: 1 1 240px !important;
+    max-width: 240px !important;
+    min-width: 240px !important;
+}
+
+.stock-filters {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+/* Name over category rather than two columns. The category is context for the name, not a
+   value anyone scans down the page, and a column of it would push the money to the right. */
+.stock-item {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.stock-name {
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+.stock-cat {
+    font-size: 0.72rem;
+    color: var(--muted);
+    line-height: 1.3;
+}
+
+/* An empty cell is a dash, not a zero. Twelve zeros down a column read as data; twelve dashes
+   read as "not kept here", which is what they mean. */
+.stock-none {
+    color: var(--muted);
+}
+
+.stock-muted {
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+
+.stock-total {
+    font-weight: 700;
+}
+
+/* Amber text rather than a pill: low is a number worth reading, and a pill in every quantity
+   column would leave nothing for the genuinely alarming case below to stand out against. */
+.is-low {
+    color: #B54708;
+    font-weight: 700;
+}
+
+/* Negative stock. The only red thing on the grid, because it is the only state that means the
+   ledger and the shelf disagree. */
+.state-short {
+    background: #FEE2E2;
+    color: #991B1B;
+}

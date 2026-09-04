@@ -1,0 +1,460 @@
+﻿@* Add or edit an ingredient.
+   
+   The unit step is the one that matters. It is the only decision on this form that freezes —
+   once anything moves, the base unit is what every quantity in the ledger is expressed in and
+   it can never change. So it is asked as a question about how the Owner shops, with the
+   arithmetic filled in for him wherever it is arithmetic, rather than as three unit fields. *@
+
+@inject InventoryItemAdminService Admin
+@inject InventoryQueryService Query
+@inject PurchasingQueryService Purchasing
+@inject StockService Stock
+@inject ISnackbar Snackbar
+@inject ILogger<ItemFormDialog> Logger
+
+<AppDialog Visible="@Visible" VisibleChanged="HandleVisibleChanged"
+           Title="@(ItemId is null ? "Add ingredient" : "Edit ingredient")"
+           ConfirmText="@(ItemId is null ? "Add ingredient" : "Save changes")"
+           BusyText="Saving"
+           Busy="@_saving" OnConfirm="SaveAsync" OnCancel="Close">
+    @if (_ctx is not null && Visible)
+    {
+        <EditForm EditContext="_ctx" OnValidSubmit="SaveAsync">
+            <DataAnnotationsValidator />
+
+            <FormSelect T="int" Label="Category" Required="true" Disabled="@_saving"
+                        @bind-Value="_form.CategoryId" For="@(() => _form.CategoryId)">
+                @foreach (var c in _categories)
+                {
+                    <option value="@c.Id">@c.Name</option>
+                }
+            </FormSelect>
+
+            <FormInput Label="What are you tracking?" Required="true" Disabled="@_saving"
+                       Placeholder="Flour, Chicken, Bun…"
+                       @bind-Value="_form.Name" For="@(() => _form.Name)" />
+
+            @* ---- units ---- *@
+
+            <div class="unit-step">
+                <span class="unit-legend">
+                    How do you buy &amp; use it?
+                    @if (_unitsLocked)
+                    {
+                        <span class="unit-locked">
+                            <MudIcon Icon="@Icons.Material.Outlined.Lock" Size="Size.Small" />
+                            Locked — this item already has stock history
+                        </span>
+                    }
+                </span>
+
+                <div class="unit-grid">
+                    @foreach (var option in UnitPresets.All)
+                    {
+                        var on = _form.Preset == option.Preset;
+
+                        <button type="button"
+                                class="unit-chip @(on ? "is-on" : null)"
+                                disabled="@(_saving || _unitsLocked)"
+                                @onclick="() => PickPreset(option.Preset)">
+                            @if (on)
+                            {
+                                <MudIcon Icon="@Icons.Material.Outlined.Check" Size="Size.Small" />
+                            }
+                            @option.Label
+                        </button>
+                    }
+                </div>
+
+                @if (_option.Hint is not null)
+                {
+                    <p class="unit-hint">
+                        <MudIcon Icon="@Icons.Material.Outlined.Lightbulb" Size="Size.Small" />
+                        @_option.Hint
+                    </p>
+                }
+
+                @if (_option.UnitsEditable)
+                {
+                    <div class="unit-pair">
+                        <FormInput Label="You buy in" Required="true" Disabled="@(_saving || _unitsLocked)"
+                                   Placeholder="box"
+                                   @bind-Value="_form.PurchaseUnit" For="@(() => _form.PurchaseUnit)" />
+
+                        <FormInput Label="You use in" Required="true" Disabled="@(_saving || _unitsLocked)"
+                                   Placeholder="slice"
+                                   @bind-Value="_form.BaseUnit" For="@(() => _form.BaseUnit)" />
+                    </div>
+                }
+
+                @if (_option.NeedsFactor)
+                {
+                    @* The one number only the Owner knows. Everything else about a preset is
+                       arithmetic — a kilo is a thousand grams whoever is asking. *@
+                    <div class="unit-callout">
+                        <MudIcon Icon="@Icons.Material.Outlined.Info" Size="Size.Small" />
+                        Important: how many @(_form.BaseUnitLabel(_option)) are inside ONE @(_form.PurchaseUnitLabel(_option))?
+                    </div>
+
+                    <FormInput Label="@(_option.FactorLabel ?? "Units per purchase")"
+                               Required="true" Disabled="@(_saving || _unitsLocked)"
+                               InputMode="decimal" MaxLength="10" Placeholder="6"
+                               @bind-Value="_form.Factor" For="@(() => _form.Factor)" />
+                }
+                else if (!UnitPresets.IsSingleUnit(_form.Preset))
+                {
+                    <p class="field-hint">
+                        1 @_option.PurchaseUnit = @_option.FixedFactor!.Value.ToString("0.###") @_option.BaseUnit
+                    </p>
+                }
+
+                @if (_unitError is not null)
+                {
+                    <p class="validation-message">@_unitError</p>
+                }
+            </div>
+
+            @* ---- alerts ---- *@
+
+            <FormInput Label="Alert me when total stock falls below" Disabled="@_saving"
+                       InputMode="decimal" MaxLength="12"
+                       Placeholder="@($"in {_form.PurchaseUnitOr(_option.PurchaseUnit)}")"
+                       Hint="Leave blank for no alert. Per-location levels are set on the item's row."
+                       @bind-Value="_form.Threshold" For="@(() => _form.Threshold)" />
+
+            @* ---- expiry ---- *@
+
+            <FormCheck Label="Track expiry dates for this item" Disabled="@_saving"
+                       @bind-Value="_form.TracksExpiry" For="@(() => _form.TracksExpiry)" />
+
+            @if (_form.TracksExpiry)
+            {
+                <FormInput Label="Warn me this many days before expiry" Disabled="@_saving"
+                           InputMode="numeric" MaxLength="3"
+                           Hint="Milk wants two days; canned goods want thirty."
+                           @bind-Value="_form.WarningDays" For="@(() => _form.WarningDays)" />
+            }
+
+            <FormSelect T="int" Label="Usually bought from" Disabled="@_saving"
+                        @bind-Value="_form.PreferredSupplierId"
+                        For="@(() => _form.PreferredSupplierId)">
+                <option value="0">— No preference —</option>
+                @foreach (var s in _suppliers)
+                {
+                    <option value="@s.Id">@s.Name</option>
+                }
+            </FormSelect>
+
+            @* ---- opening stock, creation only ---- *@
+
+            @if (ItemId is null && _receiving is not null)
+            {
+                <div class="unit-step">
+                    <span class="unit-legend">What's in stock right now? (optional)</span>
+
+                    <p class="field-hint">
+                        Recorded as opening stock in @_receiving.Name — not as a purchase, so it
+                        never shows up in a supplier report. Its value sets the starting cost.
+                    </p>
+
+                    <div class="unit-pair">
+                        <FormInput Label="@($"Quantity ({_form.PurchaseUnitOr(_option.PurchaseUnit)})")"
+                                   Disabled="@_saving" InputMode="decimal" MaxLength="12"
+                                   @bind-Value="_form.OpeningQuantity" For="@(() => _form.OpeningQuantity)" />
+
+                        <FormInput Label="What it's worth (Rs)" Disabled="@_saving"
+                                   InputMode="decimal" MaxLength="12"
+                                   @bind-Value="_form.OpeningValue" For="@(() => _form.OpeningValue)" />
+                    </div>
+                </div>
+            }
+
+            <EnterSubmit />
+        </EditForm>
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    /// <summary>Null to add. Set to edit.</summary>
+    [Parameter] public int? ItemId { get; set; }
+
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private List<InventoryCategory> _categories = [];
+    private List<SupplierRow> _suppliers = [];
+    private StorageLocation? _receiving;
+
+    private ItemFormModel _form = new();
+    private EditContext? _ctx;
+    private bool _saving;
+    private bool _unitsLocked;
+    private string? _unitError;
+
+    private int? _loadedFor;
+
+    private UnitPresetOption _option => UnitPresets.For(_form.Preset);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Reloads when the dialog opens, or when it is reopened against a different item.
+        if (!Visible) { _loadedFor = null; return; }
+        if (_loadedFor == (ItemId ?? 0) && _ctx is not null) return;
+
+        _loadedFor = ItemId ?? 0;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _unitError = null;
+
+        try
+        {
+            _categories = await Query.CategoriesAsync();
+            _suppliers = await Purchasing.SuppliersAsync();
+
+            var locations = await Query.LocationsAsync();
+            _receiving = locations.FirstOrDefault(l => l.IsDefaultReceiving) ?? locations.FirstOrDefault();
+
+            if (ItemId is int id)
+            {
+                var detail = await Query.ItemAsync(id);
+                if (detail is null) return;
+
+                _form = ItemFormModel.From(detail);
+
+                // Units freeze on the first movement. Asked directly rather than inferred from
+                // whether the item has stock — an item can be at zero and still have history.
+                _unitsLocked = await HasHistoryAsync(id);
+            }
+            else
+            {
+                _form = new ItemFormModel
+                {
+                    CategoryId = _categories.FirstOrDefault()?.Id ?? 0,
+                    Preset = UnitPreset.KgG
+                };
+
+                _unitsLocked = false;
+            }
+
+            _ctx = new EditContext(_form);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load the item form");
+            Snackbar.Add("Couldn't open that item. Try again.", Severity.Error);
+        }
+    }
+
+    private async Task<bool> HasHistoryAsync(int itemId)
+    {
+        var movements = await Query.MovementsAsync(new MovementFilter(ItemId: itemId), page: 1, pageSize: 1);
+        return movements.Total > 0;
+    }
+
+    private void PickPreset(UnitPreset preset)
+    {
+        _form.Preset = preset;
+        _unitError = null;
+
+        var option = UnitPresets.For(preset);
+
+        // Stale text from a previous choice is worse than an empty box: it looks decided.
+        if (!option.UnitsEditable)
+        {
+            _form.PurchaseUnit = option.PurchaseUnit;
+            _form.BaseUnit = option.BaseUnit;
+        }
+        else
+        {
+            _form.PurchaseUnit = "";
+            _form.BaseUnit = "";
+        }
+
+        _form.Factor = option.FixedFactor?.ToString("0.###") ?? "";
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving || _ctx is null || !_ctx.Validate()) return;
+
+        decimal? factor = decimal.TryParse(_form.Factor, out var f) ? f : null;
+
+        _unitError = UnitPresets.Validate(_form.Preset, _form.PurchaseUnit, _form.BaseUnit, factor);
+        if (_unitError is not null) return;
+
+        _saving = true;
+
+        try
+        {
+            var units = UnitPresets.Resolve(_form.Preset, _form.PurchaseUnit, _form.BaseUnit, factor);
+
+            // Thresholds are typed in the unit the Owner shops in and stored in base units,
+            // same as every other quantity that crosses this boundary.
+            decimal? threshold = decimal.TryParse(_form.Threshold, out var t) && t > 0
+                ? Quantities.ToBaseUnits(t, units.UnitsPerPurchase)
+                : null;
+
+            var warningDays = int.TryParse(_form.WarningDays, out var d) ? d : 7;
+            var supplierId = _form.PreferredSupplierId == 0 ? (int?)null : _form.PreferredSupplierId;
+
+            if (ItemId is int id)
+            {
+                var result = await Admin.UpdateAsync(
+                    id, _form.CategoryId, _form.Name, units.PurchaseUnit, units.UnitsPerPurchase,
+                    threshold, warningDays, supplierId);
+
+                if (!result.Succeeded)
+                {
+                    Snackbar.Add(result.FirstMessage("Couldn't save that item."), Severity.Error);
+                    return;
+                }
+
+                // Its own call: turning tracking off is gated on open batches and can fail
+                // independently of everything above.
+                var tracking = await Admin.SetTracksExpiryAsync(id, _form.TracksExpiry);
+
+                if (!tracking.Succeeded)
+                {
+                    Snackbar.Add(tracking.FirstMessage("Couldn't change expiry tracking."), Severity.Warning);
+                }
+
+                Snackbar.Add("Changes saved", Severity.Success);
+            }
+            else
+            {
+                var (result, newId) = await Admin.CreateAsync(
+                    _form.CategoryId, _form.Name, _form.Preset,
+                    units.PurchaseUnit, units.BaseUnit, units.UnitsPerPurchase,
+                    threshold, _form.TracksExpiry, warningDays, supplierId);
+
+                if (!result.Succeeded)
+                {
+                    Snackbar.Add(result.FirstMessage("Couldn't add that item."), Severity.Error);
+                    return;
+                }
+
+                await SaveOpeningStockAsync(newId, units.UnitsPerPurchase);
+
+                Snackbar.Add($"{_form.Name} added", Severity.Success);
+            }
+
+            await OnSaved.InvokeAsync();
+            await Close();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save inventory item");
+            Snackbar.Add("Couldn't save that item. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    /// <summary>
+    /// Deliberately separate from creating the item, and deliberately not fatal. An ingredient
+    /// with no stock is an ordinary thing — unlike a menu item with no price — so a failed
+    /// opening entry leaves a usable item and a message, not a rolled-back form.
+    /// </summary>
+    private async Task SaveOpeningStockAsync(int itemId, decimal unitsPerPurchase)
+    {
+        if (_receiving is null) return;
+        if (!decimal.TryParse(_form.OpeningQuantity, out var quantity) || quantity <= 0) return;
+
+        Money.TryParseRupees(_form.OpeningValue, out var valuePaisa);
+
+        var result = await Stock.OpeningAsync(
+            itemId,
+            _receiving.Id,
+            Quantities.ToBaseUnits(quantity, unitsPerPurchase),
+            valuePaisa,
+            quantityEntered: quantity);
+
+        if (!result.Succeeded)
+        {
+            Snackbar.Add(
+                $"Item added, but the opening stock didn't save: {result.FirstMessage("")}",
+                Severity.Warning);
+        }
+    }
+
+    private void HandleVisibleChanged(bool visible)
+    {
+        if (!visible) _ = Close();
+    }
+
+    private async Task Close()
+    {
+        _ctx = null;
+        _unitError = null;
+        _loadedFor = null;
+        await VisibleChanged.InvokeAsync(false);
+    }
+
+    // ---- form model ----
+
+    public sealed class ItemFormModel
+    {
+        [Range(1, int.MaxValue, ErrorMessage = "Choose a category.")]
+        public int CategoryId { get; set; }
+
+        [Required(ErrorMessage = "Enter a name.")]
+        [StringLength(120, ErrorMessage = "Name is too long.")]
+        public string Name { get; set; } = "";
+
+        public UnitPreset Preset { get; set; } = UnitPreset.KgG;
+
+        public string PurchaseUnit { get; set; } = "kg";
+        public string BaseUnit { get; set; } = "g";
+
+        /// <summary>Validated by UnitPresets.Validate, which knows whether it is needed at all.</summary>
+        public string Factor { get; set; } = "1000";
+
+        [RegularExpression(@"^$|^\d{1,9}(\.\d{1,3})?$", ErrorMessage = "Numbers only.")]
+        public string Threshold { get; set; } = "";
+
+        public bool TracksExpiry { get; set; }
+
+        [RegularExpression(@"^$|^\d{1,3}$", ErrorMessage = "Whole days only.")]
+        public string WarningDays { get; set; } = "7";
+
+        public int PreferredSupplierId { get; set; }
+
+        [RegularExpression(@"^$|^\d{1,9}(\.\d{1,3})?$", ErrorMessage = "Numbers only.")]
+        public string OpeningQuantity { get; set; } = "";
+
+        [RegularExpression(@"^$|^\d{1,9}(\.\d{1,2})?$", ErrorMessage = "Numbers only.")]
+        public string OpeningValue { get; set; } = "";
+
+        public string PurchaseUnitLabel(UnitPresetOption option) =>
+            option.UnitsEditable ? (PurchaseUnit.Length > 0 ? PurchaseUnit : "unit") : option.PurchaseUnit;
+
+        public string BaseUnitLabel(UnitPresetOption option) =>
+            option.UnitsEditable ? (BaseUnit.Length > 0 ? BaseUnit : "units") : option.BaseUnit;
+
+        public string PurchaseUnitOr(string fallback) =>
+            PurchaseUnit.Length > 0 ? PurchaseUnit : fallback;
+
+        public static ItemFormModel From(ItemDetail detail) => new()
+        {
+            CategoryId = detail.CategoryId,
+            Name = detail.Name,
+            Preset = detail.UnitPreset,
+            PurchaseUnit = detail.PurchaseUnit,
+            BaseUnit = detail.BaseUnit,
+            Factor = detail.UnitsPerPurchase.ToString("0.###"),
+            Threshold = detail.ReorderThresholdBase is decimal r
+                ? Quantities.ToPurchaseUnits(r, detail.UnitsPerPurchase).ToString("0.###")
+                : "",
+            TracksExpiry = detail.TracksExpiry,
+            WarningDays = detail.ExpiryWarningDays.ToString(),
+            PreferredSupplierId = detail.PreferredSupplierId ?? 0
+        };
+    }
+}

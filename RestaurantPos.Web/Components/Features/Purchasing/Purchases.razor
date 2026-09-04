@@ -1,0 +1,308 @@
+﻿@page "/inventory/purchases"
+@* StatCard still lives in the Expenses feature folder. Moving it to Components/Common/Display
+   would retire this using from here and from Stock.razor. *@
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject PurchasingQueryService Query
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+@inject ILogger<Purchases> Logger
+
+<TablePanel Title="Purchases" Subtitle="@SubtitleText">
+
+    <Actions>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.AssignmentReturn"
+                   Href="/inventory/returns">Returns</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Add"
+                   Href="/inventory/purchases/new">New purchase</MudButton>
+    </Actions>
+
+    <Toolbar>
+        <div class="reg-search">
+            <SearchBox @bind-Value="_search"
+                       Placeholder="Search bill or invoice number"
+                       OnSearch="OnSearchAsync" />
+        </div>
+
+        <div class="reg-filters">
+            <FilterSelect Label="Supplier" Options="_supplierOptions"
+                          Value="@_supplierId" ValueChanged="OnSupplierChangedAsync"
+                          Disabled="@_loading" />
+
+            <FilterSelect Label="Status" Options="StatusOptions"
+                          Value="@_statusId" ValueChanged="OnStatusChangedAsync"
+                          Disabled="@_loading" />
+        </div>
+
+        <DateRangeFilter Value="@_dates" ValueChanged="OnDatesChangedAsync" Disabled="@_loading" />
+    </Toolbar>
+
+    <ChildContent>
+        @* Describes everything the filters match, not the page on screen. Filter to one supplier
+           and one month and the answer is here, without opening a report. *@
+        <div class="stats">
+            <StatCard Label="Bought"
+                      Value="@Money.Format(_totals.TotalPaisa)"
+                      Note="@($"{_total} bill{(_total == 1 ? "" : "s")}")" />
+
+            <StatCard Label="Paid"
+                      Value="@Money.Format(_totals.SettledPaisa)"
+                      Note="@(_totals.TotalPaisa == 0 ? null : $"{Percent(_totals.SettledPaisa, _totals.TotalPaisa)}% settled")"
+                      Muted="@(_totals.SettledPaisa == 0)" />
+
+            <StatCard Label="Outstanding"
+                      Value="@Money.Format(_totals.OutstandingPaisa)"
+                      Note="@OutstandingNote"
+                      Tone="StatCard.CardTone.Warning"
+                      Muted="@(_totals.OutstandingPaisa == 0)" />
+        </div>
+
+        <MudTable T="PurchaseRow" @ref="_table"
+                  ServerData="LoadServerDataAsync"
+                  Dense="true" Hover="true" Elevation="0"
+                  Breakpoint="Breakpoint.Sm"
+                  OnRowClick="OpenDetail">
+            <HeaderContent>
+                <MudTh>Bill</MudTh>
+                <MudTh>Date</MudTh>
+                <MudTh>Supplier</MudTh>
+                <MudTh>Received into</MudTh>
+                <MudTh Class="text-right">Total</MudTh>
+                <MudTh Class="text-right">Outstanding</MudTh>
+                <MudTh>Status</MudTh>
+            </HeaderContent>
+
+            <RowTemplate>
+                <MudTd DataLabel="Bill">
+                    <div class="reg-doc">
+                        <span class="reg-no @(context.IsVoided ? "is-void" : null)">@context.PurchaseNo</span>
+                        @if (context.SupplierInvoiceNo is not null)
+                        {
+                            <span class="reg-sub">their #@context.SupplierInvoiceNo</span>
+                        }
+                    </div>
+                </MudTd>
+
+                <MudTd DataLabel="Date">
+                    <div class="reg-doc">
+                        <span>@context.PurchaseDate.ToString("dd MMM yyyy")</span>
+                        @if (context.DaysOverdue(_today) is int days)
+                        {
+                            <span class="reg-sub is-late">@days days overdue</span>
+                        }
+                        else if (context.DueDate is not null && context.OutstandingPaisa > 0)
+                        {
+                            <span class="reg-sub">due @context.DueDate.Value.ToString("dd MMM")</span>
+                        }
+                    </div>
+                </MudTd>
+
+                <MudTd DataLabel="Supplier">@context.SupplierName</MudTd>
+                <MudTd DataLabel="Received into">@context.LocationName</MudTd>
+
+                <MudTd DataLabel="Total" Class="text-right">
+                    <span class="num @(context.IsVoided ? "is-void" : null)">@context.TotalText</span>
+                </MudTd>
+
+                <MudTd DataLabel="Outstanding" Class="text-right">
+                    @if (context.OutstandingPaisa == 0)
+                    {
+                        <span class="reg-sub">—</span>
+                    }
+                    else
+                    {
+                        <span class="num">@context.OutstandingText</span>
+                    }
+                </MudTd>
+
+                <MudTd DataLabel="Status">
+                    @{
+                        var status = context.Status(_today);
+                    }
+                    <span class="state @StatusClass(status)">@StatusLabel(status)</span>
+
+                    @* Shown beside the payment status rather than instead of it: a bill can be
+                       part paid and have goods gone back, and both matter. *@
+                    @if (context.HasReturn && !context.IsVoided)
+                    {
+                        <span class="state state-returned">Returned</span>
+                    }
+                </MudTd>
+            </RowTemplate>
+
+            <NoRecordsContent>
+                @if (HasFilters)
+                {
+                    <text>No bill matches those filters.</text>
+                }
+                else
+                {
+                    <EmptyState Icon="@Icons.Material.Outlined.ReceiptLong"
+                                Title="No purchases recorded"
+                                Description="Every delivery you enter here updates your stock and what you owe." />
+                }
+            </NoRecordsContent>
+
+            <LoadingContent><text>Loading purchases</text></LoadingContent>
+
+            <PagerContent>
+                <div class="panel-footer">
+                    <MudTablePager PageSizeOptions="new[] { 25, 50, 100 }"
+                                   InfoFormat="{first_item}-{last_item} of {all_items}" />
+                </div>
+            </PagerContent>
+        </MudTable>
+    </ChildContent>
+</TablePanel>
+
+@code {
+    private MudTable<PurchaseRow>? _table;
+
+    private readonly DateOnly _today = DateOnly.FromDateTime(DateTime.Now);
+
+    private string _search = "";
+    private string _supplierId = "";
+    private string _statusId = "";
+    private DatePeriod _dates;
+
+    private IReadOnlyList<FilterChoice> _supplierOptions = [];
+
+    private static readonly FilterChoice[] StatusOptions =
+    [
+        new(nameof(PurchaseStatus.Unpaid), "Unpaid"),
+        new(nameof(PurchaseStatus.PartlyPaid), "Partly paid"),
+        new(nameof(PurchaseStatus.Overdue), "Overdue"),
+        new(nameof(PurchaseStatus.Paid), "Paid"),
+        new(nameof(PurchaseStatus.Voided), "Voided")
+    ];
+
+    private int _total;
+    private (int TotalPaisa, int SettledPaisa, int OutstandingPaisa) _totals;
+    private bool _loading;
+
+    private bool HasFilters =>
+        !string.IsNullOrWhiteSpace(_search) || _supplierId.Length > 0 ||
+        _statusId.Length > 0 || _dates.HasValue;
+
+    private string SubtitleText => HasFilters ? $"{_total} matching" : $"{_total} recorded";
+
+    private string OutstandingNote =>
+        _totals.OutstandingPaisa == 0
+            ? "Nothing owing"
+            : "still to pay on these bills";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var suppliers = await Query.SuppliersAsync(includeInactive: true);
+
+            _supplierOptions = suppliers
+                .Select(s => new FilterChoice(s.Id.ToString(), s.Name))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load suppliers for the purchase filter");
+        }
+    }
+
+    private async Task<TableData<PurchaseRow>> LoadServerDataAsync(TableState state, CancellationToken ct)
+    {
+        _loading = true;
+
+        try
+        {
+            var filter = CurrentFilter();
+
+            var result = await Query.PurchasesAsync(filter, state.Page + 1, state.PageSize, ct);
+
+            // Refreshed with the rows rather than on its own schedule. Paging re-runs it
+            // needlessly, but cards that quietly go stale after a payment are worse.
+            _totals = await Query.PurchaseTotalsAsync(filter, ct);
+            _total = result.Total;
+
+            await InvokeAsync(StateHasChanged);
+
+            return new TableData<PurchaseRow> { Items = result.Items, TotalItems = result.Total };
+        }
+        catch (OperationCanceledException)
+        {
+            throw; // superseded by a newer load
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load purchases");
+            Snackbar.Add("Couldn't load purchases. Try again.", Severity.Error);
+
+            _totals = default;
+            _total = 0;
+
+            return new TableData<PurchaseRow> { Items = [], TotalItems = 0 };
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private PurchaseFilter CurrentFilter() => new(
+        _dates.From,
+        _dates.To,
+        _supplierId.Length == 0 ? null : int.Parse(_supplierId),
+        _statusId.Length == 0 ? null : Enum.Parse<PurchaseStatus>(_statusId),
+        _search);
+
+    private async Task OnSearchAsync(string _) => await ReloadAsync();
+
+    private async Task OnSupplierChangedAsync(string id)
+    {
+        _supplierId = id;
+        await ReloadAsync();
+    }
+
+    private async Task OnStatusChangedAsync(string id)
+    {
+        _statusId = id;
+        await ReloadAsync();
+    }
+
+    private async Task OnDatesChangedAsync(DatePeriod range)
+    {
+        _dates = range;
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        if (_table is not null) await _table.ReloadServerData();
+    }
+
+    private void OpenDetail(TableRowClickEventArgs<PurchaseRow> args)
+    {
+        if (args.Item is not null) Nav.NavigateTo($"/inventory/purchases/{args.Item.Id}");
+    }
+
+    private static int Percent(int part, int whole) =>
+        whole == 0 ? 0 : (int)Math.Round(part * 100.0 / whole);
+
+    private static string StatusLabel(PurchaseStatus status) => status switch
+    {
+        PurchaseStatus.Paid => "Paid",
+        PurchaseStatus.PartlyPaid => "Part paid",
+        PurchaseStatus.Overdue => "Overdue",
+        PurchaseStatus.Voided => "Voided",
+        _ => "Unpaid"
+    };
+
+    private static string StatusClass(PurchaseStatus status) => status switch
+    {
+        PurchaseStatus.Paid => "state-completed",
+        PurchaseStatus.PartlyPaid => "state-placed",
+        PurchaseStatus.Overdue => "state-cancelled",
+        PurchaseStatus.Voided => "state-inactive",
+        _ => "state-draft"
+    };
+}

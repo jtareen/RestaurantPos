@@ -1,0 +1,330 @@
+﻿@page "/inventory/purchases/{PurchaseId:int}"
+
+@using RestaurantPos.Web.Components.Features.Purchasing.Shared
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject PurchasingQueryService Query
+@inject PurchaseService Purchases
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+@inject ILogger<PurchaseDetail> Logger
+
+@if (_view is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <TablePanel Title="@_view.Header.PurchaseNo" Subtitle="@SubtitleText">
+
+        <Actions>
+            <MudButton Variant="Variant.Text" Size="Size.Small"
+                       StartIcon="@Icons.Material.Outlined.ArrowBack"
+                       Href="/inventory/purchases">Back</MudButton>
+
+            @if (!_view.Header.IsVoided)
+            {
+                @if (_view.Header.OutstandingPaisa > 0)
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.Payments"
+                               Disabled="@_saving"
+                               OnClick="() => _paymentOpen = true">Record payment</MudButton>
+                }
+
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                           StartIcon="@Icons.Material.Outlined.AssignmentReturn"
+                           Disabled="@_saving"
+                           OnClick="() => _returnOpen = true">Return items</MudButton>
+
+                <MudButton Variant="Variant.Outlined" Color="Color.Error" Size="Size.Small"
+                           StartIcon="@Icons.Material.Outlined.Block"
+                           Disabled="@_saving"
+                           OnClick="() => _voidOpen = true">Void</MudButton>
+            }
+        </Actions>
+
+        <ChildContent>
+            @if (_view.Header.IsVoided)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="mx-4 mb-2">
+                    Voided@(_view.VoidedByName is null ? "" : $" by {_view.VoidedByName}").
+                    @if (_view.VoidReason is not null)
+                    {
+                        <text> Reason: @_view.VoidReason</text>
+                    }
+                    Stock went back out and the debt came off; any payment applied to it is now
+                    credit on the supplier's account.
+                </MudAlert>
+            }
+
+            <div class="pd-head">
+                <div class="pd-facts">
+                    <div><span class="pd-key">Supplier</span><span>@_view.Header.SupplierName</span></div>
+                    <div><span class="pd-key">Bill date</span><span>@_view.Header.PurchaseDate.ToString("dd MMM yyyy")</span></div>
+                    <div>
+                        <span class="pd-key">Due</span>
+                        <span>
+                            @(_view.Header.DueDate?.ToString("dd MMM yyyy") ?? "—")
+                            @if (_view.Header.DaysOverdue(_today) is int days)
+                            {
+                                <span class="pd-late">@days days late</span>
+                            }
+                        </span>
+                    </div>
+                    <div><span class="pd-key">Received into</span><span>@_view.Header.LocationName</span></div>
+                    <div><span class="pd-key">Their invoice</span><span>@(_view.Header.SupplierInvoiceNo ?? "—")</span></div>
+                    <div><span class="pd-key">Entered by</span><span>@_view.CreatedByName</span></div>
+                </div>
+
+                @* One line, in words, rather than four figures the Owner has to subtract. *@
+                <div class="pd-money">@_view.MoneySummary</div>
+            </div>
+
+            <MudTable T="PurchaseLineRow" Items="_view.Lines" Dense="true" Hover="false"
+                      Elevation="0" Breakpoint="Breakpoint.Sm">
+                <HeaderContent>
+                    <MudTh>Item</MudTh>
+                    <MudTh Class="text-right">Quantity</MudTh>
+                    <MudTh Class="text-right">Rate</MudTh>
+                    <MudTh Class="text-right">Amount</MudTh>
+                    <MudTh Class="text-right">Returned</MudTh>
+                </HeaderContent>
+
+                <RowTemplate>
+                    <MudTd DataLabel="Item">
+                        <div class="pd-item">
+                            <span class="pd-item-name">@context.ItemName</span>
+                            @if (context.ExpiryDate is not null)
+                            {
+                                <span class="pd-item-meta">
+                                    expires @context.ExpiryDate.Value.ToString("dd MMM yyyy")
+                                    @if (context.BatchCode is not null)
+                                    {
+                                        <text> · batch @context.BatchCode</text>
+                                    }
+                                </span>
+                            }
+                            @if (context.Notes is not null)
+                            {
+                                <span class="pd-item-meta">@context.Notes</span>
+                            }
+                        </div>
+                    </MudTd>
+
+                    @* In the unit the delivery was counted in, which is not necessarily the
+                       item's usual one. That is the whole point of snapshotting it. *@
+                    <MudTd DataLabel="Quantity" Class="text-right">
+                        <span class="num">@context.QuantityText</span>
+                    </MudTd>
+
+                    <MudTd DataLabel="Rate" Class="text-right">
+                        <span class="num pd-muted">@context.RateText</span>
+                    </MudTd>
+
+                    <MudTd DataLabel="Amount" Class="text-right">
+                        <span class="num">@context.TotalText</span>
+                    </MudTd>
+
+                    <MudTd DataLabel="Returned" Class="text-right">
+                        @if (context.ReturnedBase > 0)
+                        {
+                            <span class="num pd-returned">@context.ReturnedBase.ToString("0.###")</span>
+                        }
+                        else
+                        {
+                            <span class="pd-muted">—</span>
+                        }
+                    </MudTd>
+                </RowTemplate>
+            </MudTable>
+
+            <div class="pd-totals">
+                <div class="pd-sum"><span>Subtotal</span><span class="num">@Money.Format(_view.SubtotalPaisa)</span></div>
+
+                @if (_view.DiscountPaisa > 0)
+                {
+                    <div class="pd-sum"><span>Discount</span><span class="num">− @Money.Format(_view.DiscountPaisa)</span></div>
+                }
+
+                @if (_view.HasTax)
+                {
+                    @* The inclusive wording matters. "Tax" on a tax-inclusive bill invites the
+                       Owner to add it again when checking against the supplier's paper. *@
+                    <div class="pd-sum"><span>@_view.TaxLabel</span><span class="num">@Money.Format(_view.TaxPaisa)</span></div>
+                }
+
+                @if (_view.OtherChargesPaisa > 0)
+                {
+                    <div class="pd-sum"><span>Other charges</span><span class="num">@Money.Format(_view.OtherChargesPaisa)</span></div>
+                }
+
+                <div class="pd-grand"><span>Total</span><span class="num">@_view.Header.TotalText</span></div>
+            </div>
+
+            @if (_view.Returns.Count > 0)
+            {
+                <div class="pd-linked">
+                    <span class="eyebrow">Returns against this bill</span>
+                    @foreach (var doc in _view.Returns)
+                    {
+                        <div class="pd-linked-row @(doc.IsVoided ? "is-void" : null)">
+                            <span>@doc.DocumentNo</span>
+                            <span class="pd-muted">@doc.Date.ToString("dd MMM yyyy")</span>
+                            <span class="pd-muted">@(doc.Note ?? "")</span>
+                            <span class="num">@doc.AmountText</span>
+                        </div>
+                    }
+                </div>
+            }
+
+            @if (_view.Payments.Count > 0)
+            {
+                <div class="pd-linked">
+                    <span class="eyebrow">Payments applied</span>
+                    @foreach (var doc in _view.Payments)
+                    {
+                        <div class="pd-linked-row">
+                            <span>@doc.DocumentNo</span>
+                            <span class="pd-muted">@doc.Date.ToString("dd MMM yyyy")</span>
+                            <span class="pd-muted">@(doc.Note ?? "")</span>
+                            <span class="num">@doc.AmountText</span>
+                        </div>
+                    }
+                </div>
+            }
+        </ChildContent>
+    </TablePanel>
+
+    <SupplierPaymentDialog Visible="@_paymentOpen" VisibleChanged="v => _paymentOpen = v"
+                           SupplierId="@_view.Header.SupplierId" PurchaseId="@PurchaseId"
+                           OnSaved="LoadAsync" />
+
+    <ReturnDialog Visible="@_returnOpen" VisibleChanged="v => _returnOpen = v"
+                  PurchaseId="@PurchaseId"
+                  SupplierName="@_view.Header.SupplierName"
+                  LocationName="@_view.Header.LocationName"
+                  OnSaved="LoadAsync" />
+
+    <AppDialog Visible="@_voidOpen" VisibleChanged="OnVoidVisibleChanged"
+               Title="@($"Void {_view.Header.PurchaseNo}?")"
+               ConfirmText="Void this bill" ConfirmColor="Color.Error"
+               Busy="@_saving" BusyText="Voiding"
+               OnConfirm="VoidAsync" OnCancel="() => _voidOpen = false">
+        <MudText Typo="Typo.body2">
+            @if (_voidError is not null)
+            {
+                @* The service refuses when the goods have moved on, and its message says which
+                   alternative to reach for. Shown here rather than as a snackbar, because it is
+                   an instruction rather than a notification. *@
+                <text>@_voidError</text>
+            }
+            else
+            {
+                <text>
+                    The stock this bill brought in goes back out, and @_view.Header.SupplierName
+                    stops being owed @_view.Header.TotalText. Any payment already applied stays —
+                    it becomes credit on their account.
+                </text>
+            }
+        </MudText>
+
+        @* Same reason as the entry page: For renders a ValidationMessage, which needs a
+           cascading EditContext or it throws. *@
+        <EditForm EditContext="_ctx" OnSubmit="NoSubmit">
+            <FormInput Label="Reason" Disabled="@_saving" MaxLength="200" Placeholder="Optional"
+                       @bind-Value="_voidReason" For="@(() => _voidReason)" />
+        </EditForm>
+    </AppDialog>
+}
+
+@code {
+    [Parameter] public int PurchaseId { get; set; }
+
+    private PurchaseDetailView? _view;
+    private readonly DateOnly _today = DateOnly.FromDateTime(DateTime.Now);
+
+    private bool _voidOpen, _paymentOpen, _returnOpen, _saving;
+
+    private readonly object _form = new();
+    private EditContext? _ctx;
+
+    private static Task NoSubmit(EditContext _) => Task.CompletedTask;
+    private string _voidReason = "";
+    private string? _voidError;
+
+    private string SubtitleText =>
+        _view is null ? "" : $"{_view.Lines.Count} line{(_view.Lines.Count == 1 ? "" : "s")}";
+
+    protected override void OnInitialized() => _ctx = new EditContext(_form);
+
+    protected override async Task OnParametersSetAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _view = await Query.PurchaseAsync(PurchaseId);
+
+            if (_view is null)
+            {
+                Snackbar.Add("That bill no longer exists.", Severity.Warning);
+                Nav.NavigateTo("/inventory/purchases");
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load purchase {PurchaseId}", PurchaseId);
+            Snackbar.Add("Couldn't load that bill.", Severity.Error);
+        }
+    }
+
+    private void OnVoidVisibleChanged(bool visible)
+    {
+        _voidOpen = visible;
+
+        if (!visible)
+        {
+            _voidReason = "";
+            _voidError = null;
+        }
+    }
+
+    private async Task VoidAsync()
+    {
+        if (_saving) return;
+
+        _saving = true;
+
+        try
+        {
+            var result = await Purchases.VoidAsync(PurchaseId, _voidReason);
+
+            if (!result.Succeeded)
+            {
+                // Kept in the dialog. A refusal here always names an alternative — a purchase
+                // return for what is going back, a wastage entry for the rest — and that is
+                // something to read, not something to dismiss.
+                _voidError = result.FirstMessage("Couldn't void that bill.");
+                return;
+            }
+
+            Snackbar.Add("Bill voided", Severity.Success);
+
+            _voidOpen = false;
+            _voidReason = "";
+            _voidError = null;
+
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to void purchase {PurchaseId}", PurchaseId);
+            Snackbar.Add("Couldn't void that bill. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

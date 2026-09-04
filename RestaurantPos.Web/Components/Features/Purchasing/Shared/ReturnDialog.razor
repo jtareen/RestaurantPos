@@ -1,0 +1,258 @@
+﻿@* Sending goods back.
+   
+   Always against one bill, which is what turns "you cannot return more than you bought" into a
+   countable rule. The rate is shown but never editable — a return is credited at the rate it was
+   bought at, and letting someone type a different one would make a return a renegotiation.
+   
+   Quantities are sent in base units, not the displayed ones: "return all" passes the exact
+   remaining figure, so it can never be refused by a rounding error of one gram. *@
+
+@inject PurchaseReturnService Returns
+@inject ISnackbar Snackbar
+@inject ILogger<ReturnDialog> Logger
+
+<AppDialog Visible="@Visible" VisibleChanged="HandleVisibleChanged"
+           Title="Send items back"
+           ConfirmText="@ConfirmText" ConfirmColor="Color.Warning" BusyText="Saving"
+           Busy="@_saving" OnConfirm="SaveAsync" OnCancel="Close">
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-3" />
+    }
+    else if (_rows.Count == 0)
+    {
+        <p class="field-hint">Everything on this bill has already gone back.</p>
+    }
+    else
+    {
+        <ul class="ret-list">
+            <li class="ret-head">
+                <span>Item</span>
+                <span class="text-right">Left to return</span>
+                <span class="text-right">Sending back</span>
+                <span class="text-right">Credit</span>
+            </li>
+
+            @foreach (var row in _rows)
+            {
+                <li class="ret-row" @key="row.Line.PurchaseLineId">
+                    <div class="ret-main">
+                        <span class="ret-name">@row.Line.ItemName</span>
+                        <span class="ret-meta">
+                            bought at @Money.Format(row.RatePaisa)/@row.Line.PurchaseUnit
+                        </span>
+                    </div>
+
+                    <div class="ret-remaining">
+                        <span class="num">@row.Line.RemainingEntered.ToString("0.###")</span>
+                        <span class="ret-unit">@row.Line.PurchaseUnit</span>
+                    </div>
+
+                    <div class="ret-entry">
+                        <input class="input ret-input" inputmode="decimal" maxlength="12"
+                               disabled="@_saving" placeholder="—"
+                               @bind="row.Entered" @bind:event="oninput" />
+
+                        <button type="button" class="ret-all" disabled="@_saving"
+                                @onclick="() => row.TakeAll()">
+                            All
+                        </button>
+                    </div>
+
+                    <span class="num ret-credit">
+                        @(row.CreditPaisa > 0 ? Money.Format(row.CreditPaisa) : "—")
+                    </span>
+                </li>
+            }
+        </ul>
+
+        <div class="ret-total">
+            <span>Credit to @_supplierName</span>
+            <span class="num">@Money.Format(TotalPaisa)</span>
+        </div>
+
+        <div class="ret-step">
+            <span class="unit-legend">Why?</span>
+
+            <div class="ret-chips">
+                @foreach (var reason in Reasons)
+                {
+                    <button type="button" class="op-chip @(_reason == reason ? "is-on" : null)"
+                            disabled="@_saving" @onclick="() => _reason = reason">
+                        @reason
+                    </button>
+                }
+            </div>
+        </div>
+
+        <p class="field-hint">
+            Stock comes out of @_locationName, where this delivery landed. If it has been moved
+            since, transfer it back there first.
+            <br />
+            This reduces what you owe. If they hand cash back, record that as a refund payment.
+        </p>
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+    [Parameter] public int PurchaseId { get; set; }
+
+    /// <summary>Shown in the credit line and the location hint. Display only.</summary>
+    [Parameter] public string SupplierName { get; set; } = "the supplier";
+    [Parameter] public string LocationName { get; set; } = "the receiving location";
+
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private List<ReturnRowModel> _rows = [];
+    private string _supplierName = "";
+    private string _locationName = "";
+
+    private string _reason = "Damaged";
+    private bool _loading, _saving;
+    private int _loadedFor;
+
+    private static readonly string[] Reasons =
+        ["Damaged", "Expired", "Wrong item", "Short delivery", "Quality", "Other"];
+
+    private int TotalPaisa => _rows.Sum(r => r.CreditPaisa);
+
+    private string ConfirmText =>
+        TotalPaisa == 0 ? "Record return" : $"Return {Money.Format(TotalPaisa)}";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible) { _loadedFor = 0; return; }
+        if (_loadedFor == PurchaseId) return;
+
+        _loadedFor = PurchaseId;
+        _supplierName = SupplierName;
+        _locationName = LocationName;
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _reason = "Damaged";
+
+        try
+        {
+            var lines = await Returns.ReturnableAsync(PurchaseId);
+
+            // Fully returned lines are dropped rather than shown at zero: a row nobody can act
+            // on is a row that only makes the list longer.
+            _rows = lines
+                .Where(l => l.CanReturn)
+                .Select(l => new ReturnRowModel { Line = l })
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load returnable lines for purchase {PurchaseId}", PurchaseId);
+            Snackbar.Add("Couldn't open that bill.", Severity.Error);
+            _rows = [];
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving) return;
+
+        var lines = _rows
+            .Where(r => r.BaseQuantity > 0)
+            .Select(r => new PurchaseReturnLineDraft(r.Line.PurchaseLineId, r.BaseQuantity))
+            .ToList();
+
+        if (lines.Count == 0)
+        {
+            Snackbar.Add("Enter how much is going back.", Severity.Warning);
+            return;
+        }
+
+        _saving = true;
+
+        try
+        {
+            var (result, _) = await Returns.CreateAsync(
+                new PurchaseReturnDraft(PurchaseId, DateOnly.FromDateTime(DateTime.Today), lines)
+                {
+                    Reason = _reason
+                });
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't record that return."), Severity.Error);
+                return;
+            }
+
+            Snackbar.Add($"Returned {Money.Format(TotalPaisa)} of goods", Severity.Success);
+
+            await OnSaved.InvokeAsync();
+            await Close();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Return failed for purchase {PurchaseId}", PurchaseId);
+            Snackbar.Add("Couldn't record that return. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void HandleVisibleChanged(bool visible)
+    {
+        if (!visible) _ = Close();
+    }
+
+    private async Task Close()
+    {
+        _rows = [];
+        _loadedFor = 0;
+        await VisibleChanged.InvokeAsync(false);
+    }
+
+    /// <summary>
+    /// One line, and how much of it is going back.
+    ///
+    /// The Owner types purchase units; the service takes base units. "All" bypasses the
+    /// conversion entirely and passes the remaining base figure straight through, so returning
+    /// everything is never refused for being 0.001 over.
+    /// </summary>
+    private sealed class ReturnRowModel
+    {
+        public ReturnableLine Line { get; init; } = default!;
+
+        public string Entered { get; set; } = "";
+
+        private bool _all;
+
+        public decimal EnteredValue => decimal.TryParse(Entered, out var v) ? v : 0m;
+
+        public decimal BaseQuantity =>
+            _all && EnteredValue == Line.RemainingEntered
+                ? Line.RemainingBase
+                : Math.Min(decimal.Round(EnteredValue * Line.UnitsPerPurchase, 3), Line.RemainingBase);
+
+        public int RatePaisa =>
+            (int)decimal.Round(Line.UnitCostPerBasePaisa * Line.UnitsPerPurchase, 0);
+
+        public int CreditPaisa =>
+            (int)decimal.Round(BaseQuantity * Line.UnitCostPerBasePaisa, 0);
+
+        public void TakeAll()
+        {
+            _all = true;
+            Entered = Line.RemainingEntered.ToString("0.###");
+        }
+    }
+}

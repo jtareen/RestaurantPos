@@ -2,6 +2,7 @@
 using RestaurantPos.Data;
 using RestaurantPos.Data.Entities;
 using RestaurantPos.Data.Enums;
+using RestaurantPos.Web.Services.Inventory;
 using RestaurantPos.Web.Services.Printing;
 
 namespace RestaurantPos.Web.Services.Orders;
@@ -26,6 +27,7 @@ public sealed class OrderPrintService(
     IDbContextFactory<AppDbContext> factory,
     IReceiptPrinter printer,
     IPrinterConfigProvider printerConfig,
+    SaleDeductionService deductions,
     ILogger<OrderPrintService> logger)
 {
     /// <summary>
@@ -75,9 +77,29 @@ public sealed class OrderPrintService(
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        // Inventory deduction hooks in here, in the same transaction as the stamping, once the
-        // inventory module lands: select lines where kot_printed_at_utc IS NOT NULL and
-        // stock_deducted_at_utc IS NULL, write the sale movements, stamp the guard.
+        // Stock comes out after the stamping has committed, in its own transaction, and can
+        // never fail this call.
+        //
+        // The Phase 1 note here said "in the same transaction as the stamping". That turned out
+        // to be the wrong half of a trade-off: sharing the transaction makes the two atomic, but
+        // it also means a missing stock row or an unconfigured sales point rolls back the KOT
+        // and the kitchen gets nothing. Sales are never blocked on stock, and that has to hold
+        // for the deduction machinery too.
+        //
+        // What makes it safe to separate is stock_deducted_at_utc: the guard is stamped in the
+        // same transaction as the movements, so a failed pass leaves the lines pending and the
+        // next print on this order picks them up. Nothing is ever counted twice.
+        var deducted = await deductions.DeductPendingAsync(orderId, ct);
+
+        if (!deducted.Succeeded)
+        {
+            // Logged, not returned. A waiter holding a tablet can do nothing about a stock
+            // problem, and putting it on the order pad is noise in the middle of service.
+            // The Owner's inventory screen is where this belongs.
+            logger.LogWarning(
+                "Order {OrderNum} printed but stock was not deducted: {Error}",
+                order.OrderNum, deducted.Error);
+        }
 
         var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
         var model = BuildKot(order, pending, batchNo, takenBy, isCancellation: false, isReprint: false);
@@ -89,7 +111,8 @@ public sealed class OrderPrintService(
 
     /// <summary>
     /// Reprints an earlier batch verbatim. Marked as a reprint on the paper so nobody cooks it
-    /// twice. Pure read — no stamping, no state change.
+    /// twice. Pure read — no stamping, no state change, and no deduction: the stock for that
+    /// batch came out the first time.
     /// </summary>
     public async Task<PrintResult> ReprintKotAsync(
         int orderId, int batchNo, CancellationToken ct = default)
@@ -115,6 +138,10 @@ public sealed class OrderPrintService(
     /// <summary>
     /// The cancellation slip. This is the step people forget, and it is the difference between
     /// the software working and the food still arriving at a table that cancelled it.
+    ///
+    /// Deliberately does not put stock back. The ticket printed, so the food was made and the
+    /// ingredients are gone; if it was not made, the correct entry is a wastage or a count
+    /// correction on the inventory screen.
     /// </summary>
     public async Task<PrintResult> PrintCancellationAsync(
         int orderId, IReadOnlyCollection<int> orderItemIds, CancellationToken ct = default)

@@ -744,6 +744,32 @@ namespace RestaurantPos.Data.Migrations
                     b.ToTable("dining_table", (string)null);
                 });
 
+            modelBuilder.Entity("RestaurantPos.Data.Entities.DocumentCounter", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("key");
+
+                    b.Property<int>("NextNumber")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("next_number");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.HasKey("Key")
+                        .HasName("pk_document_counter");
+
+                    b.ToTable("document_counter", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_document_counter_positive", "next_number >= 1");
+                        });
+                });
+
             modelBuilder.Entity("RestaurantPos.Data.Entities.Expense", b =>
                 {
                     b.Property<int>("Id")
@@ -868,6 +894,49 @@ namespace RestaurantPos.Data.Migrations
                     b.ToTable("expense_category", (string)null);
                 });
 
+            modelBuilder.Entity("RestaurantPos.Data.Entities.InventoryCategory", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("name");
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("sort_order");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.HasKey("Id")
+                        .HasName("pk_inventory_category");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("ux_inventory_category_name");
+
+                    b.ToTable("inventory_category", (string)null);
+                });
+
             modelBuilder.Entity("RestaurantPos.Data.Entities.InventoryItem", b =>
                 {
                     b.Property<int>("Id")
@@ -894,20 +963,29 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");
 
+                    b.Property<int>("ExpiryWarningDays")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(7)
+                        .HasColumnName("expiry_warning_days");
+
+                    b.Property<int>("InventoryCategoryId")
+                        .HasColumnType("integer")
+                        .HasColumnName("inventory_category_id");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean")
                         .HasColumnName("is_active");
-
-                    b.Property<decimal?>("KitchenThresholdBase")
-                        .HasPrecision(14, 3)
-                        .HasColumnType("numeric(14,3)")
-                        .HasColumnName("kitchen_threshold_base");
 
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)")
                         .HasColumnName("name");
+
+                    b.Property<int?>("PreferredSupplierId")
+                        .HasColumnType("integer")
+                        .HasColumnName("preferred_supplier_id");
 
                     b.Property<string>("PurchaseUnit")
                         .IsRequired()
@@ -919,6 +997,12 @@ namespace RestaurantPos.Data.Migrations
                         .HasPrecision(14, 3)
                         .HasColumnType("numeric(14,3)")
                         .HasColumnName("reorder_threshold_base");
+
+                    b.Property<bool>("TracksExpiry")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("tracks_expiry");
 
                     b.Property<string>("UnitPreset")
                         .IsRequired()
@@ -938,17 +1022,29 @@ namespace RestaurantPos.Data.Migrations
                     b.HasKey("Id")
                         .HasName("pk_inventory_item");
 
+                    b.HasIndex("InventoryCategoryId")
+                        .HasDatabaseName("ix_inventory_item_category");
+
                     b.HasIndex("Name")
                         .IsUnique()
                         .HasDatabaseName("ux_inventory_item_name");
+
+                    b.HasIndex("PreferredSupplierId")
+                        .HasDatabaseName("ix_inventory_item_preferred_supplier_id");
+
+                    b.HasIndex(new[] { "Id" }, "ix_inventory_item_tracks_expiry")
+                        .HasDatabaseName("ix_inventory_item_id")
+                        .HasFilter("tracks_expiry");
 
                     b.ToTable("inventory_item", null, t =>
                         {
                             t.HasCheckConstraint("ck_inventory_avg_cost_non_negative", "avg_cost_per_base_paisa >= 0");
 
-                            t.HasCheckConstraint("ck_inventory_thresholds_non_negative", "(reorder_threshold_base IS NULL OR reorder_threshold_base >= 0)\r\nAND (kitchen_threshold_base IS NULL OR kitchen_threshold_base >= 0)");
+                            t.HasCheckConstraint("ck_inventory_expiry_warning_days", "expiry_warning_days >= 0");
 
-                            t.HasCheckConstraint("ck_inventory_unit_preset", "unit_preset IN ('kg_g', 'litre_ml', 'dozen_pcs', 'kg_only', 'litre_only', 'pcs_only', 'pack_pcs', 'custom')");
+                            t.HasCheckConstraint("ck_inventory_thresholds_non_negative", "reorder_threshold_base IS NULL OR reorder_threshold_base >= 0");
+
+                            t.HasCheckConstraint("ck_inventory_unit_preset", "unit_preset IN ('kg_g', 'litre_ml', 'dozen_pcs', 'pack_pcs', 'box_pcs', 'carton_bottles', 'kg_only', 'litre_only', 'pcs_only', 'custom')");
 
                             t.HasCheckConstraint("ck_inventory_units_positive", "units_per_purchase > 0");
                         });
@@ -960,10 +1056,18 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("inventory_item_id");
 
-                    b.Property<string>("Location")
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)")
-                        .HasColumnName("location");
+                    b.Property<int>("StorageLocationId")
+                        .HasColumnType("integer")
+                        .HasColumnName("storage_location_id");
+
+                    b.Property<bool>("AllowsNegative")
+                        .HasColumnType("boolean")
+                        .HasColumnName("allows_negative");
+
+                    b.Property<decimal?>("MinThresholdBase")
+                        .HasPrecision(14, 3)
+                        .HasColumnType("numeric(14,3)")
+                        .HasColumnName("min_threshold_base");
 
                     b.Property<decimal>("QuantityBase")
                         .ValueGeneratedOnAdd()
@@ -976,14 +1080,20 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at_utc");
 
-                    b.HasKey("InventoryItemId", "Location")
+                    b.HasKey("InventoryItemId", "StorageLocationId")
                         .HasName("pk_inventory_stock");
+
+                    b.HasIndex("StorageLocationId")
+                        .HasDatabaseName("ix_stock_location");
+
+                    b.HasIndex("StorageLocationId", "AllowsNegative")
+                        .HasDatabaseName("ix_inventory_stock_storage_location_id_allows_negative");
 
                     b.ToTable("inventory_stock", null, t =>
                         {
-                            t.HasCheckConstraint("ck_stock_location", "location IN ('store', 'kitchen')");
+                            t.HasCheckConstraint("ck_stock_non_negative", "allows_negative OR quantity_base >= 0");
 
-                            t.HasCheckConstraint("ck_stock_store_non_negative", "location = 'kitchen' OR quantity_base >= 0");
+                            t.HasCheckConstraint("ck_stock_threshold_non_negative", "min_threshold_base IS NULL OR min_threshold_base >= 0");
                         });
                 });
 
@@ -1337,6 +1447,43 @@ namespace RestaurantPos.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("RestaurantPos.Data.Entities.PaymentAllocation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AmountPaisa")
+                        .HasColumnType("integer")
+                        .HasColumnName("amount_paisa");
+
+                    b.Property<int>("PurchaseId")
+                        .HasColumnType("integer")
+                        .HasColumnName("purchase_id");
+
+                    b.Property<int>("SupplierPaymentId")
+                        .HasColumnType("integer")
+                        .HasColumnName("supplier_payment_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_payment_allocation");
+
+                    b.HasIndex("PurchaseId")
+                        .HasDatabaseName("ix_allocation_purchase");
+
+                    b.HasIndex("SupplierPaymentId", "PurchaseId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_allocation_payment_purchase");
+
+                    b.ToTable("payment_allocation", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_allocation_amount_positive", "amount_paisa > 0");
+                        });
+                });
+
             modelBuilder.Entity("RestaurantPos.Data.Entities.PrintingSettingsRecord", b =>
                 {
                     b.Property<string>("Key")
@@ -1357,6 +1504,404 @@ namespace RestaurantPos.Data.Migrations
                         .HasName("pk_printing_settings");
 
                     b.ToTable("printing_settings", (string)null);
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.Purchase", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedByUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<int>("DiscountPaisa")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("discount_paisa");
+
+                    b.Property<DateOnly?>("DueDate")
+                        .HasColumnType("date")
+                        .HasColumnName("due_date");
+
+                    b.Property<bool>("IsVoided")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_voided");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("notes");
+
+                    b.Property<int>("OtherChargesPaisa")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("other_charges_paisa");
+
+                    b.Property<DateOnly>("PurchaseDate")
+                        .HasColumnType("date")
+                        .HasColumnName("purchase_date");
+
+                    b.Property<string>("PurchaseNo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("purchase_no");
+
+                    b.Property<int>("StorageLocationId")
+                        .HasColumnType("integer")
+                        .HasColumnName("storage_location_id");
+
+                    b.Property<int>("SubtotalPaisa")
+                        .HasColumnType("integer")
+                        .HasColumnName("subtotal_paisa");
+
+                    b.Property<int>("SupplierId")
+                        .HasColumnType("integer")
+                        .HasColumnName("supplier_id");
+
+                    b.Property<string>("SupplierInvoiceNo")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("supplier_invoice_no");
+
+                    b.Property<string>("TaxMode")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("tax_mode");
+
+                    b.Property<int>("TaxPaisa")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("tax_paisa");
+
+                    b.Property<decimal?>("TaxRate")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)")
+                        .HasColumnName("tax_rate");
+
+                    b.Property<string>("TaxType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("none")
+                        .HasColumnName("tax_type");
+
+                    b.Property<int>("TotalPaisa")
+                        .HasColumnType("integer")
+                        .HasColumnName("total_paisa");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<string>("VoidReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("void_reason");
+
+                    b.Property<DateTime?>("VoidedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("voided_at_utc");
+
+                    b.Property<string>("VoidedByUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)")
+                        .HasColumnName("voided_by_user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_purchase");
+
+                    b.HasIndex("CreatedByUserId")
+                        .HasDatabaseName("ix_purchase_created_by_user_id");
+
+                    b.HasIndex("PurchaseNo")
+                        .IsUnique()
+                        .HasDatabaseName("ux_purchase_no");
+
+                    b.HasIndex("StorageLocationId")
+                        .HasDatabaseName("ix_purchase_storage_location_id");
+
+                    b.HasIndex("VoidedByUserId")
+                        .HasDatabaseName("ix_purchase_voided_by_user_id");
+
+                    b.HasIndex("SupplierId", "PurchaseDate")
+                        .IsDescending(false, true)
+                        .HasDatabaseName("ix_purchase_supplier_date");
+
+                    b.HasIndex(new[] { "PurchaseDate" }, "ix_purchase_date")
+                        .IsDescending()
+                        .HasDatabaseName("ix_purchase_purchase_date");
+
+                    b.HasIndex(new[] { "DueDate" }, "ix_purchase_due_date")
+                        .HasDatabaseName("ix_purchase_due_date")
+                        .HasFilter("NOT is_voided");
+
+                    b.ToTable("purchase", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_purchase_amounts_non_negative", "subtotal_paisa >= 0 AND discount_paisa >= 0 AND tax_paisa >= 0\r\nAND other_charges_paisa >= 0 AND total_paisa >= 0");
+
+                            t.HasCheckConstraint("ck_purchase_discount_cap", "discount_paisa <= subtotal_paisa");
+
+                            t.HasCheckConstraint("ck_purchase_due_date", "due_date IS NULL OR due_date >= purchase_date");
+
+                            t.HasCheckConstraint("ck_purchase_tax_mode", "tax_mode IS NULL OR tax_mode IN ('exclusive', 'inclusive')");
+
+                            t.HasCheckConstraint("ck_purchase_tax_rate_range", "tax_rate IS NULL OR (tax_rate >= 0 AND tax_rate <= 100)");
+
+                            t.HasCheckConstraint("ck_purchase_tax_shape", "(tax_type = 'none' AND tax_mode IS NULL AND tax_rate IS NULL AND tax_paisa = 0)\r\nOR (tax_type = 'percent' AND tax_mode IS NOT NULL AND tax_rate IS NOT NULL)\r\nOR (tax_type = 'amount' AND tax_mode IS NOT NULL AND tax_rate IS NULL)");
+
+                            t.HasCheckConstraint("ck_purchase_tax_type", "tax_type IN ('none', 'percent', 'amount')");
+
+                            t.HasCheckConstraint("ck_purchase_total", "(tax_mode = 'inclusive'\r\n    AND total_paisa = subtotal_paisa - discount_paisa + other_charges_paisa)\r\nOR (tax_mode IS DISTINCT FROM 'inclusive'\r\n    AND total_paisa = subtotal_paisa - discount_paisa + tax_paisa + other_charges_paisa)");
+
+                            t.HasCheckConstraint("ck_purchase_voided_shape", "(is_voided AND voided_at_utc IS NOT NULL AND voided_by_user_id IS NOT NULL)\r\nOR (NOT is_voided AND voided_at_utc IS NULL AND voided_by_user_id IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.PurchaseLine", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("BatchCode")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("batch_code");
+
+                    b.Property<string>("EnteredUnitSnapshot")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("entered_unit_snapshot");
+
+                    b.Property<DateOnly?>("ExpiryDate")
+                        .HasColumnType("date")
+                        .HasColumnName("expiry_date");
+
+                    b.Property<int>("InventoryItemId")
+                        .HasColumnType("integer")
+                        .HasColumnName("inventory_item_id");
+
+                    b.Property<string>("ItemNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("item_name_snapshot");
+
+                    b.Property<int>("LineNo")
+                        .HasColumnType("integer")
+                        .HasColumnName("line_no");
+
+                    b.Property<int>("LineTotalPaisa")
+                        .HasColumnType("integer")
+                        .HasColumnName("line_total_paisa");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("notes");
+
+                    b.Property<int>("PurchaseId")
+                        .HasColumnType("integer")
+                        .HasColumnName("purchase_id");
+
+                    b.Property<decimal>("QuantityBase")
+                        .HasPrecision(14, 3)
+                        .HasColumnType("numeric(14,3)")
+                        .HasColumnName("quantity_base");
+
+                    b.Property<decimal?>("QuantityEntered")
+                        .HasPrecision(14, 3)
+                        .HasColumnType("numeric(14,3)")
+                        .HasColumnName("quantity_entered");
+
+                    b.Property<decimal>("UnitCostPerBasePaisa")
+                        .HasPrecision(14, 4)
+                        .HasColumnType("numeric(14,4)")
+                        .HasColumnName("unit_cost_per_base_paisa");
+
+                    b.Property<decimal?>("UnitsPerPurchaseSnapshot")
+                        .HasPrecision(14, 3)
+                        .HasColumnType("numeric(14,3)")
+                        .HasColumnName("units_per_purchase_snapshot");
+
+                    b.HasKey("Id")
+                        .HasName("pk_purchase_line");
+
+                    b.HasIndex("InventoryItemId")
+                        .HasDatabaseName("ix_purchase_line_item");
+
+                    b.HasIndex("PurchaseId", "LineNo")
+                        .IsUnique()
+                        .HasDatabaseName("ux_purchase_line_no");
+
+                    b.ToTable("purchase_line", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_purchase_line_quantity_positive", "quantity_base > 0");
+
+                            t.HasCheckConstraint("ck_purchase_line_total_non_negative", "line_total_paisa >= 0");
+
+                            t.HasCheckConstraint("ck_purchase_line_unit_cost_non_negative", "unit_cost_per_base_paisa >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.PurchaseReturn", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedByUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<bool>("IsVoided")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_voided");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("notes");
+
+                    b.Property<int>("PurchaseId")
+                        .HasColumnType("integer")
+                        .HasColumnName("purchase_id");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("reason");
+
+                    b.Property<DateOnly>("ReturnDate")
+                        .HasColumnType("date")
+                        .HasColumnName("return_date");
+
+                    b.Property<string>("ReturnNo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("return_no");
+
+                    b.Property<int>("TotalPaisa")
+                        .HasColumnType("integer")
+                        .HasColumnName("total_paisa");
+
+                    b.Property<string>("VoidReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("void_reason");
+
+                    b.Property<DateTime?>("VoidedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("voided_at_utc");
+
+                    b.Property<string>("VoidedByUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)")
+                        .HasColumnName("voided_by_user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_purchase_return");
+
+                    b.HasIndex("CreatedByUserId")
+                        .HasDatabaseName("ix_purchase_return_created_by_user_id");
+
+                    b.HasIndex("PurchaseId")
+                        .HasDatabaseName("ix_purchase_return_purchase");
+
+                    b.HasIndex("ReturnNo")
+                        .IsUnique()
+                        .HasDatabaseName("ux_purchase_return_no");
+
+                    b.HasIndex("VoidedByUserId")
+                        .HasDatabaseName("ix_purchase_return_voided_by_user_id");
+
+                    b.HasIndex(new[] { "ReturnDate" }, "ix_purchase_return_date")
+                        .IsDescending()
+                        .HasDatabaseName("ix_purchase_return_return_date");
+
+                    b.ToTable("purchase_return", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_return_total_non_negative", "total_paisa >= 0");
+
+                            t.HasCheckConstraint("ck_return_voided_shape", "(is_voided AND voided_at_utc IS NOT NULL AND voided_by_user_id IS NOT NULL)\r\nOR (NOT is_voided AND voided_at_utc IS NULL AND voided_by_user_id IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.PurchaseReturnLine", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("LineTotalPaisa")
+                        .HasColumnType("integer")
+                        .HasColumnName("line_total_paisa");
+
+                    b.Property<int>("PurchaseLineId")
+                        .HasColumnType("integer")
+                        .HasColumnName("purchase_line_id");
+
+                    b.Property<int>("PurchaseReturnId")
+                        .HasColumnType("integer")
+                        .HasColumnName("purchase_return_id");
+
+                    b.Property<decimal>("QuantityBase")
+                        .HasPrecision(14, 3)
+                        .HasColumnType("numeric(14,3)")
+                        .HasColumnName("quantity_base");
+
+                    b.HasKey("Id")
+                        .HasName("pk_purchase_return_line");
+
+                    b.HasIndex("PurchaseLineId")
+                        .HasDatabaseName("ix_return_line_purchase_line");
+
+                    b.HasIndex("PurchaseReturnId", "PurchaseLineId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_return_line_purchase_line");
+
+                    b.ToTable("purchase_return_line", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_return_line_quantity_positive", "quantity_base > 0");
+
+                            t.HasCheckConstraint("ck_return_line_total_non_negative", "line_total_paisa >= 0");
+                        });
                 });
 
             modelBuilder.Entity("RestaurantPos.Data.Entities.RecipeLine", b =>
@@ -1418,6 +1963,22 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("character varying(30)")
                         .HasColumnName("phone");
 
+                    b.Property<bool>("PurchaseTaxEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("purchase_tax_enabled");
+
+                    b.Property<string>("PurchaseTaxMode")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("purchase_tax_mode");
+
+                    b.Property<decimal?>("PurchaseTaxRate")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)")
+                        .HasColumnName("purchase_tax_rate");
+
                     b.Property<string>("RestaurantName")
                         .IsRequired()
                         .HasMaxLength(120)
@@ -1471,10 +2032,62 @@ namespace RestaurantPos.Data.Migrations
 
                             t.HasCheckConstraint("ck_settings_charge_types", "service_charge_type IN ('none', 'percent', 'amount') AND tax_type IN ('none', 'percent', 'amount')");
 
+                            t.HasCheckConstraint("ck_settings_purchase_tax_mode", "purchase_tax_mode IS NULL OR purchase_tax_mode IN ('exclusive', 'inclusive')");
+
+                            t.HasCheckConstraint("ck_settings_purchase_tax_rate_range", "purchase_tax_rate IS NULL OR (purchase_tax_rate >= 0 AND purchase_tax_rate <= 100)");
+
+                            t.HasCheckConstraint("ck_settings_purchase_tax_shape", "(purchase_tax_enabled AND purchase_tax_rate IS NOT NULL AND purchase_tax_mode IS NOT NULL)\r\nOR (NOT purchase_tax_enabled AND purchase_tax_rate IS NULL AND purchase_tax_mode IS NULL)");
+
                             t.HasCheckConstraint("ck_settings_singleton", "id = 1");
 
                             t.HasCheckConstraint("ck_tax_shape", "(tax_type = 'percent' AND tax_rate IS NOT NULL AND tax_amount_paisa IS NULL)\r\nOR (tax_type = 'amount' AND tax_amount_paisa IS NOT NULL AND tax_rate IS NULL)\r\nOR (tax_type = 'none' AND tax_rate IS NULL AND tax_amount_paisa IS NULL)");
                         });
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.StockBatch", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("BatchCode")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("batch_code");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<DateOnly?>("ExpiryDate")
+                        .HasColumnType("date")
+                        .HasColumnName("expiry_date");
+
+                    b.Property<int>("InventoryItemId")
+                        .HasColumnType("integer")
+                        .HasColumnName("inventory_item_id");
+
+                    b.Property<int?>("PurchaseLineId")
+                        .HasColumnType("integer")
+                        .HasColumnName("purchase_line_id");
+
+                    b.Property<DateOnly>("ReceivedOn")
+                        .HasColumnType("date")
+                        .HasColumnName("received_on");
+
+                    b.HasKey("Id")
+                        .HasName("pk_stock_batch");
+
+                    b.HasIndex("PurchaseLineId")
+                        .HasDatabaseName("ix_stock_batch_purchase_line");
+
+                    b.HasIndex("InventoryItemId", "ExpiryDate")
+                        .HasDatabaseName("ix_stock_batch_item_expiry");
+
+                    b.ToTable("stock_batch", (string)null);
                 });
 
             modelBuilder.Entity("RestaurantPos.Data.Entities.StockMovement", b =>
@@ -1510,12 +2123,6 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("inventory_item_id");
 
-                    b.Property<string>("Location")
-                        .IsRequired()
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)")
-                        .HasColumnName("location");
-
                     b.Property<string>("MovementType")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -1531,6 +2138,14 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("order_item_id");
 
+                    b.Property<int?>("PurchaseLineId")
+                        .HasColumnType("integer")
+                        .HasColumnName("purchase_line_id");
+
+                    b.Property<int?>("PurchaseReturnLineId")
+                        .HasColumnType("integer")
+                        .HasColumnName("purchase_return_line_id");
+
                     b.Property<decimal>("QuantityBase")
                         .HasPrecision(14, 3)
                         .HasColumnType("numeric(14,3)")
@@ -1541,9 +2156,26 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("numeric(14,3)")
                         .HasColumnName("quantity_entered");
 
+                    b.Property<string>("Reason")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("reason");
+
+                    b.Property<int?>("ReversesMovementId")
+                        .HasColumnType("integer")
+                        .HasColumnName("reverses_movement_id");
+
+                    b.Property<int?>("StockBatchId")
+                        .HasColumnType("integer")
+                        .HasColumnName("stock_batch_id");
+
                     b.Property<int?>("StockTransferId")
                         .HasColumnType("integer")
                         .HasColumnName("stock_transfer_id");
+
+                    b.Property<int>("StorageLocationId")
+                        .HasColumnType("integer")
+                        .HasColumnName("storage_location_id");
 
                     b.Property<int?>("TotalCostPaisa")
                         .HasColumnType("integer")
@@ -1568,6 +2200,16 @@ namespace RestaurantPos.Data.Migrations
                     b.HasIndex("OrderItemId")
                         .HasDatabaseName("ix_movement_order_item");
 
+                    b.HasIndex("PurchaseLineId")
+                        .HasDatabaseName("ix_movement_purchase_line");
+
+                    b.HasIndex("PurchaseReturnLineId")
+                        .HasDatabaseName("ix_stock_movement_purchase_return_line_id");
+
+                    b.HasIndex("ReversesMovementId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_movement_reverses");
+
                     b.HasIndex("StockTransferId")
                         .HasDatabaseName("ix_stock_movement_stock_transfer_id");
 
@@ -1579,23 +2221,36 @@ namespace RestaurantPos.Data.Migrations
                         .IsDescending(false, true)
                         .HasDatabaseName("ix_movement_type_time");
 
+                    b.HasIndex("StockBatchId", "StorageLocationId")
+                        .HasDatabaseName("ix_movement_batch_location");
+
+                    b.HasIndex("StorageLocationId", "CreatedAtUtc")
+                        .IsDescending(false, true)
+                        .HasDatabaseName("ix_movement_location_time");
+
                     b.ToTable("stock_movement", null, t =>
                         {
                             t.HasCheckConstraint("ck_movement_cost_non_negative", "(total_cost_paisa IS NULL OR total_cost_paisa >= 0)\r\nAND (unit_cost_paisa IS NULL OR unit_cost_paisa >= 0)");
 
-                            t.HasCheckConstraint("ck_movement_cost_shape", "(movement_type = 'purchase' AND total_cost_paisa IS NOT NULL AND unit_cost_paisa IS NOT NULL)\r\nOR (movement_type <> 'purchase' AND total_cost_paisa IS NULL AND unit_cost_paisa IS NULL)");
+                            t.HasCheckConstraint("ck_movement_cost_shape", "(movement_type IN ('opening', 'purchase', 'purchase_return')\r\n    AND total_cost_paisa IS NOT NULL AND unit_cost_paisa IS NOT NULL)\r\nOR (movement_type NOT IN ('opening', 'purchase', 'purchase_return')\r\n    AND total_cost_paisa IS NULL AND unit_cost_paisa IS NULL)");
 
-                            t.HasCheckConstraint("ck_movement_location", "location IN ('store', 'kitchen')");
+                            t.HasCheckConstraint("ck_movement_purchase_link", "(movement_type = 'purchase' AND purchase_line_id IS NOT NULL)\r\nOR (movement_type <> 'purchase' AND purchase_line_id IS NULL)");
 
                             t.HasCheckConstraint("ck_movement_quantity_nonzero", "quantity_base <> 0");
 
-                            t.HasCheckConstraint("ck_movement_sale_link", "(movement_type = 'sale' AND order_item_id IS NOT NULL AND location = 'kitchen')\r\nOR (movement_type <> 'sale' AND order_item_id IS NULL)");
+                            t.HasCheckConstraint("ck_movement_reason", "reason IS NULL OR reason IN ('count_correction', 'expired', 'spoiled', 'damaged', 'spillage', 'staff_meal', 'other')");
 
-                            t.HasCheckConstraint("ck_movement_sign", "(movement_type IN ('purchase', 'transfer_in') AND quantity_base > 0)\r\nOR (movement_type IN ('transfer_out', 'sale') AND quantity_base < 0)\r\nOR movement_type = 'adjustment'");
+                            t.HasCheckConstraint("ck_movement_reason_shape", "(movement_type = 'wastage' AND reason IS NOT NULL)\r\nOR movement_type = 'adjustment'\r\nOR (movement_type NOT IN ('wastage', 'adjustment') AND reason IS NULL)");
+
+                            t.HasCheckConstraint("ck_movement_return_link", "(movement_type = 'purchase_return' AND purchase_return_line_id IS NOT NULL)\r\nOR (movement_type <> 'purchase_return' AND purchase_return_line_id IS NULL)");
+
+                            t.HasCheckConstraint("ck_movement_sale_link", "(movement_type = 'sale' AND order_item_id IS NOT NULL)\r\nOR (movement_type <> 'sale' AND order_item_id IS NULL)");
+
+                            t.HasCheckConstraint("ck_movement_sign", "reverses_movement_id IS NOT NULL\r\nOR (movement_type IN ('opening', 'purchase', 'transfer_in') AND quantity_base > 0)\r\nOR (movement_type IN ('purchase_return', 'transfer_out', 'sale', 'wastage') AND quantity_base < 0)\r\nOR movement_type = 'adjustment'");
 
                             t.HasCheckConstraint("ck_movement_transfer_link", "(movement_type IN ('transfer_in', 'transfer_out') AND stock_transfer_id IS NOT NULL)\r\nOR (movement_type NOT IN ('transfer_in', 'transfer_out') AND stock_transfer_id IS NULL)");
 
-                            t.HasCheckConstraint("ck_movement_type", "movement_type IN ('purchase', 'transfer_in', 'transfer_out', 'sale', 'adjustment')");
+                            t.HasCheckConstraint("ck_movement_type", "movement_type IN ('opening', 'purchase', 'purchase_return', 'transfer_in', 'transfer_out', 'sale', 'wastage', 'adjustment')");
                         });
                 });
 
@@ -1623,11 +2278,9 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("character varying(20)")
                         .HasColumnName("entered_unit_snapshot");
 
-                    b.Property<string>("FromLocation")
-                        .IsRequired()
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)")
-                        .HasColumnName("from_location");
+                    b.Property<int>("FromStorageLocationId")
+                        .HasColumnType("integer")
+                        .HasColumnName("from_storage_location_id");
 
                     b.Property<int>("InventoryItemId")
                         .HasColumnType("integer")
@@ -1648,11 +2301,9 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("numeric(14,3)")
                         .HasColumnName("quantity_entered");
 
-                    b.Property<string>("ToLocation")
-                        .IsRequired()
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)")
-                        .HasColumnName("to_location");
+                    b.Property<int>("ToStorageLocationId")
+                        .HasColumnType("integer")
+                        .HasColumnName("to_storage_location_id");
 
                     b.HasKey("Id")
                         .HasName("pk_stock_transfer");
@@ -1660,17 +2311,375 @@ namespace RestaurantPos.Data.Migrations
                     b.HasIndex("CreatedByUserId")
                         .HasDatabaseName("ix_stock_transfer_created_by_user_id");
 
+                    b.HasIndex("FromStorageLocationId")
+                        .HasDatabaseName("ix_stock_transfer_from_storage_location_id");
+
+                    b.HasIndex("ToStorageLocationId")
+                        .HasDatabaseName("ix_stock_transfer_to_storage_location_id");
+
                     b.HasIndex("InventoryItemId", "CreatedAtUtc")
                         .IsDescending(false, true)
                         .HasDatabaseName("ix_transfer_item_time");
 
                     b.ToTable("stock_transfer", null, t =>
                         {
-                            t.HasCheckConstraint("ck_transfer_distinct_locations", "from_location <> to_location");
-
-                            t.HasCheckConstraint("ck_transfer_locations", "from_location IN ('store', 'kitchen') AND to_location IN ('store', 'kitchen')");
+                            t.HasCheckConstraint("ck_transfer_distinct_locations", "from_storage_location_id <> to_storage_location_id");
 
                             t.HasCheckConstraint("ck_transfer_quantity_positive", "quantity_base > 0");
+                        });
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.StorageLocation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("AllowsNegative")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("allows_negative");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<bool>("IsDefaultReceiving")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_default_receiving");
+
+                    b.Property<bool>("IsSalesPoint")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_sales_point");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("name");
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("sort_order");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.HasKey("Id")
+                        .HasName("pk_storage_location");
+
+                    b.HasAlternateKey("Id", "AllowsNegative")
+                        .HasName("ux_storage_location_id_allows_negative");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("ux_storage_location_name");
+
+                    b.HasIndex(new[] { "IsDefaultReceiving" }, "ux_storage_location_default_receiving")
+                        .IsUnique()
+                        .HasDatabaseName("ix_storage_location_is_default_receiving")
+                        .HasFilter("is_default_receiving");
+
+                    b.HasIndex(new[] { "IsSalesPoint" }, "ux_storage_location_sales_point")
+                        .IsUnique()
+                        .HasDatabaseName("ix_storage_location_is_sales_point")
+                        .HasFilter("is_sales_point");
+
+                    b.ToTable("storage_location", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_location_sales_point_allows_negative", "NOT is_sales_point OR allows_negative");
+                        });
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.Supplier", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Address")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("address");
+
+                    b.Property<string>("ContactPerson")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("contact_person");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<int?>("CreditDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("credit_days");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("notes");
+
+                    b.Property<string>("Phone")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("phone");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.HasKey("Id")
+                        .HasName("pk_supplier");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("ux_supplier_name");
+
+                    b.ToTable("supplier", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_supplier_credit_days", "credit_days IS NULL OR credit_days >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.SupplierLedgerEntry", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AmountPaisa")
+                        .HasColumnType("integer")
+                        .HasColumnName("amount_paisa");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedByUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<DateOnly>("EntryDate")
+                        .HasColumnType("date")
+                        .HasColumnName("entry_date");
+
+                    b.Property<string>("EntryType")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("entry_type");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("notes");
+
+                    b.Property<int?>("PurchaseId")
+                        .HasColumnType("integer")
+                        .HasColumnName("purchase_id");
+
+                    b.Property<int?>("PurchaseReturnId")
+                        .HasColumnType("integer")
+                        .HasColumnName("purchase_return_id");
+
+                    b.Property<int?>("ReversesEntryId")
+                        .HasColumnType("integer")
+                        .HasColumnName("reverses_entry_id");
+
+                    b.Property<int>("SupplierId")
+                        .HasColumnType("integer")
+                        .HasColumnName("supplier_id");
+
+                    b.Property<int?>("SupplierPaymentId")
+                        .HasColumnType("integer")
+                        .HasColumnName("supplier_payment_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_supplier_ledger_entry");
+
+                    b.HasIndex("CreatedByUserId")
+                        .HasDatabaseName("ix_supplier_ledger_entry_created_by_user_id");
+
+                    b.HasIndex("PurchaseId")
+                        .HasDatabaseName("ix_supplier_ledger_entry_purchase_id");
+
+                    b.HasIndex("PurchaseReturnId")
+                        .HasDatabaseName("ix_supplier_ledger_entry_purchase_return_id");
+
+                    b.HasIndex("ReversesEntryId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_ledger_reverses");
+
+                    b.HasIndex("SupplierPaymentId")
+                        .HasDatabaseName("ix_supplier_ledger_entry_supplier_payment_id");
+
+                    b.HasIndex("SupplierId", "EntryDate", "Id")
+                        .HasDatabaseName("ix_ledger_supplier_date");
+
+                    b.HasIndex(new[] { "SupplierId" }, "ux_ledger_opening_per_supplier")
+                        .IsUnique()
+                        .HasDatabaseName("ix_supplier_ledger_entry_supplier_id")
+                        .HasFilter("entry_type = 'opening'");
+
+                    b.ToTable("supplier_ledger_entry", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_ledger_amount_nonzero", "amount_paisa <> 0");
+
+                            t.HasCheckConstraint("ck_ledger_document_shape", "(entry_type = 'purchase' AND purchase_id IS NOT NULL\r\n    AND purchase_return_id IS NULL AND supplier_payment_id IS NULL)\r\nOR (entry_type = 'purchase_return' AND purchase_return_id IS NOT NULL\r\n    AND purchase_id IS NULL AND supplier_payment_id IS NULL)\r\nOR (entry_type = 'payment' AND supplier_payment_id IS NOT NULL\r\n    AND purchase_id IS NULL AND purchase_return_id IS NULL)\r\nOR (entry_type IN ('opening', 'adjustment') AND purchase_id IS NULL\r\n    AND purchase_return_id IS NULL AND supplier_payment_id IS NULL)");
+
+                            t.HasCheckConstraint("ck_ledger_sign", "reverses_entry_id IS NOT NULL\r\nOR (entry_type = 'purchase' AND amount_paisa > 0)\r\nOR (entry_type = 'purchase_return' AND amount_paisa < 0)\r\nOR entry_type IN ('opening', 'payment', 'adjustment')");
+
+                            t.HasCheckConstraint("ck_ledger_type", "entry_type IN ('opening', 'purchase', 'purchase_return', 'payment', 'adjustment')");
+                        });
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.SupplierPayment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("AmountPaisa")
+                        .HasColumnType("integer")
+                        .HasColumnName("amount_paisa");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("CreatedByUserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<string>("Direction")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("direction");
+
+                    b.Property<bool>("IsVoided")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_voided");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("method");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("notes");
+
+                    b.Property<DateOnly>("PaymentDate")
+                        .HasColumnType("date")
+                        .HasColumnName("payment_date");
+
+                    b.Property<string>("PaymentNo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("payment_no");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("reference");
+
+                    b.Property<int>("SupplierId")
+                        .HasColumnType("integer")
+                        .HasColumnName("supplier_id");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<string>("VoidReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("void_reason");
+
+                    b.Property<DateTime?>("VoidedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("voided_at_utc");
+
+                    b.Property<string>("VoidedByUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)")
+                        .HasColumnName("voided_by_user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_supplier_payment");
+
+                    b.HasIndex("CreatedByUserId")
+                        .HasDatabaseName("ix_supplier_payment_created_by_user_id");
+
+                    b.HasIndex("PaymentNo")
+                        .IsUnique()
+                        .HasDatabaseName("ux_payment_no");
+
+                    b.HasIndex("VoidedByUserId")
+                        .HasDatabaseName("ix_supplier_payment_voided_by_user_id");
+
+                    b.HasIndex("SupplierId", "PaymentDate")
+                        .IsDescending(false, true)
+                        .HasDatabaseName("ix_payment_supplier_date");
+
+                    b.HasIndex(new[] { "PaymentDate" }, "ix_payment_date")
+                        .IsDescending()
+                        .HasDatabaseName("ix_supplier_payment_payment_date");
+
+                    b.ToTable("supplier_payment", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_payment_amount_positive", "amount_paisa > 0");
+
+                            t.HasCheckConstraint("ck_payment_direction", "direction IN ('paid', 'received')");
+
+                            t.HasCheckConstraint("ck_payment_method", "method IN ('cash', 'bank_transfer', 'cheque', 'card', 'other')");
+
+                            t.HasCheckConstraint("ck_payment_voided_shape", "(is_voided AND voided_at_utc IS NOT NULL AND voided_by_user_id IS NOT NULL)\r\nOR (NOT is_voided AND voided_at_utc IS NULL AND voided_by_user_id IS NULL)");
                         });
                 });
 
@@ -2062,6 +3071,26 @@ namespace RestaurantPos.Data.Migrations
                     b.Navigation("ExpenseCategory");
                 });
 
+            modelBuilder.Entity("RestaurantPos.Data.Entities.InventoryItem", b =>
+                {
+                    b.HasOne("RestaurantPos.Data.Entities.InventoryCategory", "InventoryCategory")
+                        .WithMany("Items")
+                        .HasForeignKey("InventoryCategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inventory_item_inventory_category_inventory_category_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.Supplier", "PreferredSupplier")
+                        .WithMany()
+                        .HasForeignKey("PreferredSupplierId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_inventory_item_suppliers_preferred_supplier_id");
+
+                    b.Navigation("InventoryCategory");
+
+                    b.Navigation("PreferredSupplier");
+                });
+
             modelBuilder.Entity("RestaurantPos.Data.Entities.InventoryStock", b =>
                 {
                     b.HasOne("RestaurantPos.Data.Entities.InventoryItem", "InventoryItem")
@@ -2071,7 +3100,17 @@ namespace RestaurantPos.Data.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_inventory_stock_inventory_item_inventory_item_id");
 
+                    b.HasOne("RestaurantPos.Data.Entities.StorageLocation", "StorageLocation")
+                        .WithMany("Stock")
+                        .HasForeignKey("StorageLocationId", "AllowsNegative")
+                        .HasPrincipalKey("Id", "AllowsNegative")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_inventory_stock_storage_location");
+
                     b.Navigation("InventoryItem");
+
+                    b.Navigation("StorageLocation");
                 });
 
             modelBuilder.Entity("RestaurantPos.Data.Entities.MenuItem", b =>
@@ -2148,6 +3187,128 @@ namespace RestaurantPos.Data.Migrations
                     b.Navigation("Parent");
                 });
 
+            modelBuilder.Entity("RestaurantPos.Data.Entities.PaymentAllocation", b =>
+                {
+                    b.HasOne("RestaurantPos.Data.Entities.Purchase", "Purchase")
+                        .WithMany("Allocations")
+                        .HasForeignKey("PurchaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_payment_allocation_purchases_purchase_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.SupplierPayment", "SupplierPayment")
+                        .WithMany("Allocations")
+                        .HasForeignKey("SupplierPaymentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_payment_allocation_supplier_payments_supplier_payment_id");
+
+                    b.Navigation("Purchase");
+
+                    b.Navigation("SupplierPayment");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.Purchase", b =>
+                {
+                    b.HasOne("RestaurantPos.Data.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_purchase_asp_net_users_created_by_user_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.StorageLocation", "StorageLocation")
+                        .WithMany()
+                        .HasForeignKey("StorageLocationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_purchase_storage_locations_storage_location_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.Supplier", "Supplier")
+                        .WithMany("Purchases")
+                        .HasForeignKey("SupplierId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_purchase_suppliers_supplier_id");
+
+                    b.HasOne("RestaurantPos.Data.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("VoidedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_purchase_asp_net_users_voided_by_user_id");
+
+                    b.Navigation("StorageLocation");
+
+                    b.Navigation("Supplier");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.PurchaseLine", b =>
+                {
+                    b.HasOne("RestaurantPos.Data.Entities.InventoryItem", "InventoryItem")
+                        .WithMany()
+                        .HasForeignKey("InventoryItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_purchase_line_inventory_item_inventory_item_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.Purchase", "Purchase")
+                        .WithMany("Lines")
+                        .HasForeignKey("PurchaseId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_purchase_line_purchase_purchase_id");
+
+                    b.Navigation("InventoryItem");
+
+                    b.Navigation("Purchase");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.PurchaseReturn", b =>
+                {
+                    b.HasOne("RestaurantPos.Data.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_purchase_return_asp_net_users_created_by_user_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.Purchase", "Purchase")
+                        .WithMany("Returns")
+                        .HasForeignKey("PurchaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_purchase_return_purchase_purchase_id");
+
+                    b.HasOne("RestaurantPos.Data.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("VoidedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_purchase_return_asp_net_users_voided_by_user_id");
+
+                    b.Navigation("Purchase");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.PurchaseReturnLine", b =>
+                {
+                    b.HasOne("RestaurantPos.Data.Entities.PurchaseLine", "PurchaseLine")
+                        .WithMany("ReturnLines")
+                        .HasForeignKey("PurchaseLineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_purchase_return_line_purchase_line_purchase_line_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.PurchaseReturn", "PurchaseReturn")
+                        .WithMany("Lines")
+                        .HasForeignKey("PurchaseReturnId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_purchase_return_line_purchase_return_purchase_return_id");
+
+                    b.Navigation("PurchaseLine");
+
+                    b.Navigation("PurchaseReturn");
+                });
+
             modelBuilder.Entity("RestaurantPos.Data.Entities.RecipeLine", b =>
                 {
                     b.HasOne("RestaurantPos.Data.Entities.InventoryItem", "InventoryItem")
@@ -2167,6 +3328,26 @@ namespace RestaurantPos.Data.Migrations
                     b.Navigation("InventoryItem");
 
                     b.Navigation("MenuItemVariant");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.StockBatch", b =>
+                {
+                    b.HasOne("RestaurantPos.Data.Entities.InventoryItem", "InventoryItem")
+                        .WithMany()
+                        .HasForeignKey("InventoryItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_batch_inventory_item_inventory_item_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.PurchaseLine", "PurchaseLine")
+                        .WithMany()
+                        .HasForeignKey("PurchaseLineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_stock_batch_purchase_line_purchase_line_id");
+
+                    b.Navigation("InventoryItem");
+
+                    b.Navigation("PurchaseLine");
                 });
 
             modelBuilder.Entity("RestaurantPos.Data.Entities.StockMovement", b =>
@@ -2191,17 +3372,58 @@ namespace RestaurantPos.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_stock_movement_order_item_order_item_id");
 
+                    b.HasOne("RestaurantPos.Data.Entities.PurchaseLine", "PurchaseLine")
+                        .WithMany()
+                        .HasForeignKey("PurchaseLineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_stock_movement_purchase_line_purchase_line_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.PurchaseReturnLine", "PurchaseReturnLine")
+                        .WithMany()
+                        .HasForeignKey("PurchaseReturnLineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_stock_movement_purchase_return_line_purchase_return_line_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.StockMovement", "ReversesMovement")
+                        .WithMany()
+                        .HasForeignKey("ReversesMovementId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_stock_movement_stock_movement_reverses_movement_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.StockBatch", "StockBatch")
+                        .WithMany()
+                        .HasForeignKey("StockBatchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_stock_movement_stock_batch_stock_batch_id");
+
                     b.HasOne("RestaurantPos.Data.Entities.StockTransfer", "StockTransfer")
                         .WithMany("Movements")
                         .HasForeignKey("StockTransferId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_stock_movement_stock_transfers_stock_transfer_id");
 
+                    b.HasOne("RestaurantPos.Data.Entities.StorageLocation", "StorageLocation")
+                        .WithMany()
+                        .HasForeignKey("StorageLocationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_movement_storage_locations_storage_location_id");
+
                     b.Navigation("InventoryItem");
 
                     b.Navigation("OrderItem");
 
+                    b.Navigation("PurchaseLine");
+
+                    b.Navigation("PurchaseReturnLine");
+
+                    b.Navigation("ReversesMovement");
+
+                    b.Navigation("StockBatch");
+
                     b.Navigation("StockTransfer");
+
+                    b.Navigation("StorageLocation");
                 });
 
             modelBuilder.Entity("RestaurantPos.Data.Entities.StockTransfer", b =>
@@ -2213,6 +3435,13 @@ namespace RestaurantPos.Data.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_stock_transfer_asp_net_users_created_by_user_id");
 
+                    b.HasOne("RestaurantPos.Data.Entities.StorageLocation", "FromStorageLocation")
+                        .WithMany()
+                        .HasForeignKey("FromStorageLocationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_transfer_storage_locations_from_storage_location_id");
+
                     b.HasOne("RestaurantPos.Data.Entities.InventoryItem", "InventoryItem")
                         .WithMany()
                         .HasForeignKey("InventoryItemId")
@@ -2220,7 +3449,94 @@ namespace RestaurantPos.Data.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_stock_transfer_inventory_item_inventory_item_id");
 
+                    b.HasOne("RestaurantPos.Data.Entities.StorageLocation", "ToStorageLocation")
+                        .WithMany()
+                        .HasForeignKey("ToStorageLocationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_transfer_storage_locations_to_storage_location_id");
+
+                    b.Navigation("FromStorageLocation");
+
                     b.Navigation("InventoryItem");
+
+                    b.Navigation("ToStorageLocation");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.SupplierLedgerEntry", b =>
+                {
+                    b.HasOne("RestaurantPos.Data.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_supplier_ledger_entry_asp_net_users_created_by_user_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.Purchase", "Purchase")
+                        .WithMany()
+                        .HasForeignKey("PurchaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_supplier_ledger_entry_purchase_purchase_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.PurchaseReturn", "PurchaseReturn")
+                        .WithMany()
+                        .HasForeignKey("PurchaseReturnId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_supplier_ledger_entry_purchase_return_purchase_return_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.SupplierLedgerEntry", "ReversesEntry")
+                        .WithMany()
+                        .HasForeignKey("ReversesEntryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_supplier_ledger_entry_supplier_ledger_entry_reverses_entry_");
+
+                    b.HasOne("RestaurantPos.Data.Entities.Supplier", "Supplier")
+                        .WithMany("LedgerEntries")
+                        .HasForeignKey("SupplierId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_supplier_ledger_entry_supplier_supplier_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.SupplierPayment", "SupplierPayment")
+                        .WithMany()
+                        .HasForeignKey("SupplierPaymentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_supplier_ledger_entry_supplier_payments_supplier_payment_id");
+
+                    b.Navigation("Purchase");
+
+                    b.Navigation("PurchaseReturn");
+
+                    b.Navigation("ReversesEntry");
+
+                    b.Navigation("Supplier");
+
+                    b.Navigation("SupplierPayment");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.SupplierPayment", b =>
+                {
+                    b.HasOne("RestaurantPos.Data.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_supplier_payment_asp_net_users_created_by_user_id");
+
+                    b.HasOne("RestaurantPos.Data.Entities.Supplier", "Supplier")
+                        .WithMany("Payments")
+                        .HasForeignKey("SupplierId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_supplier_payment_supplier_supplier_id");
+
+                    b.HasOne("RestaurantPos.Data.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("VoidedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_supplier_payment_asp_net_users_voided_by_user_id");
+
+                    b.Navigation("Supplier");
                 });
 
             modelBuilder.Entity("RestaurantPos.Data.Entities.UserPreference", b =>
@@ -2260,6 +3576,11 @@ namespace RestaurantPos.Data.Migrations
                     b.Navigation("Expenses");
                 });
 
+            modelBuilder.Entity("RestaurantPos.Data.Entities.InventoryCategory", b =>
+                {
+                    b.Navigation("Items");
+                });
+
             modelBuilder.Entity("RestaurantPos.Data.Entities.InventoryItem", b =>
                 {
                     b.Navigation("RecipeLines");
@@ -2289,9 +3610,47 @@ namespace RestaurantPos.Data.Migrations
                     b.Navigation("Components");
                 });
 
+            modelBuilder.Entity("RestaurantPos.Data.Entities.Purchase", b =>
+                {
+                    b.Navigation("Allocations");
+
+                    b.Navigation("Lines");
+
+                    b.Navigation("Returns");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.PurchaseLine", b =>
+                {
+                    b.Navigation("ReturnLines");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.PurchaseReturn", b =>
+                {
+                    b.Navigation("Lines");
+                });
+
             modelBuilder.Entity("RestaurantPos.Data.Entities.StockTransfer", b =>
                 {
                     b.Navigation("Movements");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.StorageLocation", b =>
+                {
+                    b.Navigation("Stock");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.Supplier", b =>
+                {
+                    b.Navigation("LedgerEntries");
+
+                    b.Navigation("Payments");
+
+                    b.Navigation("Purchases");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.SupplierPayment", b =>
+                {
+                    b.Navigation("Allocations");
                 });
 #pragma warning restore 612, 618
         }

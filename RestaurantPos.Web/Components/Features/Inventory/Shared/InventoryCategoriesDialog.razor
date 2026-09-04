@@ -1,0 +1,292 @@
+﻿@* Ingredient categories. Same shape as the expense categories dialog: a list you edit in place
+   rather than a page you navigate to, because nobody comes here to browse — they come to add
+   one and get back to what they were doing. *@
+
+@inject InventoryCategoryAdminService Admin
+@inject InventoryQueryService Query
+@inject ISnackbar Snackbar
+@inject ILogger<InventoryCategoriesDialog> Logger
+
+<AppDialog Visible="@Visible" VisibleChanged="HandleVisibleChanged"
+           Title="Ingredient categories"
+           ConfirmText="Done" BusyText="Saving"
+           Busy="@_busy" OnConfirm="Close" OnCancel="Close">
+
+    <div class="cat-add">
+        <input class="input cat-input" placeholder="New category — Vegetables, Meat, Dry goods…"
+               maxlength="80" disabled="@_busy"
+               @bind="_newName" @bind:event="oninput"
+               @onkeydown="OnNewKeyDown" />
+
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                   Disabled="@(_busy || _newName.Trim().Length == 0)"
+                   OnClick="AddAsync">Add</MudButton>
+    </div>
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-3" />
+    }
+    else if (_categories.Count == 0)
+    {
+        <p class="field-hint">No categories yet. Add one above.</p>
+    }
+    else
+    {
+        <ul class="cat-list">
+            @foreach (var category in _categories)
+            {
+                <li class="cat-row @(category.IsActive ? null : "is-off")" @key="category.Id">
+
+                    @if (_editingId == category.Id)
+                    {
+                        <input class="input cat-input" maxlength="80" disabled="@_busy"
+                               @bind="_editName" @bind:event="oninput"
+                               @onkeydown="e => OnEditKeyDown(e, category)" />
+
+                        <div class="btn-row btn-row-end">
+                            <MudIconButton Icon="@Icons.Material.Outlined.Check" Size="Size.Small"
+                                           Color="Color.Success" Disabled="@_busy" title="Save"
+                                           OnClick="() => SaveRenameAsync(category)" />
+                            <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small"
+                                           Disabled="@_busy" title="Cancel"
+                                           OnClick="() => _editingId = null" />
+                        </div>
+                    }
+                    else
+                    {
+                        <span class="cat-name">
+                            @category.Name
+                            @if (!category.IsActive)
+                            {
+                                <span class="state state-inactive">Hidden</span>
+                            }
+                        </span>
+
+                        <div class="btn-row btn-row-end">
+                            <MudIconButton Icon="@Icons.Material.Outlined.ArrowUpward" Size="Size.Small"
+                                           Disabled="@_busy" title="Move up"
+                                           OnClick="() => MoveAsync(category, up: true)" />
+                            <MudIconButton Icon="@Icons.Material.Outlined.ArrowDownward" Size="Size.Small"
+                                           Disabled="@_busy" title="Move down"
+                                           OnClick="() => MoveAsync(category, up: false)" />
+                            <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small"
+                                           Disabled="@_busy" title="Rename"
+                                           OnClick="() => StartRename(category)" />
+                            <MudIconButton Icon="@(category.IsActive ? Icons.Material.Outlined.VisibilityOff : Icons.Material.Outlined.Visibility)"
+                                           Size="Size.Small" Disabled="@_busy"
+                                           title="@(category.IsActive ? "Hide" : "Restore")"
+                                           OnClick="() => ToggleAsync(category)" />
+                            <MudIconButton Icon="@Icons.Material.Outlined.DeleteOutline" Size="Size.Small"
+                                           Color="Color.Error" Disabled="@_busy" title="Delete"
+                                           OnClick="() => DeleteAsync(category)" />
+                        </div>
+                    }
+                </li>
+            }
+        </ul>
+
+        @* Renaming rewrites history by design: items are not snapshotted with their category
+           name, so a report resolves it through the item's current one. Said once, here, rather
+           than in a confirmation on every rename. *@
+        <p class="field-hint">
+            Renaming a category relabels it everywhere, including in past reports. Deleting only
+            works while nothing uses it — otherwise hide it instead.
+        </p>
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    /// <summary>Raised after any change, so the page behind can reload its filters.</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private List<InventoryCategory> _categories = [];
+    private bool _loading, _busy, _dirty;
+
+    private string _newName = "";
+    private int? _editingId;
+    private string _editName = "";
+
+    private bool _wasVisible;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Visible && !_wasVisible)
+        {
+            _wasVisible = true;
+            _newName = "";
+            _editingId = null;
+            _dirty = false;
+            await LoadAsync();
+        }
+        else if (!Visible)
+        {
+            _wasVisible = false;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+
+        try
+        {
+            _categories = await Query.CategoriesAsync(includeInactive: true);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load inventory categories");
+            Snackbar.Add("Couldn't load categories.", Severity.Error);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task OnNewKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await AddAsync();
+    }
+
+    private async Task OnEditKeyDown(KeyboardEventArgs e, InventoryCategory category)
+    {
+        if (e.Key == "Enter") await SaveRenameAsync(category);
+        else if (e.Key == "Escape") _editingId = null;
+    }
+
+    private async Task AddAsync()
+    {
+        var name = _newName.Trim();
+        if (_busy || name.Length == 0) return;
+
+        await RunAsync(async () =>
+        {
+            var (result, _) = await Admin.CreateAsync(name);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't add that category."), Severity.Error);
+                return false;
+            }
+
+            _newName = "";
+            return true;
+        });
+    }
+
+    private void StartRename(InventoryCategory category)
+    {
+        _editingId = category.Id;
+        _editName = category.Name;
+    }
+
+    private async Task SaveRenameAsync(InventoryCategory category)
+    {
+        var name = _editName.Trim();
+
+        if (name.Length == 0 || name == category.Name)
+        {
+            _editingId = null;
+            return;
+        }
+
+        await RunAsync(async () =>
+        {
+            var result = await Admin.UpdateAsync(category.Id, name);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't rename that category."), Severity.Error);
+                return false;
+            }
+
+            _editingId = null;
+            return true;
+        });
+    }
+
+    private async Task ToggleAsync(InventoryCategory category) =>
+        await RunAsync(async () =>
+        {
+            var result = await Admin.SetActiveAsync(category.Id, !category.IsActive);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't change that category."), Severity.Error);
+                return false;
+            }
+
+            return true;
+        });
+
+    private async Task DeleteAsync(InventoryCategory category) =>
+        await RunAsync(async () =>
+        {
+            var result = await Admin.DeleteAsync(category.Id);
+
+            if (!result.Succeeded)
+            {
+                // The service counts the items and says so. "Used by 12 items" is a decision the
+                // Owner can act on; a foreign key error is not.
+                Snackbar.Add(result.FirstMessage("Couldn't delete that category."), Severity.Warning);
+                return false;
+            }
+
+            Snackbar.Add($"{category.Name} deleted", Severity.Success);
+            return true;
+        });
+
+    private async Task MoveAsync(InventoryCategory category, bool up) =>
+        await RunAsync(async () =>
+        {
+            var result = await Admin.MoveAsync(category.Id, up, includeInactive: true);
+            return result.Succeeded;
+        });
+
+    /// <summary>
+    /// One busy flag, one reload, one dirty mark. Every action here is a single call that either
+    /// changed the list or did not, so they all want exactly this and none of them wants its own
+    /// copy of it.
+    /// </summary>
+    private async Task RunAsync(Func<Task<bool>> action)
+    {
+        _busy = true;
+
+        try
+        {
+            if (await action())
+            {
+                _dirty = true;
+                await LoadAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Inventory category action failed");
+            Snackbar.Add("Something went wrong. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void HandleVisibleChanged(bool visible)
+    {
+        if (!visible) _ = Close();
+    }
+
+    private async Task Close()
+    {
+        // Only tells the page to reload if something actually changed — opening and closing
+        // the dialog should not blank and refill the grid behind it.
+        if (_dirty) await OnChanged.InvokeAsync();
+
+        _dirty = false;
+        await VisibleChanged.InvokeAsync(false);
+    }
+}

@@ -1,0 +1,53 @@
+/* Add row: a full-width input with the button beside it, not under it. Adding a category is a
+   two-second job and should look like one. */
+.cat-add {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+
+.cat-input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.cat-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+.cat-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px 6px 14px;
+    border-bottom: 1px solid var(--hairline);
+}
+
+    .cat-row:last-child {
+        border-bottom: none;
+    }
+
+    /* Faded rather than struck through: hidden is a state it can come back from, not a deletion. */
+    .cat-row.is-off {
+        background: #FAFBFC;
+    }
+
+        .cat-row.is-off .cat-name {
+            color: var(--muted);
+        }
+
+.cat-name {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 0.875rem;
+    font-weight: 600;
+}

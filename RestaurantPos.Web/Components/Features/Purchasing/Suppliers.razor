@@ -1,0 +1,237 @@
+﻿@page "/inventory/suppliers"
+@using RestaurantPos.Web.Components.Features.Purchasing.Shared
+
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject PurchasingQueryService Query
+@inject NavigationManager Nav
+@inject ILogger<Suppliers> Logger
+
+@* Sorted by balance, descending. The largest debt is the reason the Owner opened the page, so
+   it is the first thing on it. *@
+
+<TablePanel Title="Suppliers" Subtitle="@SubtitleText">
+
+    <Actions>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Payments"
+                   OnClick="() => OpenPayment(null)">Record payment</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Add"
+                   OnClick="OpenCreate">Add supplier</MudButton>
+    </Actions>
+
+    <Toolbar>
+        <FilterSelect Label="Show" Options="ViewOptions"
+                      Value="@_viewId" ValueChanged="OnViewChangedAsync" Disabled="@_loading" />
+    </Toolbar>
+
+    <ChildContent>
+        <div class="stats">
+            <StatCard Label="You owe"
+                      Value="@Money.Format(_payable)"
+                      Note="@($"across {_rows.Count(r => r.WeOwe)} supplier{(_rows.Count(r => r.WeOwe) == 1 ? "" : "s")}")"
+                      Muted="@(_payable == 0)" />
+
+            <StatCard Label="Overdue"
+                      Value="@Money.Format(_overdue)"
+                      Note="@(_overdue == 0 ? "Nothing past its due date" : "past the agreed date")"
+                      Tone="StatCard.CardTone.Warning"
+                      Muted="@(_overdue == 0)" />
+
+            <StatCard Label="In advance"
+                      Value="@Money.Format(_advance)"
+                      Note="@(_advance == 0 ? "None" : "paid ahead or credited back")"
+                      Muted="@(_advance == 0)" />
+        </div>
+
+        <MudTable T="SupplierRow" Items="_visible" Loading="@_loading"
+                  Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm"
+                  OnRowClick="OpenDetail">
+            <HeaderContent>
+                <MudTh>Supplier</MudTh>
+                <MudTh>Phone</MudTh>
+                <MudTh Class="text-right">Balance</MudTh>
+                <MudTh Class="text-right">Overdue</MudTh>
+                <MudTh>Last bought</MudTh>
+                <MudTh>Last paid</MudTh>
+                <MudTh></MudTh>
+            </HeaderContent>
+
+            <RowTemplate>
+                <MudTd DataLabel="Supplier">
+                    <div class="sup-name">
+                        <span class="sup-title">@context.Name</span>
+                        @if (!context.IsActive)
+                        {
+                            <span class="state state-inactive">Hidden</span>
+                        }
+                        @if (context.CreditDays is int days)
+                        {
+                            <span class="sup-meta">@days days credit</span>
+                        }
+                    </div>
+                </MudTd>
+
+                <MudTd DataLabel="Phone">@(context.Phone ?? "—")</MudTd>
+
+                @* Never a minus sign. "Rs 2,000 advance" says which way the money points without
+                   asking the Owner to hold a convention in his head. *@
+                <MudTd DataLabel="Balance" Class="text-right">
+                    <span class="num @(context.InAdvance ? "is-advance" : context.WeOwe ? "is-owed" : "")">
+                        @context.BalanceText
+                    </span>
+                </MudTd>
+
+                <MudTd DataLabel="Overdue" Class="text-right">
+                    @if (context.OverduePaisa > 0)
+                    {
+                        <span class="num is-late">@Money.Format(context.OverduePaisa)</span>
+                    }
+                    else
+                    {
+                        <span class="sup-meta">—</span>
+                    }
+                </MudTd>
+
+                <MudTd DataLabel="Last bought">@(context.LastPurchaseDate?.ToString("dd MMM yy") ?? "—")</MudTd>
+                <MudTd DataLabel="Last paid">@(context.LastPaymentDate?.ToString("dd MMM yy") ?? "—")</MudTd>
+
+                <MudTd Class="text-right">
+                    <div class="btn-row btn-row-end">
+                        @if (context.WeOwe)
+                        {
+                            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary"
+                                       OnClick="() => OpenPayment(context.Id)">Pay</MudButton>
+                        }
+                        <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small"
+                                       title="Edit" OnClick="() => OpenEdit(context)" />
+                    </div>
+                </MudTd>
+            </RowTemplate>
+
+            <NoRecordsContent>
+                <EmptyState Icon="@Icons.Material.Outlined.LocalShipping"
+                            Title="No suppliers yet"
+                            Description="Add the shops and dealers you buy from, so you can track what you owe each of them." />
+            </NoRecordsContent>
+
+            <LoadingContent><text>Loading suppliers</text></LoadingContent>
+        </MudTable>
+    </ChildContent>
+</TablePanel>
+
+<SupplierFormDialog Visible="@_formOpen" VisibleChanged="OnFormVisibleChanged"
+                    SupplierId="@_editingId" OnSaved="ReloadAsync" />
+
+<SupplierPaymentDialog Visible="@_paymentOpen" VisibleChanged="OnPaymentVisibleChanged"
+                       SupplierId="@_paymentSupplierId" OnSaved="ReloadAsync" />
+
+@code {
+    private List<SupplierRow> _rows = [];
+    private List<SupplierRow> _visible = [];
+    private bool _loading = true;
+
+    private string _viewId = "";
+
+    private static readonly FilterChoice[] ViewOptions =
+    [
+        new("owed", "You owe"),
+        new("overdue", "Overdue"),
+        new("advance", "In advance"),
+        new("hidden", "Hidden")
+    ];
+
+    private int _payable, _overdue, _advance;
+
+    private bool _formOpen, _paymentOpen;
+    private int? _editingId;
+    private int? _paymentSupplierId;
+
+    private string SubtitleText =>
+        _payable == 0 ? $"{_rows.Count} recorded" : $"You owe {Money.Format(_payable)}";
+
+    protected override async Task OnInitializedAsync() => await ReloadAsync();
+
+    private async Task ReloadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            _rows = await Query.SuppliersAsync(includeInactive: true);
+
+            _payable = _rows.Where(r => r.WeOwe).Sum(r => r.BalancePaisa);
+            _overdue = _rows.Sum(r => r.OverduePaisa);
+            _advance = _rows.Where(r => r.InAdvance).Sum(r => -r.BalancePaisa);
+
+            ApplyView();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load suppliers");
+            _rows = [];
+            _visible = [];
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ApplyView() =>
+        _visible = _viewId switch
+        {
+            "owed" => _rows.Where(r => r.WeOwe).ToList(),
+            "overdue" => _rows.Where(r => r.OverduePaisa > 0).ToList(),
+            "advance" => _rows.Where(r => r.InAdvance).ToList(),
+            "hidden" => _rows.Where(r => !r.IsActive).ToList(),
+            // Hidden suppliers stay out of the default list but keep their balance in the
+            // totals above — hiding someone must never look like clearing a debt.
+            _ => _rows.Where(r => r.IsActive).ToList()
+        };
+
+    private Task OnViewChangedAsync(string id)
+    {
+        _viewId = id;
+        ApplyView();
+        return Task.CompletedTask;
+    }
+
+    private void OpenDetail(TableRowClickEventArgs<SupplierRow> args)
+    {
+        if (args.Item is not null) Nav.NavigateTo($"/inventory/suppliers/{args.Item.Id}");
+    }
+
+    private void OpenCreate()
+    {
+        _editingId = null;
+        _formOpen = true;
+    }
+
+    private void OpenEdit(SupplierRow row)
+    {
+        _editingId = row.Id;
+        _formOpen = true;
+    }
+
+    private void OpenPayment(int? supplierId)
+    {
+        _paymentSupplierId = supplierId;
+        _paymentOpen = true;
+    }
+
+    private void OnFormVisibleChanged(bool visible)
+    {
+        _formOpen = visible;
+        if (!visible) _editingId = null;
+    }
+
+    private void OnPaymentVisibleChanged(bool visible)
+    {
+        _paymentOpen = visible;
+        if (!visible) _paymentSupplierId = null;
+    }
+}

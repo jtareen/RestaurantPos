@@ -114,6 +114,17 @@
         ["tables"] = "Tables",
         ["users"] = "Users",
         ["settings"] = "Settings",
+
+        // Inventory. Ids are deliberately absent, so /inventory/purchases/12 stops the trail at
+        // Purchases rather than showing a raw "12" — which is exactly what the unknown-segment
+        // break below already does.
+        ["inventory"] = "Inventory",
+        ["stock"] = "Stock",
+        ["purchases"] = "Purchases",
+        ["suppliers"] = "Suppliers",
+        ["payments"] = "Payments",
+        ["returns"] = "Returns",
+        ["new"] = "New",
     };
 
     protected override async Task OnInitializedAsync()

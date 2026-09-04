@@ -1,0 +1,291 @@
+﻿@* A physical count of one room.
+   
+   The Owner types what is actually on the shelf; the system works out the difference. Nobody
+   counts a discrepancy, so nowhere on this screen asks for one.
+   
+   Saved as a single transaction. Twelve of twenty rows written before a browser closes is
+   recoverable but leaves him unsure whether he finished, and puts twelve loose adjustments in
+   the history that read no differently from twelve made on twelve different days. *@
+
+@inject InventoryQueryService Query
+@inject StockService Stock
+@inject ISnackbar Snackbar
+@inject ILogger<StockCountDialog> Logger
+
+<AppDialog Visible="@Visible" VisibleChanged="HandleVisibleChanged"
+           Title="Count stock"
+           ConfirmText="@ConfirmText" BusyText="Saving"
+           Busy="@_saving" OnConfirm="SaveAsync" OnCancel="Close">
+
+    @if (_ctx is not null)
+    {
+        <EditForm EditContext="_ctx">
+            @* Value/ValueChanged rather than @@bind-Value: changing the room has to reload the
+           list, and a two-way bind gives nowhere to hook that. For supplies the field
+           identifier that @@bind-Value would otherwise have inferred. *@
+            <FormSelect T="int" Label="Which location" Disabled="@(_saving || _loading)"
+                        Value="_form.LocationId" ValueChanged="OnLocationChangedAsync"
+                        For="@(() => _form.LocationId)">
+                @foreach (var l in _locations)
+                {
+                    <option value="@l.Id">@l.Name</option>
+                }
+            </FormSelect>
+        </EditForm>
+    }
+
+    <div class="count-search">
+        <input class="input" placeholder="Filter this list" maxlength="60" disabled="@_saving"
+               @bind="_search" @bind:event="oninput" />
+    </div>
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-3" />
+    }
+    else if (Visible_Rows.Count == 0)
+    {
+        <p class="field-hint">Nothing to count here.</p>
+    }
+    else
+    {
+        <ul class="count-list">
+            <li class="count-head">
+                <span>Item</span>
+                <span class="text-right">System</span>
+                <span class="text-right">Counted</span>
+                <span class="text-right">Difference</span>
+            </li>
+
+            @foreach (var row in Visible_Rows)
+            {
+                <li class="count-row" @key="row.ItemId">
+                    <span class="count-name">
+                        @row.Name
+                        <span class="count-unit">@row.PurchaseUnit</span>
+                    </span>
+
+                    <span class="num count-system">@row.SystemText</span>
+
+                    <input class="input count-input" inputmode="decimal" maxlength="12"
+                           disabled="@_saving" placeholder="—"
+                           @bind="row.Counted" @bind:event="oninput" />
+
+                    <span class="num count-diff @row.DiffClass">@row.DiffText</span>
+                </li>
+            }
+        </ul>
+
+        <p class="field-hint">
+            Leave a row blank to skip it. Only rows where the count differs from the system are
+            written, each as a count correction against @CurrentLocationName.
+        </p>
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private List<StorageLocation> _locations = [];
+    private List<CountRow> _rows = [];
+
+    private readonly CountFormModel _form = new();
+    private EditContext? _ctx;
+
+    private string _search = "";
+    private bool _loading, _saving;
+    private bool _wasVisible;
+
+    private string CurrentLocationName =>
+        _locations.FirstOrDefault(l => l.Id == _form.LocationId)?.Name ?? "this location";
+
+    /// <summary>One field, so the model is one field. It exists to give FormSelect an
+    /// EditContext to hang its label and validation off, nothing more.</summary>
+    private sealed class CountFormModel
+    {
+        public int LocationId { get; set; }
+    }
+
+    private List<CountRow> Visible_Rows =>
+        string.IsNullOrWhiteSpace(_search)
+            ? _rows
+            : _rows.Where(r => r.Name.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private int ChangedCount => _rows.Count(r => r.HasChange);
+
+    private string ConfirmText =>
+        ChangedCount == 0 ? "Save count" : $"Correct {ChangedCount} item{(ChangedCount == 1 ? "" : "s")}";
+
+    protected override void OnInitialized() => _ctx = new EditContext(_form);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Visible && !_wasVisible)
+        {
+            _wasVisible = true;
+            _search = "";
+            await LoadLocationsAsync();
+        }
+        else if (!Visible)
+        {
+            _wasVisible = false;
+        }
+    }
+
+    private async Task LoadLocationsAsync()
+    {
+        try
+        {
+            _locations = await Query.LocationsAsync();
+
+            // Defaults to the store rather than the sales point: a count is a stocktake, and a
+            // stocktake happens where the sacks are.
+            _form.LocationId = _locations.FirstOrDefault(l => l.IsDefaultReceiving)?.Id
+                               ?? _locations.FirstOrDefault()?.Id ?? 0;
+
+            await LoadRowsAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load locations for the count");
+            Snackbar.Add("Couldn't open the count.", Severity.Error);
+        }
+    }
+
+    private async Task OnLocationChangedAsync(int id)
+    {
+        _form.LocationId = id;
+        await LoadRowsAsync();
+    }
+
+    private async Task LoadRowsAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            var grid = await Query.StockGridAsync(new StockGridFilter(StorageLocationId: _form.LocationId));
+
+            _rows = grid
+                .Select(g =>
+                {
+                    var cell = g.Locations.FirstOrDefault(l => l.StorageLocationId == _form.LocationId);
+
+                    return new CountRow
+                    {
+                        ItemId = g.ItemId,
+                        Name = g.Name,
+                        PurchaseUnit = g.PurchaseUnit,
+                        UnitsPerPurchase = g.UnitsPerPurchase,
+                        SystemBase = cell?.QuantityBase ?? 0m
+                    };
+                })
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load stock for the count");
+            _rows = [];
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_saving) return;
+
+        var counts = _rows
+            .Where(r => r.HasCount)
+            .Select(r => (r.ItemId, Quantities.ToBaseUnits(r.CountedValue, r.UnitsPerPurchase)))
+            .ToList();
+
+        if (counts.Count == 0)
+        {
+            Snackbar.Add("Enter at least one count.", Severity.Warning);
+            return;
+        }
+
+        _saving = true;
+
+        try
+        {
+            var (result, corrected) = await Stock.CountAsync(
+                _form.LocationId, counts, $"Stock count — {CurrentLocationName}");
+
+            if (!result.Succeeded)
+            {
+                // One bad row rolls the whole count back, so nothing is half-applied and the
+                // Owner re-enters nothing.
+                Snackbar.Add(result.FirstMessage("Couldn't save that count."), Severity.Error);
+                return;
+            }
+
+            Snackbar.Add(
+                corrected == 0
+                    ? "Everything matched — nothing to correct."
+                    : $"Corrected {corrected} item{(corrected == 1 ? "" : "s")}",
+                Severity.Success);
+
+            await OnSaved.InvokeAsync();
+            await Close();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Stock count failed at location {LocationId}", _form.LocationId);
+            Snackbar.Add("Couldn't save that count. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private void HandleVisibleChanged(bool visible)
+    {
+        if (!visible) _ = Close();
+    }
+
+    private async Task Close()
+    {
+        _rows = [];
+        await VisibleChanged.InvokeAsync(false);
+    }
+
+    /// <summary>
+    /// Mutable on purpose: each row owns the box the Owner is typing into, and the difference
+    /// column reads back off it as he types.
+    /// </summary>
+    private sealed class CountRow
+    {
+        public int ItemId { get; init; }
+        public string Name { get; init; } = "";
+        public string PurchaseUnit { get; init; } = "";
+        public decimal UnitsPerPurchase { get; init; } = 1m;
+        public decimal SystemBase { get; init; }
+
+        public string Counted { get; set; } = "";
+
+        public bool HasCount => decimal.TryParse(Counted, out var v) && v >= 0;
+
+        public decimal CountedValue => decimal.TryParse(Counted, out var v) ? v : 0m;
+
+        public decimal SystemEntered => Quantities.ToPurchaseUnits(SystemBase, UnitsPerPurchase);
+
+        public decimal Difference => HasCount ? CountedValue - SystemEntered : 0m;
+
+        public bool HasChange => HasCount && Difference != 0m;
+
+        public string SystemText => $"{SystemEntered:0.###}";
+
+        public string DiffText => !HasCount ? "—" : Difference == 0 ? "✓" : $"{Difference:+0.###;-0.###}";
+
+        public string DiffClass => !HasCount || Difference == 0 ? "" : Difference > 0 ? "is-up" : "is-down";
+    }
+}

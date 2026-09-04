@@ -14,7 +14,9 @@ namespace RestaurantPos.Data.Seeding;
 /// is idempotent at each step, so it is safe on a fresh database and a no-op afterwards.
 ///
 /// Order matters: BusinessDay.OpenedByUserId is required and Restrict-FK'd to a user,
-/// so the owner account must exist before the first day can be opened.
+/// so the owner account must exist before the first day can be opened. Storage locations
+/// must exist before the first purchase or the first KOT, because both resolve a location
+/// by flag and neither has a fallback.
 /// </summary>
 public static class DatabaseSeeder
 {
@@ -27,6 +29,9 @@ public static class DatabaseSeeder
         await SeedRolesAsync(services, logger, ct);
         var ownerId = await SeedOwnerAsync(services, options, logger, ct);
         await SeedRestaurantSettingsAsync(services, options, logger, ct);
+        await SeedStorageLocationsAsync(services, logger, ct);
+        await SeedInventoryCategoryAsync(services, logger, ct);
+        await SeedDocumentCountersAsync(services, logger, ct);
         await SeedFirstBusinessDayAsync(services, ownerId, logger, ct);
     }
 
@@ -109,11 +114,112 @@ public static class DatabaseSeeder
             Phone = options.Restaurant.Phone,
             ServiceChargeType = ChargeType.None,      // owner configures these in the UI
             TaxType = ChargeType.None,
+            PurchaseTaxEnabled = false,               // most restaurants do not track it
             UpdatedAtUtc = DateTime.UtcNow
         });
 
         await db.SaveChangesAsync(ct);
         logger.LogInformation("Seeded restaurant settings for {Name}.", options.Restaurant.Name);
+    }
+
+    // ----------------------------------------------------- storage locations
+
+    /// <summary>
+    /// The two locations Phase 1 hard-coded, now rows. Seeding them is not optional: purchases
+    /// resolve a default receiving location by flag and KOT deduction resolves the sales point
+    /// by flag, and neither has a fallback path.
+    ///
+    /// Kitchen is a service point, so it may run short. Store is not, so it cannot.
+    /// </summary>
+    private static async Task SeedStorageLocationsAsync(
+        IServiceProvider services, ILogger logger, CancellationToken ct)
+    {
+        await using var db = await services
+            .GetRequiredService<IDbContextFactory<AppDbContext>>()
+            .CreateDbContextAsync(ct);
+
+        if (await db.StorageLocations.AnyAsync(ct)) return;
+
+        var now = DateTime.UtcNow;
+
+        db.StorageLocations.AddRange(
+            new StorageLocation
+            {
+                Name = "Store",
+                AllowsNegative = false,
+                IsSalesPoint = false,
+                IsDefaultReceiving = true,
+                SortOrder = 0,
+                CreatedAtUtc = now
+            },
+            new StorageLocation
+            {
+                Name = "Kitchen",
+                AllowsNegative = true,
+                IsSalesPoint = true,
+                IsDefaultReceiving = false,
+                SortOrder = 1,
+                CreatedAtUtc = now
+            });
+
+        await db.SaveChangesAsync(ct);
+        logger.LogInformation("Seeded storage locations Store and Kitchen.");
+    }
+
+    // --------------------------------------------------- inventory category
+
+    /// <summary>
+    /// InventoryItem.InventoryCategoryId is required, so at least one category must exist
+    /// before the Owner can add a single ingredient.
+    /// </summary>
+    private static async Task SeedInventoryCategoryAsync(
+        IServiceProvider services, ILogger logger, CancellationToken ct)
+    {
+        await using var db = await services
+            .GetRequiredService<IDbContextFactory<AppDbContext>>()
+            .CreateDbContextAsync(ct);
+
+        if (await db.InventoryCategories.AnyAsync(ct)) return;
+
+        db.InventoryCategories.Add(new InventoryCategory
+        {
+            Name = "Uncategorised",
+            SortOrder = 0,
+            CreatedAtUtc = DateTime.UtcNow
+        });
+
+        await db.SaveChangesAsync(ct);
+        logger.LogInformation("Seeded the default inventory category.");
+    }
+
+    // ---------------------------------------------------- document counters
+
+    /// <summary>
+    /// One row per document type. Missing rows are added individually rather than skipping
+    /// the whole step, so adding a fourth document type later seeds cleanly on an existing
+    /// installation.
+    /// </summary>
+    private static async Task SeedDocumentCountersAsync(
+        IServiceProvider services, ILogger logger, CancellationToken ct)
+    {
+        await using var db = await services
+            .GetRequiredService<IDbContextFactory<AppDbContext>>()
+            .CreateDbContextAsync(ct);
+
+        var existing = await db.DocumentCounters
+            .Select(c => c.Key)
+            .ToListAsync(ct);
+
+        var missing = DocumentCounter.All.Except(existing).ToList();
+        if (missing.Count == 0) return;
+
+        foreach (var key in missing)
+        {
+            db.DocumentCounters.Add(new DocumentCounter { Key = key, NextNumber = 1 });
+        }
+
+        await db.SaveChangesAsync(ct);
+        logger.LogInformation("Seeded document counters: {Keys}.", string.Join(", ", missing));
     }
 
     // --------------------------------------------------------- business day

@@ -1,0 +1,371 @@
+﻿@* Storage locations.
+   
+   Two flags that look alike and behave nothing alike, so the dialog keeps them apart.
+   
+   The *kind* is what the room is — a service point can run short, storage cannot. It is copied
+   onto every stock row and cascaded by the database, and converting a service point back to
+   storage is refused there, not here, if the room is showing a negative.
+   
+   The *sales point* is where recipes deduct from. It is copied nowhere, so moving it is two
+   updates and no gate beyond "it has to be a service point". *@
+
+@inject StorageLocationAdminService Admin
+@inject InventoryQueryService Query
+@inject ISnackbar Snackbar
+@inject ILogger<StorageLocationsDialog> Logger
+
+<AppDialog Visible="@Visible" VisibleChanged="HandleVisibleChanged"
+           Title="Storage locations"
+           ConfirmText="Done" BusyText="Saving"
+           Busy="@_busy" OnConfirm="Close" OnCancel="Close">
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="my-3" />
+    }
+    else
+    {
+        <ul class="loc-list">
+            @foreach (var location in _locations)
+            {
+                <li class="loc-row @(location.IsActive ? null : "is-off")" @key="location.Id">
+
+                    <div class="loc-main">
+                        <span class="loc-name">
+                            @location.Name
+
+                            @if (location.IsSalesPoint)
+                            {
+                                <TagPill Text="Sales point" />
+                            }
+
+                            @if (location.IsDefaultReceiving)
+                            {
+                                <TagPill Text="Deliveries" />
+                            }
+
+                            @if (!location.IsActive)
+                            {
+                                <span class="state state-inactive">Hidden</span>
+                            }
+                        </span>
+
+                        <span class="loc-kind">
+                            @(location.AllowsNegative ? "Service point" : "Storage")
+                            ·
+                            @(location.AllowsNegative
+                                ? "sales can run it short"
+                                : "can never go below zero")
+                        </span>
+                    </div>
+
+                    <div class="btn-row btn-row-end">
+                        <MudIconButton Icon="@Icons.Material.Outlined.ArrowUpward" Size="Size.Small"
+                                       Disabled="@_busy" title="Move up"
+                                       OnClick="() => MoveAsync(location, up: true)" />
+                        <MudIconButton Icon="@Icons.Material.Outlined.ArrowDownward" Size="Size.Small"
+                                       Disabled="@_busy" title="Move down"
+                                       OnClick="() => MoveAsync(location, up: false)" />
+
+                        <MudMenu Icon="@Icons.Material.Outlined.MoreVert" Size="Size.Small"
+                                 Disabled="@_busy" Dense="true" PopoverClass="app-popover">
+                            <MudMenuItem OnClick="() => StartRename(location)">Rename</MudMenuItem>
+
+                            @if (!location.IsSalesPoint && location.AllowsNegative && location.IsActive)
+                            {
+                                <MudMenuItem OnClick="() => SetSalesPointAsync(location)">
+                                    Make this the sales point
+                                </MudMenuItem>
+                            }
+
+                            @if (!location.IsDefaultReceiving && location.IsActive)
+                            {
+                                <MudMenuItem OnClick="() => SetDefaultAsync(location)">
+                                    Deliveries arrive here
+                                </MudMenuItem>
+                            }
+
+                            <MudMenuItem OnClick="() => ChangeKindAsync(location)">
+                                @(location.AllowsNegative ? "Make it a storage room" : "Make it a service point")
+                            </MudMenuItem>
+
+                            <MudMenuItem OnClick="() => ToggleAsync(location)">
+                                @(location.IsActive ? "Hide" : "Restore")
+                            </MudMenuItem>
+                        </MudMenu>
+                    </div>
+                </li>
+            }
+        </ul>
+
+        @if (_renamingId is int renaming)
+        {
+            <div class="loc-add">
+                <input class="input loc-input" maxlength="50" disabled="@_busy"
+                       @bind="_renameName" @bind:event="oninput"
+                       @onkeydown="e => OnRenameKeyDown(e, renaming)" />
+
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                           Disabled="@_busy" OnClick="() => SaveRenameAsync(renaming)">Save</MudButton>
+                <MudButton Variant="Variant.Text" Size="Size.Small"
+                           Disabled="@_busy" OnClick="() => _renamingId = null">Cancel</MudButton>
+            </div>
+        }
+
+        @* ---- add ---- *@
+
+        <div class="loc-new">
+            <span class="unit-legend">Add a location</span>
+
+            <input class="input loc-input" placeholder="Cold room, Bar store, Second kitchen…"
+                   maxlength="50" disabled="@_busy"
+                   @bind="_newName" @bind:event="oninput" />
+
+            @* Asked as what kind of room it is, never as "allow negative stock". The Owner knows
+               what kind of room he has; he does not know what a negative balance is until one
+               bites him. *@
+            <div class="loc-kinds">
+                <button type="button" class="loc-kind-opt @(_newAllowsNegative ? null : "is-on")"
+                        disabled="@_busy" @onclick="() => _newAllowsNegative = false">
+                    <span class="loc-kind-title">Storage</span>
+                    <span class="loc-kind-note">Store room, cold room, godown. Stock here can never go below zero.</span>
+                </button>
+
+                <button type="button" class="loc-kind-opt @(_newAllowsNegative ? "is-on" : null)"
+                        disabled="@_busy" @onclick="() => _newAllowsNegative = true">
+                    <span class="loc-kind-title">Service point</span>
+                    <span class="loc-kind-note">Kitchen, bar. Sales deduct from here, so it can run short during a rush.</span>
+                </button>
+            </div>
+
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                       Disabled="@(_busy || _newName.Trim().Length == 0)"
+                       OnClick="AddAsync">Add location</MudButton>
+
+            <p class="field-hint">
+                Adding a location creates a zero stock row for every ingredient you have.
+            </p>
+        </div>
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private List<StorageLocation> _locations = [];
+    private bool _loading, _busy, _dirty;
+
+    private string _newName = "";
+    private bool _newAllowsNegative;
+
+    private int? _renamingId;
+    private string _renameName = "";
+
+    private bool _wasVisible;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Visible && !_wasVisible)
+        {
+            _wasVisible = true;
+            _newName = "";
+            _newAllowsNegative = false;
+            _renamingId = null;
+            _dirty = false;
+            await LoadAsync();
+        }
+        else if (!Visible)
+        {
+            _wasVisible = false;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+
+        try
+        {
+            _locations = await Query.LocationsAsync(includeInactive: true);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load storage locations");
+            Snackbar.Add("Couldn't load locations.", Severity.Error);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task AddAsync()
+    {
+        var name = _newName.Trim();
+        if (_busy || name.Length == 0) return;
+
+        await RunAsync(async () =>
+        {
+            var (result, _) = await Admin.CreateAsync(name, _newAllowsNegative);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't add that location."), Severity.Error);
+                return false;
+            }
+
+            Snackbar.Add($"{name} added", Severity.Success);
+            _newName = "";
+            _newAllowsNegative = false;
+            return true;
+        });
+    }
+
+    private void StartRename(StorageLocation location)
+    {
+        _renamingId = location.Id;
+        _renameName = location.Name;
+    }
+
+    private async Task OnRenameKeyDown(KeyboardEventArgs e, int id)
+    {
+        if (e.Key == "Enter") await SaveRenameAsync(id);
+        else if (e.Key == "Escape") _renamingId = null;
+    }
+
+    private async Task SaveRenameAsync(int id)
+    {
+        var name = _renameName.Trim();
+        if (name.Length == 0) { _renamingId = null; return; }
+
+        await RunAsync(async () =>
+        {
+            var result = await Admin.RenameAsync(id, name);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't rename that location."), Severity.Error);
+                return false;
+            }
+
+            _renamingId = null;
+            return true;
+        });
+    }
+
+    private async Task SetSalesPointAsync(StorageLocation location) =>
+        await RunAsync(async () =>
+        {
+            var result = await Admin.SetSalesPointAsync(location.Id);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't move the sales point."), Severity.Error);
+                return false;
+            }
+
+            // Says what changed and what did not. Stock does not follow the flag — the food has
+            // to be physically moved too, and nothing else on screen would mention that.
+            Snackbar.Add(
+                $"Sales now deduct from {location.Name}. Stock already recorded elsewhere stays put — " +
+                "transfer it across if the food is moving too.",
+                Severity.Success);
+
+            return true;
+        });
+
+    private async Task SetDefaultAsync(StorageLocation location) =>
+        await RunAsync(async () =>
+        {
+            var result = await Admin.SetDefaultReceivingAsync(location.Id);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't change that."), Severity.Error);
+                return false;
+            }
+
+            return true;
+        });
+
+    /// <summary>
+    /// Service point to storage is refused by the database when the room holds a negative,
+    /// and the service turns that refusal into a sentence naming the items. Nothing is
+    /// pre-checked here — a second copy of the rule is a second thing to keep in step.
+    /// </summary>
+    private async Task ChangeKindAsync(StorageLocation location) =>
+        await RunAsync(async () =>
+        {
+            var result = await Admin.ChangeKindAsync(location.Id, !location.AllowsNegative);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't change that location."), Severity.Warning);
+                return false;
+            }
+
+            return true;
+        });
+
+    private async Task ToggleAsync(StorageLocation location) =>
+        await RunAsync(async () =>
+        {
+            var result = await Admin.SetActiveAsync(location.Id, !location.IsActive);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't change that location."), Severity.Warning);
+                return false;
+            }
+
+            return true;
+        });
+
+    private async Task MoveAsync(StorageLocation location, bool up) =>
+        await RunAsync(async () =>
+        {
+            var result = await Admin.MoveAsync(location.Id, up);
+            return result.Succeeded;
+        });
+
+    private async Task RunAsync(Func<Task<bool>> action)
+    {
+        _busy = true;
+
+        try
+        {
+            if (await action())
+            {
+                _dirty = true;
+                await LoadAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Storage location action failed");
+            Snackbar.Add("Something went wrong. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void HandleVisibleChanged(bool visible)
+    {
+        if (!visible) _ = Close();
+    }
+
+    private async Task Close()
+    {
+        // Locations are columns on the grid behind, so a change here reshapes it. Only reload
+        // when something actually changed.
+        if (_dirty) await OnChanged.InvokeAsync();
+
+        _dirty = false;
+        await VisibleChanged.InvokeAsync(false);
+    }
+}

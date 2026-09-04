@@ -1,0 +1,120 @@
+/* The unit step reads as a question with answers, not as three fields. Boxed so it is visibly
+   one decision — which matters because it is the only decision on this form that freezes. */
+.unit-step {
+    margin: 18px 0;
+    padding: 14px;
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    background: #FCFCFD;
+}
+
+.unit-legend {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 10px;
+}
+
+.unit-locked {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 500;
+    color: #B54708;
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+/* Wraps rather than scrolls: unlike the order pad's category strip this is read once, slowly,
+   and seeing every option at the same time is the point. */
+.unit-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.unit-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 8px 14px;
+    border: 1px solid var(--hairline);
+    border-radius: 999px;
+    background: var(--surface);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--ink);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color .12s, background .12s, color .12s;
+}
+
+    .unit-chip:hover:not(:disabled) {
+        border-color: var(--brand-300);
+        background: var(--brand-50);
+    }
+
+    .unit-chip.is-on {
+        border-color: var(--brand-500);
+        background: var(--brand-500);
+        color: #fff;
+    }
+
+    .unit-chip:disabled {
+        opacity: .55;
+        cursor: not-allowed;
+    }
+
+    .unit-chip:focus-visible {
+        outline: 2px solid var(--brand-500);
+        outline-offset: 2px;
+    }
+
+/* Tinted, because it changes as the chips change — the eye needs to be told it has moved. */
+.unit-hint {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 12px 0 0;
+    padding: 9px 11px;
+    border-radius: 8px;
+    background: var(--brand-50);
+    font-size: 0.76rem;
+    line-height: 1.45;
+    color: #8A4B08;
+}
+
+/* Louder than the hint on purpose. The factor is the one number nobody can work out for the
+   Owner, and getting it wrong scales every future quantity of this item. */
+.unit-callout {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 12px 0 10px;
+    padding: 9px 11px;
+    border: 1px solid #FDE68A;
+    border-radius: 8px;
+    background: #FFFBEB;
+    font-size: 0.76rem;
+    font-weight: 600;
+    line-height: 1.45;
+    color: #92400E;
+}
+
+.unit-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-top: 12px;
+}
+
+@media (max-width: 520px) {
+    .unit-pair {
+        grid-template-columns: 1fr;
+    }
+}

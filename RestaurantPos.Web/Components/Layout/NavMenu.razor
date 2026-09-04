@@ -14,6 +14,22 @@
 
                 <div class="nav-divider"></div>
 
+                @* Overview matches exactly; everything under it matches by prefix, so a bill at
+                   /inventory/purchases/12 still lights up Purchases. Overview cannot use Prefix
+                   or it would stay lit on every page in the section. *@
+                <div class="nav-section">Inventory</div>
+                <MudNavLink Href="/inventory" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.Dashboard">Overview</MudNavLink>
+                <MudNavLink Href="/inventory/stock" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Outlined.Inventory2">Stock</MudNavLink>
+                <MudNavLink Href="/inventory/purchases" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Outlined.LocalShipping">Purchases</MudNavLink>
+                <MudNavLink Href="/inventory/suppliers" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Outlined.Storefront">Suppliers</MudNavLink>
+                <MudNavLink Href="/inventory/payments" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Outlined.Payments">Payments</MudNavLink>
+
+                @* Returns is deliberately absent. A return is always created from the bill it is
+                   against, so the register is history rather than a place you go — it is reached
+                   from Purchases. *@
+
+                <div class="nav-divider"></div>
+
                 <div class="nav-section">Manage</div>
                 <MudNavLink Href="/menu" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.RestaurantMenu">Menu</MudNavLink>
                 <MudNavLink Href="/tables" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.TableRestaurant">Tables</MudNavLink>

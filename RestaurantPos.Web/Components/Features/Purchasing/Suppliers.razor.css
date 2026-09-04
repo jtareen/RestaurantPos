@@ -1,0 +1,33 @@
+.sup-name {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.sup-title {
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.sup-meta {
+    font-size: 0.72rem;
+    color: var(--muted);
+}
+
+/* Owed is plain and bold; advance is blue. Neither is red — owing a supplier is normal
+   business, and colouring it like an error would make the whole page look alarming. */
+.is-owed {
+    font-weight: 700;
+}
+
+.is-advance {
+    color: var(--blue-700);
+    font-weight: 600;
+}
+
+.is-late {
+    color: #B54708;
+    font-weight: 700;
+}

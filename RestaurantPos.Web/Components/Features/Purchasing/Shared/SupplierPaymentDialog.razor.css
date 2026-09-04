@@ -1,0 +1,102 @@
+.pay-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+
+@media (max-width: 520px) {
+    .pay-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.pay-balance {
+    margin: 4px 0 14px;
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
+.unit-legend {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 8px;
+}
+
+.pay-alloc {
+    margin: 16px 0;
+    padding: 12px;
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    background: #FCFCFD;
+}
+
+.pay-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 16rem;
+    overflow-y: auto;
+}
+
+.pay-row {
+    display: grid;
+    grid-template-columns: auto 1fr 7rem;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--hairline);
+}
+
+    .pay-row:last-child {
+        border-bottom: none;
+    }
+
+.pay-check {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--brand-500);
+    cursor: pointer;
+}
+
+.pay-row-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.pay-no {
+    font-size: 0.82rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.pay-meta {
+    font-size: 0.72rem;
+    color: var(--muted);
+}
+
+.pay-amount {
+    padding: 6px 10px;
+    font-size: 0.82rem;
+    text-align: right;
+}
+
+.pay-summary {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--hairline);
+    font-size: 0.8rem;
+    color: var(--muted);
+}
+
+    /* Money left over is a real outcome, not a mistake — it sits on the supplier's account.
+       Tinted so it reads as deliberate rather than as something left unfinished. */
+    .pay-summary .is-account {
+        color: var(--blue-700);
+        font-weight: 600;
+    }

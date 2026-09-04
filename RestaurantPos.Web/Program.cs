@@ -15,12 +15,14 @@ using RestaurantPos.Web.Services.BusinessDays;
 using RestaurantPos.Web.Services.Common;
 using RestaurantPos.Web.Services.Deals;
 using RestaurantPos.Web.Services.Expenses;
+using RestaurantPos.Web.Services.Inventory;
 using RestaurantPos.Web.Services.Media;
 using RestaurantPos.Web.Services.Menu;
 using RestaurantPos.Web.Services.Orders;
 using RestaurantPos.Web.Services.Printing;
 using RestaurantPos.Web.Services.Printing.Discovery;
 using RestaurantPos.Web.Services.Printing.Transports;
+using RestaurantPos.Web.Services.Purchasing;
 using RestaurantPos.Web.Services.Settings;
 using RestaurantPos.Web.Services.Tables;
 using RestaurantPos.Web.Services.Users;
@@ -93,9 +95,24 @@ builder.Services.AddScoped<OrderQueryService>();
 builder.Services.AddScoped<OrderAdminService>();
 builder.Services.AddScoped<OrderPrintService>();
 
+// Inventory Module
+builder.Services.AddScoped<StockService>();
+builder.Services.AddScoped<SaleDeductionService>();
+builder.Services.AddScoped<StorageLocationAdminService>();
+builder.Services.AddScoped<InventoryCategoryAdminService>();
+builder.Services.AddScoped<InventoryItemAdminService>();
+builder.Services.AddScoped<InventoryQueryService>();
+
+// Purchasing Module
+builder.Services.AddScoped<SupplierLedgerService>();
+builder.Services.AddScoped<SupplierAdminService>();
+builder.Services.AddScoped<SupplierPaymentService>();
+builder.Services.AddScoped<PurchaseService>();
+builder.Services.AddScoped<PurchaseReturnService>();
+builder.Services.AddScoped<PurchasingQueryService>();
 
 // Printing Module
-//
+
 // appsettings is no longer the live source: it seeds the settings table on first run and keeps
 // Fonts and Preview, which are deployment settings rather than anything the owner picks.
 builder.Services.Configure<PrintingOptions>(

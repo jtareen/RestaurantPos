@@ -1,0 +1,81 @@
+/* Three columns on a desktop, one on a phone. Each list is a separate card because they are
+   three unrelated jobs — buying, writing off, paying — and running them together would read as
+   one long queue. */
+.ov-lists {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+    gap: 12px;
+    padding: 8px 16px 16px;
+}
+
+.ov-card {
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+.ov-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--hairline);
+    background: #FAFBFC;
+}
+
+    .ov-head a {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--brand-600);
+        text-decoration: none;
+    }
+
+        .ov-head a:hover {
+            text-decoration: underline;
+        }
+
+.ov-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.ov-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 8px 8px 14px;
+    border-bottom: 1px solid var(--hairline);
+}
+
+    .ov-row:last-child {
+        border-bottom: none;
+    }
+
+.ov-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.ov-name {
+    font-size: 0.84rem;
+    font-weight: 600;
+}
+
+.ov-meta {
+    font-size: 0.72rem;
+    color: var(--muted);
+}
+
+.is-late {
+    color: #B54708;
+    font-weight: 600;
+}
+
+.ov-clear {
+    padding: 24px 16px;
+}

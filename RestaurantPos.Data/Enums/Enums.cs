@@ -37,6 +37,22 @@ public enum ChargeType
     Amount
 }
 
+/// <summary>
+/// exclusive | inclusive
+///
+/// Whether a tax figure sits on top of the amounts it is calculated from, or is already
+/// inside them. Only ever meaningful next to a <see cref="ChargeType"/> that is not None.
+///
+/// Exclusive: line totals are net, tax is added, the bill grows by the tax.
+/// Inclusive: line totals already contain the tax, the bill does not grow, and the tax
+/// figure is worked backwards out of the amounts for reporting.
+/// </summary>
+public enum TaxMode
+{
+    Exclusive,
+    Inclusive
+}
+
 /// <summary>item | deal_header | deal_component</summary>
 public enum LineType
 {
@@ -69,32 +85,104 @@ public enum ExpensePaymentStatus
     Unpaid
 }
 
-/// <summary>kg_g | litre_ml | dozen_pcs | kg_only | litre_only | pcs_only | pack_pcs | custom</summary>
+/// <summary>
+/// kg_g | litre_ml | dozen_pcs | pack_pcs | box_pcs | carton_bottles | kg_only | litre_only
+/// | pcs_only | custom
+///
+/// How an ingredient is bought against how it is used, and the only thing that decides what
+/// the UI locks on the item form. The three "only" presets mean there is no smaller unit at
+/// all — bought and used the same way, factor 1.
+///
+/// Stored so the form can re-highlight the button the Owner originally pressed. Everything
+/// functional lives in the three columns it fills in — purchase_unit, base_unit and
+/// units_per_purchase — so a preset is a shortcut, never a constraint on what can be entered.
+/// </summary>
 public enum UnitPreset
 {
     KgG,
     LitreMl,
     DozenPcs,
+    PackPcs,
+    BoxPcs,
+    CartonBottles,
     KgOnly,
     LitreOnly,
     PcsOnly,
-    PackPcs,
     Custom
 }
 
-/// <summary>store | kitchen</summary>
-public enum StockLocation
-{
-    Store,
-    Kitchen
-}
-
-/// <summary>purchase | transfer_in | transfer_out | sale | adjustment</summary>
+/// <summary>
+/// opening | purchase | purchase_return | transfer_in | transfer_out | sale | wastage | adjustment
+///
+/// <c>opening</c> is stock that was already in the building on installation day. It carries a cost
+/// and sets the weighted average, but it is not a purchase and never appears in a purchase report.
+///
+/// <c>wastage</c> is separated from <c>adjustment</c> because "how much did we throw away, and what
+/// was it worth" is a question a free-text note cannot answer. <c>adjustment</c> is now strictly a
+/// count correction.
+/// </summary>
 public enum MovementType
 {
+    Opening,
     Purchase,
+    PurchaseReturn,
     TransferIn,
     TransferOut,
     Sale,
+    Wastage,
+    Adjustment
+}
+
+/// <summary>
+/// count_correction | expired | spoiled | damaged | spillage | staff_meal | other
+///
+/// Required on a wastage movement, optional on an adjustment. This is the column the wastage
+/// report groups by.
+/// </summary>
+public enum StockReason
+{
+    CountCorrection,
+    Expired,
+    Spoiled,
+    Damaged,
+    Spillage,
+    StaffMeal,
+    Other
+}
+
+/// <summary>
+/// paid | received
+///
+/// Which way the money went. The amount is always positive; direction carries the sign.
+/// <c>received</c> is a refund coming back from a supplier, usually after a return.
+/// </summary>
+public enum PaymentDirection
+{
+    Paid,
+    Received
+}
+
+/// <summary>cash | bank_transfer | cheque | card | other</summary>
+public enum PaymentMethod
+{
+    Cash,
+    BankTransfer,
+    Cheque,
+    Card,
+    Other
+}
+
+/// <summary>
+/// opening | purchase | purchase_return | payment | adjustment
+///
+/// The five shapes a supplier ledger row can take. <c>adjustment</c> exists for the case every
+/// khata has: the supplier's book and yours differ and nobody can find why.
+/// </summary>
+public enum SupplierLedgerEntryType
+{
+    Opening,
+    Purchase,
+    PurchaseReturn,
+    Payment,
     Adjustment
 }
