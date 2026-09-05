@@ -166,6 +166,22 @@
                                    InputMode="decimal" MaxLength="12"
                                    @bind-Value="_form.OpeningValue" For="@(() => _form.OpeningValue)" />
                     </div>
+
+                    @* Opening stock for a tracked item creates a batch, and a batch has to have
+                       an expiry date — so the form has to ask for one. Only shown once a
+                       quantity is entered, since there is no batch without stock. *@
+                    @if (_form.TracksExpiry && _form.HasOpeningQuantity)
+                    {
+                        <div class="unit-pair">
+                            <FormDate TValue="DateOnly?" Label="Expiry date" Required="true"
+                                      Disabled="@_saving"
+                                      @bind-Value="_form.OpeningExpiry" For="@(() => _form.OpeningExpiry)" />
+
+                            <FormInput Label="Batch code" Disabled="@_saving" MaxLength="40"
+                                       Placeholder="Optional"
+                                       @bind-Value="_form.OpeningBatchCode" For="@(() => _form.OpeningBatchCode)" />
+                        </div>
+                    }
                 </div>
             }
 
@@ -287,6 +303,13 @@
         _unitError = UnitPresets.Validate(_form.Preset, _form.PurchaseUnit, _form.BaseUnit, factor);
         if (_unitError is not null) return;
 
+        if (ItemId is null && _form.TracksExpiry && _form.HasOpeningQuantity && _form.OpeningExpiry is null)
+        {
+            Snackbar.Add($"{_form.Name} tracks expiry, so its opening stock needs an expiry date.",
+                Severity.Warning);
+            return;
+        }
+
         _saving = true;
 
         try
@@ -374,7 +397,9 @@
             _receiving.Id,
             Quantities.ToBaseUnits(quantity, unitsPerPurchase),
             valuePaisa,
-            quantityEntered: quantity);
+            quantityEntered: quantity,
+            expiryDate: _form.TracksExpiry ? _form.OpeningExpiry : null,
+            batchCode: _form.TracksExpiry ? _form.OpeningBatchCode : null);
 
         if (!result.Succeeded)
         {
@@ -431,6 +456,15 @@
 
         [RegularExpression(@"^$|^\d{1,9}(\.\d{1,2})?$", ErrorMessage = "Numbers only.")]
         public string OpeningValue { get; set; } = "";
+
+        /// <summary>Required when the item tracks expiry and opening stock is being entered.</summary>
+        public DateOnly? OpeningExpiry { get; set; }
+
+        [StringLength(40)]
+        public string OpeningBatchCode { get; set; } = "";
+
+        public bool HasOpeningQuantity =>
+            decimal.TryParse(OpeningQuantity, out var q) && q > 0;
 
         public string PurchaseUnitLabel(UnitPresetOption option) =>
             option.UnitsEditable ? (PurchaseUnit.Length > 0 ? PurchaseUnit : "unit") : option.PurchaseUnit;
