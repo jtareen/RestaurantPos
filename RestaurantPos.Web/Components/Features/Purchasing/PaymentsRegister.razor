@@ -56,11 +56,11 @@
         <MudTable T="PaymentRow" @ref="_table" ServerData="LoadServerDataAsync"
                   Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
             <HeaderContent>
-                <MudTh>Payment</MudTh>
-                <MudTh>Date</MudTh>
-                <MudTh>Supplier</MudTh>
-                <MudTh>Method</MudTh>
-                <MudTh Class="text-right">Amount</MudTh>
+                <MudTh><MudTableSortLabel T="PaymentRow" SortLabel="payment">Payment</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel T="PaymentRow" SortLabel="date" InitialDirection="SortDirection.Descending">Date</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel T="PaymentRow" SortLabel="supplier">Supplier</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel T="PaymentRow" SortLabel="method">Method</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="PaymentRow" SortLabel="amount">Amount</MudTableSortLabel></MudTh>
                 <MudTh Class="text-right">On account</MudTh>
                 <MudTh></MudTh>
             </HeaderContent>
@@ -212,7 +212,9 @@
 
         try
         {
-            var result = await Query.PaymentsAsync(CurrentFilter(), state.Page + 1, state.PageSize, ct);
+            var result = await Query.PaymentsAsync(
+                CurrentFilter(), state.Page + 1, state.PageSize,
+                state.SortLabel, state.SortDirection == SortDirection.Descending, ct);
 
             _total = result.Total;
 
@@ -224,8 +226,6 @@
             _received = live.Where(p => p.IsRefund).Sum(p => p.AmountPaisa);
             _onAccount = live.Sum(p => p.OnAccountPaisa);
             _paidCount = live.Count(p => !p.IsRefund);
-
-            await InvokeAsync(StateHasChanged);
 
             return new TableData<PaymentRow> { Items = result.Items, TotalItems = result.Total };
         }
@@ -241,7 +241,10 @@
         }
         finally
         {
+            // Renders the reset. Without this the filters keep the disabled state from the
+            // render above and stay dead until something else happens to redraw the page.
             _loading = false;
+            await InvokeAsync(StateHasChanged);
         }
     }
 

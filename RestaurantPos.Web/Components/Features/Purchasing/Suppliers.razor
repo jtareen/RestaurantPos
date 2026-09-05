@@ -1,6 +1,5 @@
 ﻿@page "/inventory/suppliers"
 @using RestaurantPos.Web.Components.Features.Purchasing.Shared
-
 @rendermode InteractiveServer
 @attribute [Authorize(Roles = "Owner")]
 @inject PurchasingQueryService Query
@@ -49,12 +48,13 @@
                   Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm"
                   OnRowClick="OpenDetail">
             <HeaderContent>
-                <MudTh>Supplier</MudTh>
+                <MudTh><MudTableSortLabel T="SupplierRow" SortBy="@(r => r.Name)">Supplier</MudTableSortLabel></MudTh>
                 <MudTh>Phone</MudTh>
-                <MudTh Class="text-right">Balance</MudTh>
-                <MudTh Class="text-right">Overdue</MudTh>
-                <MudTh>Last bought</MudTh>
-                <MudTh>Last paid</MudTh>
+                @* Descending by default — the largest debt is why the page was opened. *@
+                <MudTh Class="text-right"><MudTableSortLabel T="SupplierRow" SortBy="@(r => r.BalancePaisa)" InitialDirection="SortDirection.Descending">Balance</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="SupplierRow" SortBy="@(r => r.OverduePaisa)">Overdue</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel T="SupplierRow" SortBy="@(r => r.LastPurchaseDate)">Last bought</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel T="SupplierRow" SortBy="@(r => r.LastPaymentDate)">Last paid</MudTableSortLabel></MudTh>
                 <MudTh></MudTh>
             </HeaderContent>
 
@@ -125,7 +125,7 @@
                     SupplierId="@_editingId" OnSaved="ReloadAsync" />
 
 <SupplierPaymentDialog Visible="@_paymentOpen" VisibleChanged="OnPaymentVisibleChanged"
-                       SupplierId="@_paymentSupplierId" OnSaved="ReloadAsync" />
+               SupplierId="@_paymentSupplierId" OnSaved="ReloadAsync" />
 
 @code {
     private List<SupplierRow> _rows = [];
