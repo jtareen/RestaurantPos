@@ -87,124 +87,165 @@
             </MudAlert>
         }
 
-        <MudTable T="StockGridRow" Items="_rows" Loading="@_loading"
-                  Dense="true" Hover="true" Elevation="0"
-                  Breakpoint="Breakpoint.Sm"
-                  RowsPerPage="25">
-            <HeaderContent>
-                <MudTh>Item</MudTh>
+        @* Levels answers "how much is there". The other three answer "why" — and the ledger
+           is what makes every figure on the first tab explainable. *@
+        <div class="dlg-tabs stock-tabs">
+            <button type="button" class="dlg-tab @(_tab == StockTab.Levels ? "is-current" : null)"
+                    @onclick="() => _tab = StockTab.Levels">
+                Stock levels
+            </button>
+            <button type="button" class="dlg-tab @(_tab == StockTab.Movements ? "is-current" : null)"
+                    @onclick="() => _tab = StockTab.Movements">
+                Movements
+            </button>
+            <button type="button" class="dlg-tab @(_tab == StockTab.Transfers ? "is-current" : null)"
+                    @onclick="() => _tab = StockTab.Transfers">
+                Transfers
+            </button>
+            @* Hidden entirely when nothing tracks expiry. A tab that is always empty teaches
+               the Owner to ignore tabs. *@
+            @if (_anyTracksExpiry)
+            {
+                <button type="button" class="dlg-tab @(_tab == StockTab.Expiry ? "is-current" : null)"
+                        @onclick="() => _tab = StockTab.Expiry">
+                    Expiry
+                </button>
+            }
+        </div>
 
-                @* One column per active location, in the order the Owner arranged them. *@
-                @foreach (var location in _locations)
-                {
-                    <MudTh Class="text-right">@location.Name</MudTh>
-                }
+        @if (_tab == StockTab.Movements)
+        {
+            <MovementHistory />
+        }
+        else if (_tab == StockTab.Transfers)
+        {
+            <TransferHistory />
+        }
+        else if (_tab == StockTab.Expiry)
+        {
+            <ExpiryList @ref="_expiry" OnWriteOff="OpenWasteById" />
+        }
+        else
+        {
+            <MudTable T="StockGridRow" Items="_rows" Loading="@_loading"
+                      Dense="true" Hover="true" Elevation="0"
+                      Breakpoint="Breakpoint.Sm"
+                      RowsPerPage="25">
+                <HeaderContent>
+                    <MudTh><MudTableSortLabel T="StockGridRow" SortLabel="item" SortBy="@(r => r.Name)">Item</MudTableSortLabel></MudTh>
 
-                <MudTh Class="text-right">Total</MudTh>
-                <MudTh Class="text-right">Avg cost</MudTh>
-                <MudTh Class="text-right">Value</MudTh>
-                <MudTh></MudTh>
-            </HeaderContent>
+                    @* One column per active location, in the order the Owner arranged them. *@
+                    @foreach (var location in _locations)
+                    {
+                        <MudTh Class="text-right">@location.Name</MudTh>
+                    }
 
-            <RowTemplate>
-                <MudTd DataLabel="Item">
-                    <div class="stock-item">
-                        <span class="stock-name">@context.Name</span>
-                        <span class="stock-cat">@context.CategoryName</span>
-                    </div>
-                </MudTd>
+                    <MudTh Class="text-right"><MudTableSortLabel T="StockGridRow" SortBy="@(r => r.TotalBase)">Total</MudTableSortLabel></MudTh>
+                    <MudTh Class="text-right"><MudTableSortLabel T="StockGridRow" SortBy="@(r => r.AvgCostPerBasePaisa)">Avg cost</MudTableSortLabel></MudTh>
+                    <MudTh Class="text-right"><MudTableSortLabel T="StockGridRow" SortBy="@(r => r.ValuePaisa)">Value</MudTableSortLabel></MudTh>
+                    <MudTh></MudTh>
+                </HeaderContent>
 
-                @foreach (var location in _locations)
-                {
-                    var cell = context.Locations.FirstOrDefault(l => l.StorageLocationId == location.Id);
+                <RowTemplate>
+                    <MudTd DataLabel="Item">
+                        <div class="stock-item">
+                            <span class="stock-name">@context.Name</span>
+                            <span class="stock-cat">@context.CategoryName</span>
+                        </div>
+                    </MudTd>
 
-                    <MudTd DataLabel="@location.Name" Class="text-right">
-                        @if (cell is null)
-                        {
-                            <span class="stock-none">—</span>
-                        }
-                        else if (cell.IsShort)
-                        {
-                            @* Never a minus sign. A kitchen at -800 g has sold more than the
+                    @foreach (var location in _locations)
+                    {
+                        var cell = context.Locations.FirstOrDefault(l => l.StorageLocationId == location.Id);
+
+                        <MudTd DataLabel="@location.Name" Class="text-right">
+                            @if (cell is null)
+                            {
+                                <span class="stock-none">—</span>
+                            }
+                            else if (cell.IsShort)
+                            {
+                                @* Never a minus sign. A kitchen at -800 g has sold more than the
                                system saw arrive, which is a thing to count — not a data error,
                                which is what "-0.8" reads as in a column of quantities. *@
-                            <span class="state state-short" title="Sold more than the system saw arrive">
-                                @cell.Text
-                            </span>
-                        }
-                        else if (cell.IsEmpty)
-                        {
-                            <span class="stock-none">—</span>
-                        }
-                        else
-                        {
-                            <span class="num @(cell.IsLow ? "is-low" : null)"
-                                  title="@(cell.IsLow ? "Below this location's alert level" : null)">
-                                @cell.Text
-                            </span>
-                        }
+                                <span class="state state-short" title="Sold more than the system saw arrive">
+                                    @cell.Text
+                                </span>
+                            }
+                            else if (cell.IsEmpty)
+                            {
+                                <span class="stock-none">—</span>
+                            }
+                            else
+                            {
+                                <span class="num @(cell.IsLow ? "is-low" : null)"
+                                      title="@(cell.IsLow ? "Below this location's alert level" : null)">
+                                    @cell.Text
+                                </span>
+                            }
+                        </MudTd>
+                    }
+
+                    <MudTd DataLabel="Total" Class="text-right">
+                        <span class="num stock-total @(context.IsLowOverall ? "is-low" : null)">
+                            @context.TotalText
+                        </span>
                     </MudTd>
-                }
 
-                <MudTd DataLabel="Total" Class="text-right">
-                    <span class="num stock-total @(context.IsLowOverall ? "is-low" : null)">
-                        @context.TotalText
-                    </span>
-                </MudTd>
+                    <MudTd DataLabel="Avg cost" Class="text-right">
+                        <span class="num stock-muted">@context.AvgCostText</span>
+                    </MudTd>
 
-                <MudTd DataLabel="Avg cost" Class="text-right">
-                    <span class="num stock-muted">@context.AvgCostText</span>
-                </MudTd>
+                    <MudTd DataLabel="Value" Class="text-right">
+                        <span class="num">@context.ValueText</span>
+                    </MudTd>
 
-                <MudTd DataLabel="Value" Class="text-right">
-                    <span class="num">@context.ValueText</span>
-                </MudTd>
+                    <MudTd Class="text-right">
+                        <div class="btn-row btn-row-end">
+                            @if (context.HasExpiringBatch)
+                            {
+                                <MudIcon Icon="@Icons.Material.Outlined.Schedule" Size="Size.Small"
+                                         Color="Color.Warning" Title="Has a batch expiring soon" />
+                            }
 
-                <MudTd Class="text-right">
-                    <div class="btn-row btn-row-end">
-                        @if (context.HasExpiringBatch)
-                        {
-                            <MudIcon Icon="@Icons.Material.Outlined.Schedule" Size="Size.Small"
-                                     Color="Color.Warning" Title="Has a batch expiring soon" />
-                        }
+                            <MudIconButton Icon="@Icons.Material.Outlined.SwapHoriz"
+                                           Size="Size.Small" Disabled="@_busy" title="Move between locations"
+                                           OnClick="() => OpenTransfer(context)" />
 
-                        <MudIconButton Icon="@Icons.Material.Outlined.SwapHoriz"
-                                       Size="Size.Small" Disabled="@_busy" title="Move between locations"
-                                       OnClick="() => OpenTransfer(context)" />
+                            <MudMenu Icon="@Icons.Material.Outlined.MoreVert" Size="Size.Small"
+                                     Disabled="@_busy" Dense="true" PopoverClass="app-popover">
+                                <MudMenuItem OnClick="() => OpenEdit(context)">Edit item</MudMenuItem>
+                                <MudMenuItem OnClick="() => OpenTransfer(context)">Transfer</MudMenuItem>
+                                <MudMenuItem OnClick="() => OpenWaste(context)">Write off</MudMenuItem>
+                                <MudMenuItem OnClick="() => RequestDeactivate(context)">Hide item</MudMenuItem>
+                            </MudMenu>
+                        </div>
+                    </MudTd>
+                </RowTemplate>
 
-                        <MudMenu Icon="@Icons.Material.Outlined.MoreVert" Size="Size.Small"
-                                 Disabled="@_busy" Dense="true" PopoverClass="app-popover">
-                            <MudMenuItem OnClick="() => OpenEdit(context)">Edit item</MudMenuItem>
-                            <MudMenuItem OnClick="() => OpenTransfer(context)">Transfer</MudMenuItem>
-                            <MudMenuItem OnClick="() => OpenWaste(context)">Write off</MudMenuItem>
-                            <MudMenuItem OnClick="() => RequestDeactivate(context)">Hide item</MudMenuItem>
-                        </MudMenu>
+                <NoRecordsContent>
+                    @if (HasFilters)
+                    {
+                        <text>Nothing matches those filters.</text>
+                    }
+                    else
+                    {
+                        <EmptyState Icon="@Icons.Material.Outlined.Inventory2"
+                                    Title="No ingredients yet"
+                                    Description="Add what you buy regularly — flour, oil, chicken — then record your opening stock." />
+                    }
+                </NoRecordsContent>
+
+                <LoadingContent><text>Loading stock</text></LoadingContent>
+
+                <PagerContent>
+                    <div class="panel-footer">
+                        <MudTablePager PageSizeOptions="new[] { 25, 50, 100 }"
+                                       InfoFormat="{first_item}-{last_item} of {all_items}" />
                     </div>
-                </MudTd>
-            </RowTemplate>
-
-            <NoRecordsContent>
-                @if (HasFilters)
-                {
-                    <text>Nothing matches those filters.</text>
-                }
-                else
-                {
-                    <EmptyState Icon="@Icons.Material.Outlined.Inventory2"
-                                Title="No ingredients yet"
-                                Description="Add what you buy regularly — flour, oil, chicken — then record your opening stock." />
-                }
-            </NoRecordsContent>
-
-            <LoadingContent><text>Loading stock</text></LoadingContent>
-
-            <PagerContent>
-                <div class="panel-footer">
-                    <MudTablePager PageSizeOptions="new[] { 25, 50, 100 }"
-                                   InfoFormat="{first_item}-{last_item} of {all_items}" />
-                </div>
-            </PagerContent>
-        </MudTable>
+                </PagerContent>
+            </MudTable>
+        }
     </ChildContent>
 </TablePanel>
 
@@ -242,10 +283,10 @@
                         OnChanged="ReloadAllAsync" />
 
 <TransferDialog Visible="@_transferOpen" VisibleChanged="OnTransferVisibleChanged"
-                ItemId="@_opItemId" OnSaved="ReloadAsync" />
+                ItemId="@_opItemId" OnSaved="AfterStockChangeAsync" />
 
 <WastageDialog Visible="@_wasteOpen" VisibleChanged="OnWasteVisibleChanged"
-               ItemId="@_opItemId" OnSaved="ReloadAsync" />
+               ItemId="@_opItemId" OnSaved="AfterStockChangeAsync" />
 
 <StockCountDialog Visible="@_countOpen" VisibleChanged="OnCountVisibleChanged"
                   OnSaved="ReloadAsync" />
@@ -277,6 +318,12 @@
     ];
 
     // ---- dialogs ----
+    private enum StockTab { Levels, Movements, Transfers, Expiry }
+
+    private StockTab _tab = StockTab.Levels;
+    private ExpiryList? _expiry;
+    private bool _anyTracksExpiry;
+
     private bool _formOpen, _deactivateOpen, _categoriesOpen, _locationsOpen;
     private bool _transferOpen, _wasteOpen, _countOpen;
     private int? _editingId;
@@ -334,6 +381,17 @@
         await ReloadAsync();
     }
 
+    /// <summary>
+    /// The expiry tab holds its own batch list, so a write-off has to refresh both it and the
+    /// grid — otherwise the row the Owner just cleared is still sitting there.
+    /// </summary>
+    private async Task AfterStockChangeAsync()
+    {
+        await ReloadAsync();
+
+        if (_expiry is not null) await _expiry.ReloadAsync();
+    }
+
     private async Task ReloadAsync()
     {
         _loading = true;
@@ -343,6 +401,10 @@
         {
             _rows = await Query.StockGridAsync(CurrentFilter());
             _summary = await Query.SummaryAsync();
+
+            // Decides whether the Expiry tab exists at all. Read from the unfiltered set, so
+            // searching for flour cannot make the tab disappear.
+            _anyTracksExpiry = _anyTracksExpiry || _rows.Any(r => r.TracksExpiry);
 
             // A location filter narrows the columns too — showing five empty headers when the
             // Owner asked about the cold room is noise.
@@ -439,9 +501,11 @@
         _transferOpen = true;
     }
 
-    private void OpenWaste(StockGridRow row)
+    private void OpenWaste(StockGridRow row) => OpenWasteById(row.ItemId);
+
+    private void OpenWasteById(int itemId)
     {
-        _opItemId = row.ItemId;
+        _opItemId = itemId;
         _wasteOpen = true;
     }
 

@@ -1,0 +1,164 @@
+﻿@* Lots with stock left in them, nearest expiry first — the same order FEFO consumes them in,
+   so the top of this list is literally what the kitchen will use next.
+   
+   Nothing here blocks anything. Expiry is not enforced: the software is not standing in the
+   kitchen and does not get to overrule the person who is. It only makes sure he knows. *@
+
+@using RestaurantPos.Web.Services.Inventory
+@inject InventoryQueryService Query
+@inject ILogger<ExpiryList> Logger
+
+<div class="ex-toolbar">
+    <FilterSelect Label="Show" Options="ViewOptions"
+                  Value="@_viewId" ValueChanged="OnViewChangedAsync" Disabled="@_loading" />
+
+    @if (_expiredValue > 0)
+    {
+        <span class="ex-summary">
+            <span class="is-late">@Money.Format(_expiredValue)</span> already expired
+        </span>
+    }
+</div>
+
+<MudTable T="BatchRow" Items="_visible" Loading="@_loading"
+          Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm"
+          GroupBy="_grouping">
+    <HeaderContent>
+        <MudTh><MudTableSortLabel T="BatchRow" SortBy="@(b => b.ItemName)">Item</MudTableSortLabel></MudTh>
+        <MudTh>Batch</MudTh>
+        <MudTh><MudTableSortLabel T="BatchRow" SortBy="@(b => b.LocationName)">Where</MudTableSortLabel></MudTh>
+        <MudTh><MudTableSortLabel T="BatchRow" SortBy="@(b => b.ExpiryDate)">Expires</MudTableSortLabel></MudTh>
+        <MudTh Class="text-right"><MudTableSortLabel T="BatchRow" SortBy="@(b => b.RemainingBase)">Left</MudTableSortLabel></MudTh>
+        <MudTh Class="text-right"><MudTableSortLabel T="BatchRow" SortBy="@(b => b.ValuePaisa)">Value</MudTableSortLabel></MudTh>
+        <MudTh></MudTh>
+    </HeaderContent>
+
+    <GroupHeaderTemplate>
+        <MudTh Class="ex-group" colspan="7">@context.Key</MudTh>
+    </GroupHeaderTemplate>
+
+    <RowTemplate>
+        <MudTd DataLabel="Item">@context.ItemName</MudTd>
+        <MudTd DataLabel="Batch"><span class="ex-muted">@(context.BatchCode ?? "—")</span></MudTd>
+        <MudTd DataLabel="Where">@context.LocationName</MudTd>
+
+        <MudTd DataLabel="Expires">
+            <div class="ex-when">
+                <span>@(context.ExpiryDate?.ToString("dd MMM yyyy") ?? "No expiry")</span>
+                <span class="ex-days @(context.Status == ExpiryStatus.Expired ? "is-late" : null)">
+                    @DaysText(context)
+                </span>
+            </div>
+        </MudTd>
+
+        <MudTd DataLabel="Left" Class="text-right">
+            <span class="num">@context.RemainingText</span>
+        </MudTd>
+
+        <MudTd DataLabel="Value" Class="text-right">
+            <span class="num">@context.ValueText</span>
+        </MudTd>
+
+        <MudTd Class="text-right">
+            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Warning"
+                       OnClick="() => OnWriteOff.InvokeAsync(context.ItemId)">Write off</MudButton>
+        </MudTd>
+    </RowTemplate>
+
+    <NoRecordsContent>
+        <EmptyState Icon="@Icons.Material.Outlined.EventAvailable"
+                    Title="Nothing near expiry"
+                    Description="Batches appear here once an item is set to track expiry dates." />
+    </NoRecordsContent>
+
+    <LoadingContent><text>Loading batches</text></LoadingContent>
+</MudTable>
+
+@code {
+    /// <summary>Raised with the item id so the page can open its write-off dialog.</summary>
+    [Parameter] public EventCallback<int> OnWriteOff { get; set; }
+
+    private List<BatchRow> _all = [];
+    private List<BatchRow> _visible = [];
+    private bool _loading = true;
+
+    private string _viewId = "";
+    private int _expiredValue;
+
+    private readonly DateOnly _today = DateOnly.FromDateTime(DateTime.Now);
+
+    private static readonly FilterChoice[] ViewOptions =
+    [
+        new("attention", "Expired or expiring"),
+        new("expired", "Expired only")
+    ];
+
+    // Three buckets rather than a status column: the Owner is triaging, and what he needs is
+    // the pile to deal with today separated from the pile to deal with later.
+    private readonly TableGroupDefinition<BatchRow> _grouping = new()
+    {
+        Selector = b => b.Status switch
+        {
+            ExpiryStatus.Expired => "Expired",
+            ExpiryStatus.ExpiringSoon => "Expiring soon",
+            ExpiryStatus.NoExpiry => "No expiry date",
+            _ => "Later"
+        }
+    };
+
+    protected override async Task OnInitializedAsync() => await ReloadAsync();
+
+    public async Task ReloadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            _all = await Query.BatchesAsync();
+            _expiredValue = _all.Where(b => b.Status == ExpiryStatus.Expired).Sum(b => b.ValuePaisa);
+
+            ApplyView();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load batches");
+            _all = [];
+            _visible = [];
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ApplyView() =>
+        _visible = _viewId switch
+        {
+            "attention" => _all.Where(b => b.Status is ExpiryStatus.Expired or ExpiryStatus.ExpiringSoon).ToList(),
+            "expired" => _all.Where(b => b.Status == ExpiryStatus.Expired).ToList(),
+            _ => _all
+        };
+
+    private Task OnViewChangedAsync(string id)
+    {
+        _viewId = id;
+        ApplyView();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>"Expired 3 days ago" / "2 days left" — the figure he acts on, not the date.</summary>
+    private string DaysText(BatchRow batch)
+    {
+        var days = batch.DaysLeft(_today);
+
+        return days switch
+        {
+            null => "",
+            < 0 => $"{-days.Value} day{(days.Value == -1 ? "" : "s")} ago",
+            0 => "today",
+            _ => $"{days.Value} day{(days.Value == 1 ? "" : "s")} left"
+        };
+    }
+}

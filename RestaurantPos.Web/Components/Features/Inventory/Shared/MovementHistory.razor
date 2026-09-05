@@ -1,0 +1,220 @@
+﻿@* The stock ledger.
+   
+   Read-only without exception: no edit, no delete, no void. Undoing something wrote a new row,
+   and that row is here too, pointing back at what it undid. This is the screen that makes every
+   other number in the module explainable — when the Owner asks why the flour says 48 kg, the
+   answer is on this page and nowhere else. *@
+
+@inject InventoryQueryService Query
+@inject ILogger<MovementHistory> Logger
+
+<div class="mv-toolbar">
+    <FilterSelect Label="Item" Options="_itemOptions"
+                  Value="@_itemId" ValueChanged="OnItemChangedAsync" Disabled="@_loading" />
+
+    <FilterSelect Label="Location" Options="_locationOptions"
+                  Value="@_locationId" ValueChanged="OnLocationChangedAsync" Disabled="@_loading" />
+
+    <FilterSelect Label="Type" Options="TypeOptions"
+                  Value="@_typeId" ValueChanged="OnTypeChangedAsync" Disabled="@_loading" />
+
+    <DateRangeFilter Value="@_dates" ValueChanged="OnDatesChangedAsync" Disabled="@_loading" />
+</div>
+
+<MudTable T="MovementRow" @ref="_table" ServerData="LoadAsync"
+          Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
+    <HeaderContent>
+        <MudTh><MudTableSortLabel T="MovementRow" SortLabel="when" InitialDirection="SortDirection.Descending">When</MudTableSortLabel></MudTh>
+        <MudTh><MudTableSortLabel T="MovementRow" SortLabel="item">Item</MudTableSortLabel></MudTh>
+        <MudTh><MudTableSortLabel T="MovementRow" SortLabel="type">What</MudTableSortLabel></MudTh>
+        <MudTh><MudTableSortLabel T="MovementRow" SortLabel="location">Where</MudTableSortLabel></MudTh>
+        <MudTh Class="text-right"><MudTableSortLabel T="MovementRow" SortLabel="change">Change</MudTableSortLabel></MudTh>
+        @* Not sortable on purpose: a running balance only means anything in the order the
+           movements happened. Sorted any other way it is a column that no longer adds up. *@
+        <MudTh Class="text-right">Balance after</MudTh>
+        <MudTh>By</MudTh>
+    </HeaderContent>
+
+    <RowTemplate>
+        <MudTd DataLabel="When">
+            <div class="mv-when">
+                <span>@context.CreatedAtUtc.ToLocalTime().ToString("dd MMM yyyy")</span>
+                <span class="mv-time">@context.CreatedAtUtc.ToLocalTime().ToString("HH:mm")</span>
+            </div>
+        </MudTd>
+
+        <MudTd DataLabel="Item">@context.ItemName</MudTd>
+
+        <MudTd DataLabel="What">
+            <div class="mv-what @(context.IsReversal ? "is-reversal" : null)">
+                <span class="state @TypeClass(context.MovementType)">@context.TypeLabel</span>
+
+                @if (context.Reference is not null)
+                {
+                    <span class="mv-ref">@context.Reference</span>
+                }
+
+                @if (context.ReasonLabel is not null)
+                {
+                    <span class="mv-ref">@context.ReasonLabel</span>
+                }
+
+                @* A reversal is an ordinary row that happens to point backwards. Saying which
+                   row it undid is what turns "the number changed twice" into a story. *@
+                @if (context.IsReversal)
+                {
+                    <span class="mv-ref">reverses #@context.ReversesMovementId</span>
+                }
+
+                @if (context.Notes is not null && context.Notes != context.Reference)
+                {
+                    <span class="mv-ref">@context.Notes</span>
+                }
+            </div>
+        </MudTd>
+
+        <MudTd DataLabel="Where">@context.LocationName</MudTd>
+
+        <MudTd DataLabel="Change" Class="text-right">
+            <span class="num @(context.IsIn ? "is-in" : "is-out")">@context.QuantityText</span>
+        </MudTd>
+
+        @* The running balance is why this table is worth keeping. Any figure on any other screen
+           can be traced to the row that last set it. *@
+        <MudTd DataLabel="Balance after" Class="text-right">
+            <span class="num mv-balance">@context.BalanceText</span>
+        </MudTd>
+
+        <MudTd DataLabel="By"><span class="mv-ref">@context.ByUserName</span></MudTd>
+    </RowTemplate>
+
+    <NoRecordsContent>
+        @if (HasFilters)
+        {
+            <text>Nothing matches those filters.</text>
+        }
+        else
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.Timeline"
+                        Title="No stock has moved yet"
+                        Description="Every purchase, transfer, sale and correction lands here." />
+        }
+    </NoRecordsContent>
+
+    <LoadingContent><text>Loading movements</text></LoadingContent>
+
+    <PagerContent>
+        <div class="panel-footer">
+            <MudTablePager PageSizeOptions="new[] { 25, 50, 100 }"
+                           InfoFormat="{first_item}-{last_item} of {all_items}" />
+        </div>
+    </PagerContent>
+</MudTable>
+
+@code {
+    /// <summary>Set when the history is opened for one item, which locks the item filter.</summary>
+    [Parameter] public int? ItemId { get; set; }
+
+    private MudTable<MovementRow>? _table;
+
+    private string _itemId = "", _locationId = "", _typeId = "";
+    private DatePeriod _dates;
+    private bool _loading;
+
+    private IReadOnlyList<FilterChoice> _itemOptions = [];
+    private IReadOnlyList<FilterChoice> _locationOptions = [];
+
+    private static readonly FilterChoice[] TypeOptions =
+    [
+        new(nameof(MovementType.Purchase), "Purchases"),
+        new(nameof(MovementType.Sale), "Sales"),
+        new(nameof(MovementType.TransferIn), "Transfers in"),
+        new(nameof(MovementType.TransferOut), "Transfers out"),
+        new(nameof(MovementType.Wastage), "Wastage"),
+        new(nameof(MovementType.Adjustment), "Count corrections"),
+        new(nameof(MovementType.PurchaseReturn), "Returns"),
+        new(nameof(MovementType.Opening), "Opening stock")
+    ];
+
+    private bool HasFilters =>
+        _itemId.Length > 0 || _locationId.Length > 0 || _typeId.Length > 0 || _dates.HasValue;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (ItemId is int id) _itemId = id.ToString();
+
+        try
+        {
+            var items = await Query.StockGridAsync(new StockGridFilter());
+            var locations = await Query.LocationsAsync();
+
+            _itemOptions = items.Select(i => new FilterChoice(i.ItemId.ToString(), i.Name)).ToList();
+            _locationOptions = locations.Select(l => new FilterChoice(l.Id.ToString(), l.Name)).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load movement filters");
+        }
+    }
+
+    private async Task<TableData<MovementRow>> LoadAsync(TableState state, CancellationToken ct)
+    {
+        _loading = true;
+
+        try
+        {
+            var filter = new MovementFilter(
+                _itemId.Length == 0 ? null : int.Parse(_itemId),
+                _locationId.Length == 0 ? null : int.Parse(_locationId),
+                _typeId.Length == 0 ? null : Enum.Parse<MovementType>(_typeId),
+                _dates.From,
+                _dates.To);
+
+            var result = await Query.MovementsAsync(
+                filter, state.Page + 1, state.PageSize,
+                state.SortLabel, state.SortDirection == SortDirection.Descending, ct);
+
+            return new TableData<MovementRow> { Items = result.Items, TotalItems = result.Total };
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load movements");
+            return new TableData<MovementRow> { Items = [], TotalItems = 0 };
+        }
+        finally
+        {
+            // Renders the reset. Without this the filters keep the disabled state from the
+            // render above and stay dead until something else happens to redraw the page.
+            _loading = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task OnItemChangedAsync(string id) { _itemId = id; await ReloadAsync(); }
+    private async Task OnLocationChangedAsync(string id) { _locationId = id; await ReloadAsync(); }
+    private async Task OnTypeChangedAsync(string id) { _typeId = id; await ReloadAsync(); }
+    private async Task OnDatesChangedAsync(DatePeriod range) { _dates = range; await ReloadAsync(); }
+
+    private async Task ReloadAsync()
+    {
+        if (_table is not null) await _table.ReloadServerData();
+    }
+
+    /// <summary>
+    /// Money in green, money out amber, corrections neutral. Sales are the one outgoing type
+    /// that is not a problem, so they stay neutral too — a red pill on every sale would make an
+    /// ordinary evening look like a disaster.
+    /// </summary>
+    private static string TypeClass(MovementType type) => type switch
+    {
+        MovementType.Purchase or MovementType.Opening or MovementType.TransferIn => "state-completed",
+        MovementType.Wastage => "state-cancelled",
+        MovementType.PurchaseReturn => "state-served",
+        MovementType.Adjustment => "state-draft",
+        _ => "state-inactive"
+    };
+}
