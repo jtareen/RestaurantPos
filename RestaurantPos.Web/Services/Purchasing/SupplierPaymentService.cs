@@ -169,6 +169,79 @@ public sealed class SupplierPaymentService(
         return suggestions;
     }
 
+    /// <summary>
+    /// Points money already paid at a bill that has just been recorded.
+    ///
+    /// The case: the Owner is Rs 8,000 in advance with a supplier and buys Rs 5,000 of goods.
+    /// The ledger already handles it — a balance is a SUM over every entry, so the advance
+    /// correctly falls to Rs 3,000 the moment the purchase is written. What is missing is the
+    /// linkage: nothing points that earlier payment at this bill, so the bill reads unpaid
+    /// forever even though it has been covered.
+    ///
+    /// So this writes allocation rows and nothing else. No payment, no ledger entry, no money
+    /// invented — allocations are linkage, and the cash went across before this bill existed.
+    /// A Rs 10,000 purchase against Rs 8,000 of credit allocates 8,000 and leaves 2,000 owing,
+    /// which is what both the bill and the balance already say.
+    ///
+    /// Runs inside the caller's transaction.
+    /// </summary>
+    /// <returns>How much was applied. Zero when there is no unapplied money.</returns>
+    public static async Task<int> ApplyAvailableCreditAsync(
+        AppDbContext db, int purchaseId, CancellationToken ct = default)
+    {
+        var purchase = await db.Set<Purchase>().AsNoTracking()
+            .Where(p => p.Id == purchaseId)
+            .Select(p => new { p.SupplierId, p.IsVoided })
+            .FirstOrDefaultAsync(ct);
+
+        if (purchase is null || purchase.IsVoided) return 0;
+
+        var outstanding = await PurchaseBalances.OutstandingAsync(db, purchaseId, ct);
+        if (outstanding <= 0) return 0;
+
+        // Oldest first, the same order a new payment settles in.
+        var payments = await db.Set<SupplierPayment>().AsNoTracking()
+            .Where(p => p.SupplierId == purchase.SupplierId
+                        && !p.IsVoided
+                        && p.Direction == PaymentDirection.Paid)
+            .OrderBy(p => p.PaymentDate)
+            .ThenBy(p => p.Id)
+            .Select(p => new
+            {
+                p.Id,
+                p.AmountPaisa,
+                Allocated = p.Allocations.Sum(a => (int?)a.AmountPaisa) ?? 0
+            })
+            .ToListAsync(ct);
+
+        var remaining = outstanding;
+        var applied = 0;
+
+        foreach (var payment in payments)
+        {
+            if (remaining <= 0) break;
+
+            var spare = payment.AmountPaisa - payment.Allocated;
+            if (spare <= 0) continue;
+
+            var take = Math.Min(spare, remaining);
+
+            db.Set<PaymentAllocation>().Add(new PaymentAllocation
+            {
+                SupplierPaymentId = payment.Id,
+                PurchaseId = purchaseId,
+                AmountPaisa = take
+            });
+
+            remaining -= take;
+            applied += take;
+        }
+
+        if (applied > 0) await db.SaveChangesAsync(ct);
+
+        return applied;
+    }
+
     // ---- voiding ----
 
     /// <summary>

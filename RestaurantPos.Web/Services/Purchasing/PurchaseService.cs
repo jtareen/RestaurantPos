@@ -268,6 +268,21 @@ public sealed class PurchaseService(
 
         if (!written.Succeeded) return (written, 0);
 
+        // Settle from any unapplied payment before anything else. Skipped when the Owner is
+        // paying outright — he is handing over cash for the whole bill, and mixing the two
+        // would leave a payment half-spent for no reason he asked for.
+        if (draft.PayNowMethod is null && purchase.TotalPaisa > 0)
+        {
+            var applied = await SupplierPaymentService.ApplyAvailableCreditAsync(db, purchase.Id, ct);
+
+            if (applied > 0)
+            {
+                logger.LogInformation(
+                    "{PurchaseNo}: settled {Applied} from money already paid to supplier {SupplierId}",
+                    purchase.PurchaseNo, applied, purchase.SupplierId);
+            }
+        }
+
         if (draft.PayNowMethod is PaymentMethod method && purchase.TotalPaisa > 0)
         {
             var (paid, _) = await payments.RecordAsync(db, new PaymentDraft(
