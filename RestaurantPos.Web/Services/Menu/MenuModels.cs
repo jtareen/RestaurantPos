@@ -49,7 +49,30 @@ public sealed record VariantRow(
     bool IsDefault,
     bool IsAvailable,
     int SortOrder,
-    int DealCount);
+    int DealCount,
+    int RecipeLineCount = 0,
+    decimal FoodCostPaisa = 0m)
+{
+    public bool HasRecipe => RecipeLineCount > 0;
+
+    /// <summary>
+    /// Computed from what the ingredients currently average, never stored. A typed-in figure
+    /// goes stale the week after someone enters it; this one moves with the purchase prices it
+    /// came from.
+    /// </summary>
+    public int FoodCostRounded => (int)Math.Round(FoodCostPaisa, 0, MidpointRounding.AwayFromZero);
+
+    public string FoodCostText => Money.Format(FoodCostRounded);
+
+    /// <summary>
+    /// What is left of the price after the ingredients. The number that decides whether a dish
+    /// is worth cooking, and the reason the recipe is worth entering at all.
+    /// </summary>
+    public int? MarginPercent =>
+        PricePaisa <= 0 || !HasRecipe
+            ? null
+            : (int)Math.Round((PricePaisa - FoodCostPaisa) * 100m / PricePaisa);
+}
 
 public sealed record DealRow(
     int Id,
@@ -102,6 +125,55 @@ public sealed class DealComponentDraft
     public int Quantity { get; set; } = 1;
 
     public int LineTotalPaisa => Quantity * UnitPricePaisa;
+}
+
+// ---- recipes ----
+
+/// <summary>One choosable line in the ingredient picker.</summary>
+public sealed record IngredientOption(
+    int InventoryItemId,
+    string Name,
+    string CategoryName,
+    string BaseUnit,
+    decimal AvgCostPerBasePaisa)
+{
+    /// <summary>"Rs 3/g" — what one base unit costs, so the picker shows its own arithmetic.</summary>
+    public string CostText =>
+        $"{Money.Format((int)Math.Round(AvgCostPerBasePaisa, 0, MidpointRounding.AwayFromZero))}/{BaseUnit}";
+}
+
+/// <summary>One ingredient line of a saved recipe.</summary>
+public sealed record RecipeLineRow(
+    int Id,
+    int InventoryItemId,
+    string Name,
+    string BaseUnit,
+    decimal QuantityBase,
+    decimal AvgCostPerBasePaisa)
+{
+    public decimal LineCostPaisa => QuantityBase * AvgCostPerBasePaisa;
+
+    public string QuantityText => $"{QuantityBase:0.###} {BaseUnit}";
+}
+
+/// <summary>
+/// An ingredient line being edited. Mutable and page-owned, exactly like DealComponentDraft:
+/// the whole recipe is assembled locally and written in one go, so a half-built one never
+/// reaches the database.
+/// </summary>
+public sealed class RecipeLineDraft
+{
+    public required int InventoryItemId { get; init; }
+    public required string Name { get; init; }
+    public required string BaseUnit { get; init; }
+
+    /// <summary>Carried for the live cost line. The service reads the real one on save.</summary>
+    public required decimal AvgCostPerBasePaisa { get; init; }
+
+    /// <summary>In the ingredient's base unit — grams, millilitres, pieces.</summary>
+    public decimal QuantityBase { get; set; }
+
+    public decimal LineCostPaisa => QuantityBase * AvgCostPerBasePaisa;
 }
 
 /// <summary>What a variant needs to exist. Used when creating an item and its first size together.</summary>

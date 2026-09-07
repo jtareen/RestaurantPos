@@ -1,0 +1,211 @@
+﻿@* Builds one size's recipe. Used twice: inside the add-item dialog, where it collects the first
+   size's recipe, and inside the recipe dialog on the sizes pane.
+
+   Same shape as DealComponentEditor, deliberately — picking from the searchable list adds a row,
+   and everything stays local until the parent saves. Quantities are decimals rather than a
+   stepper: a recipe calls for 250 g or 1.5 pcs, and a plus/minus button is the wrong instrument
+   for that.
+
+   The list is treated as read-only input and every change emits a new list, for the same reason
+   the deal editor does: the parent may still be holding the old one when a render lands. *@
+
+<div class="recipe">
+
+    @if (Lines.Count == 0)
+    {
+        <p class="recipe-empty">
+            No ingredients yet. Add them and this size will deduct stock automatically when it
+            sells.
+        </p>
+    }
+    else
+    {
+        <ul class="recipe-list">
+            @foreach (var line in Lines)
+            {
+                <li class="recipe-row" @key="line.InventoryItemId">
+                    <span class="recipe-text">
+                        <span class="recipe-name">@line.Name</span>
+                        <span class="recipe-sub">@CostPerUnit(line)</span>
+                    </span>
+
+                    <span class="recipe-qty">
+                        <input class="input recipe-input" inputmode="decimal" maxlength="10"
+                               disabled="@Disabled"
+                               value="@Format(line.QuantityBase)"
+                               @onchange="e => SetQuantityAsync(line.InventoryItemId, e)" />
+                        <span class="recipe-unit">@line.BaseUnit</span>
+                    </span>
+
+                    <span class="recipe-total">@Money.Format(Round(line.LineCostPaisa))</span>
+
+                    <MudIconButton Icon="@Icons.Material.Outlined.Close"
+                                   Size="Size.Small" Color="Color.Default"
+                                   Disabled="@Disabled"
+                                   title="Remove"
+                                   OnClick="@(() => RemoveAsync(line.InventoryItemId))" />
+                </li>
+            }
+        </ul>
+
+        @* Computed from what the ingredients currently average, never typed. It moves on its own
+           as purchase prices move, which is the whole reason to record a recipe. *@
+        <div class="recipe-sum">
+            <span>Food cost</span>
+            <span class="recipe-sum-value">@Money.Format(FoodCostPaisa)</span>
+        </div>
+
+        @if (PricePaisa > 0)
+        {
+            <div class="recipe-margin @(MarginPercent < 0 ? "is-loss" : null)">
+                @if (MarginPercent < 0)
+                {
+                    <text>Costs more than it sells for.</text>
+                }
+                else
+                {
+                    <text>@MarginPercent% margin at @Money.Format(PricePaisa).</text>
+                }
+            </div>
+        }
+    }
+
+    <div class="recipe-add">
+        @* Picking adds, so there is no second click and no half-chosen state. ClearOnSelect
+           empties the box afterwards, which also means the same ingredient can be picked twice
+           to raise its quantity. *@
+        <SearchSelect TValue="int"
+                      Options="_pickerOptions"
+                      ValueChanged="OnPickedAsync"
+                      ClearOnSelect="true"
+                      Disabled="@Disabled"
+                      Placeholder="Search for an ingredient to add…"
+                      NoResultsText="No ingredient matches that" />
+    </div>
+
+    @if (_duplicateName is not null)
+    {
+        <p class="recipe-note">@_duplicateName is already in this recipe — change its quantity above.</p>
+    }
+
+    @if (Options.Count == 0)
+    {
+        <p class="recipe-note">
+            No ingredients set up yet. Add them under Inventory → Stock first.
+        </p>
+    }
+</div>
+
+@code {
+    /// <summary>Every active ingredient, already loaded by the page.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<IngredientOption> Options { get; set; } = [];
+
+    /// <summary>Read-only here. Changes go back through <see cref="LinesChanged"/>.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<RecipeLineDraft> Lines { get; set; } = [];
+
+    [Parameter] public EventCallback<List<RecipeLineDraft>> LinesChanged { get; set; }
+
+    /// <summary>The size's selling price, for the margin line. Zero hides it.</summary>
+    [Parameter] public int PricePaisa { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    private string? _duplicateName;
+
+    private IReadOnlyList<SearchSelectOption<int>> _pickerOptions = [];
+
+    private int FoodCostPaisa => Round(Lines.Sum(l => l.LineCostPaisa));
+
+    private int MarginPercent =>
+        PricePaisa <= 0 ? 0 : (int)Math.Round((PricePaisa - FoodCostPaisa) * 100m / PricePaisa);
+
+    protected override void OnParametersSet() =>
+        _pickerOptions = Options
+            .Select(o => new SearchSelectOption<int>(
+                o.InventoryItemId,
+                o.Name,
+                // Category and unit cost both go in the detail line, so typing either narrows
+                // the list — and the cost is usually why one ingredient is chosen over another.
+                $"{o.CategoryName} — {o.CostText}"))
+            .ToList();
+
+    private async Task OnPickedAsync(int inventoryItemId)
+    {
+        if (inventoryItemId == 0) return;
+
+        var option = Options.FirstOrDefault(o => o.InventoryItemId == inventoryItemId);
+        if (option is null) return;
+
+        var next = Clone();
+
+        // An ingredient appears once; a repeat is a bigger quantity. Rather than silently
+        // bumping it — a recipe quantity is a measured thing, not a count — say so and let the
+        // number be corrected in place.
+        if (next.Any(l => l.InventoryItemId == inventoryItemId))
+        {
+            _duplicateName = option.Name;
+            return;
+        }
+
+        next.Add(new RecipeLineDraft
+        {
+            InventoryItemId = option.InventoryItemId,
+            Name = option.Name,
+            BaseUnit = option.BaseUnit,
+            AvgCostPerBasePaisa = option.AvgCostPerBasePaisa,
+            QuantityBase = 0m
+        });
+
+        _duplicateName = null;
+
+        await LinesChanged.InvokeAsync(next);
+    }
+
+    private async Task SetQuantityAsync(int inventoryItemId, ChangeEventArgs e)
+    {
+        var next = Clone();
+        var target = next.FirstOrDefault(l => l.InventoryItemId == inventoryItemId);
+
+        if (target is null) return;
+
+        // Anything unparseable reads as zero, which the service drops on save. Typing over a
+        // quantity should never leave the previous number behind.
+        target.QuantityBase = decimal.TryParse(e.Value?.ToString(), out var quantity) && quantity > 0
+            ? decimal.Round(quantity, 3)
+            : 0m;
+
+        await LinesChanged.InvokeAsync(next);
+    }
+
+    private async Task RemoveAsync(int inventoryItemId)
+    {
+        var next = Clone();
+
+        next.RemoveAll(l => l.InventoryItemId == inventoryItemId);
+        _duplicateName = null;
+
+        await LinesChanged.InvokeAsync(next);
+    }
+
+    private static string CostPerUnit(RecipeLineDraft line) =>
+        $"{Money.Format((int)Math.Round(line.AvgCostPerBasePaisa, 0, MidpointRounding.AwayFromZero))}/{line.BaseUnit}";
+
+    private static string Format(decimal value) => value == 0 ? "" : value.ToString("0.###");
+
+    private static int Round(decimal paisa) =>
+        (int)Math.Round(paisa, 0, MidpointRounding.AwayFromZero);
+
+    // Fresh drafts, not the same objects in a new list: the parent may still be holding the old
+    // ones while this render completes.
+    private List<RecipeLineDraft> Clone() =>
+        Lines
+            .Select(l => new RecipeLineDraft
+            {
+                InventoryItemId = l.InventoryItemId,
+                Name = l.Name,
+                BaseUnit = l.BaseUnit,
+                AvgCostPerBasePaisa = l.AvgCostPerBasePaisa,
+                QuantityBase = l.QuantityBase
+            })
+            .ToList();
+}

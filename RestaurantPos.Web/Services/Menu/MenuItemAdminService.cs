@@ -38,6 +38,7 @@ public sealed class MenuItemAdminService(
         string? nameUr,
         VariantDraft firstVariant,
         string? imagePath = null,
+        IReadOnlyList<RecipeLineDraft>? recipe = null,
         CancellationToken ct = default)
     {
         var name = (nameEng ?? "").Trim();
@@ -75,6 +76,11 @@ public sealed class MenuItemAdminService(
             return DuplicateName(name);
         }
 
+        // Shared with RecipeAdminService so the rules are stated once: positive quantities
+        // only, one line per ingredient, and every ingredient still active.
+        var prepared = await RecipeAdminService.PrepareAsync(db, recipe ?? [], ct);
+        if (!prepared.Result.Succeeded) return prepared.Result;
+
         var now = DateTime.UtcNow;
 
         db.Add(new MenuItem
@@ -98,7 +104,16 @@ public sealed class MenuItemAdminService(
                     IsDefault = true,
                     IsAvailable = true,
                     SortOrder = 0,
-                    CreatedAtUtc = now
+                    CreatedAtUtc = now,
+                    // Recipes belong to the size, not the dish. On create there is only one
+                    // size, so this is unambiguous; afterwards each size owns its own.
+                    RecipeLines = prepared.Lines
+                        .Select(l => new RecipeLine
+                        {
+                            InventoryItemId = l.InventoryItemId,
+                            QuantityBase = l.QuantityBase
+                        })
+                        .ToList()
                 }
             }
         });

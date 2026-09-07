@@ -135,3 +135,144 @@
         text-align: left;
     }
 }
+
+/* ---- recipes ---- */
+
+/* The recipe block on the add-item dialog. Boxed so it reads as one optional section rather
+   than more fields the dish cannot be saved without. */
+.mm-recipe {
+    margin: 1.125rem 0 0.25rem;
+    padding: 0.875rem;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.625rem;
+    background: var(--mud-palette-background-gray);
+}
+
+.mm-recipe-legend {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    margin-bottom: 0.625rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--mud-palette-text-secondary);
+}
+
+.mm-recipe-hint {
+    font-weight: 500;
+    font-style: italic;
+}
+
+/* Copying reads top to bottom — which size, then how much of it, then a button that says what
+   it will do. Side by side it read as three unrelated controls and nobody could tell what the
+   multiplier applied to. */
+.mm-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-bottom: 0.875rem;
+    padding-bottom: 0.875rem;
+    border-bottom: 1px dashed var(--mud-palette-lines-default);
+}
+
+.mm-copy-title {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--mud-palette-text-secondary);
+}
+
+.mm-copy-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+}
+
+.mm-copy-chip {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.125rem;
+    padding: 0.4rem 0.75rem;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.5rem;
+    background: var(--mud-palette-surface);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+    transition: border-color .12s, background .12s, color .12s;
+}
+
+    .mm-copy-chip.is-narrow {
+        padding: 0.4rem 0.9rem;
+        justify-content: center;
+    }
+
+    .mm-copy-chip:hover:not(:disabled) {
+        border-color: var(--mud-palette-primary);
+    }
+
+    .mm-copy-chip.is-on {
+        border-color: var(--mud-palette-primary);
+        background: var(--mud-palette-primary);
+        color: var(--mud-palette-primary-text);
+    }
+
+        .mm-copy-chip.is-on .mm-copy-chip-sub {
+            color: inherit;
+            opacity: .85;
+        }
+
+    .mm-copy-chip:disabled {
+        opacity: .55;
+        cursor: not-allowed;
+    }
+
+    .mm-copy-chip:focus-visible {
+        outline: 2px solid var(--mud-palette-primary);
+        outline-offset: 2px;
+    }
+
+.mm-copy-chip-name {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.2;
+}
+
+.mm-copy-chip-sub {
+    font-size: 0.7rem;
+    color: var(--mud-palette-text-secondary);
+    line-height: 1.2;
+}
+
+.mm-copy-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.mm-copy-note {
+    margin: 0;
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+    /* Copying replaces rather than merges. Said before the button, not after. */
+    .mm-copy-note.is-warning {
+        color: #B54708;
+        font-weight: 600;
+    }
+
+/* Food cost sits under the price on a size row, so the two are read together. Dimmed, because
+   the price is the fact and the cost is the commentary. */
+.mm-variant-cost {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--mud-palette-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+    /* Ingredients cost more than the dish sells for. Worth interrupting someone over. */
+    .mm-variant-cost.is-loss {
+        color: #B91C1C;
+        font-weight: 600;
+    }

@@ -114,7 +114,57 @@ public sealed class MenuQueryService(IDbContextFactory<AppDbContext> factory)
                 v.IsDefault,
                 v.IsAvailable,
                 v.SortOrder,
-                v.DealItems.Count()))
+                v.DealItems.Count(),
+                v.RecipeLines.Count(),
+                // Live, from the moving average each ingredient currently carries. Never stored,
+                // so it follows the purchase prices it came from.
+                v.RecipeLines.Sum(r => (decimal?)(r.QuantityBase * r.InventoryItem.AvgCostPerBasePaisa)) ?? 0m))
+            .ToListAsync(ct);
+    }
+
+    // ---- recipes ----
+
+    /// <summary>
+    /// Everything that can go in a recipe. Active ingredients only — a hidden one is something
+    /// the Owner has stopped buying, and it has no business appearing in a picker.
+    /// </summary>
+    public async Task<IReadOnlyList<IngredientOption>> ListIngredientOptionsAsync(
+        CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<InventoryItem>().AsNoTracking()
+            .Where(i => i.IsActive)
+            .OrderBy(i => i.InventoryCategory.SortOrder)
+            .ThenBy(i => i.Name)
+            .Select(i => new IngredientOption(
+                i.Id,
+                i.Name,
+                i.InventoryCategory.Name,
+                i.BaseUnit,
+                i.AvgCostPerBasePaisa))
+            .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// What one size consumes. Empty is a legitimate answer — recipes are optional, and a
+    /// variant with none simply deducts nothing when it sells.
+    /// </summary>
+    public async Task<IReadOnlyList<RecipeLineRow>> ListRecipeAsync(
+        int variantId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<RecipeLine>().AsNoTracking()
+            .Where(r => r.MenuItemVariantId == variantId)
+            .OrderBy(r => r.InventoryItem.Name)
+            .Select(r => new RecipeLineRow(
+                r.Id,
+                r.InventoryItemId,
+                r.InventoryItem.Name,
+                r.InventoryItem.BaseUnit,
+                r.QuantityBase,
+                r.InventoryItem.AvgCostPerBasePaisa))
             .ToListAsync(ct);
     }
 

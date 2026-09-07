@@ -1,11 +1,13 @@
 ﻿@page "/menu"
 @using System.Text.RegularExpressions
+@using RestaurantPos.Web.Components.Features.Menu.Shared
 @rendermode InteractiveServer
 @attribute [Authorize(Roles = "Owner")]
 @inject MenuQueryService MenuQuery
 @inject MenuCategoryAdminService CategoryAdmin
 @inject MenuItemAdminService ItemAdmin
 @inject MenuVariantAdminService VariantAdmin
+@inject RecipeAdminService RecipeAdmin
 @inject IOrderHistoryProbe SalesHistory
 @inject NavigationManager Nav
 @inject ISnackbar Snackbar
@@ -303,6 +305,17 @@
                                                            title="@(variant.IsDefault ? "This is the default" : "Make default")"
                                                            OnClick="() => SetDefaultVariantAsync(variant)" />
 
+                                            <MudButton Variant="Variant.Text" Size="Size.Small"
+                                                       Color="@(variant.HasRecipe ? Color.Primary : Color.Default)"
+                                                       Disabled="@_busy"
+                                                       OnClick="() => OpenRecipeAsync(variant)">
+                                                @* The cost, not a label. It is the number the
+                                                   Owner opens this pane to see. *@
+                                                @(variant.HasRecipe
+                                                    ? $"{variant.FoodCostText}{(variant.MarginPercent is int m ? $" · {m}%" : "")}"
+                                                    : "Add recipe")
+                                            </MudButton>
+
                                             <MudIconButton Icon="@Icons.Material.Outlined.Edit"
                                                            Size="Size.Small" Color="Color.Default"
                                                            Disabled="@_busy" title="Edit"
@@ -436,6 +449,22 @@
                            Hint="@($"Creates one size called {MenuItemAdminService.DefaultVariantName}. Add Half, Full and the rest afterwards.")"
                            @bind-Value="_itemForm.Price"
                            For="@(() => _itemForm.Price)" />
+
+                <div class="mm-recipe">
+                    <span class="mm-recipe-legend">
+                        What goes in it
+                        <span class="mm-recipe-hint">optional</span>
+                    </span>
+
+                    @* Collected here and written with the item, so a dish and its recipe are
+                       one act. Afterwards each size owns its own — Half and Full eat different
+                       amounts, and the schema keeps them apart. *@
+                    <RecipeEditor Options="_ingredientOptions"
+                                  Lines="_itemRecipe"
+                                  LinesChanged="lines => _itemRecipe = lines"
+                                  PricePaisa="@ParsedItemPrice"
+                                  Disabled="@_saving" />
+                </div>
             }
 
             <EnterSubmit />
@@ -483,6 +512,94 @@
 
             <EnterSubmit />
         </EditForm>
+    }
+</AppDialog>
+
+<AppDialog Visible="@_recipeOpen" VisibleChanged="HandleVisibleChanged"
+           Title="@($"What's in {_recipeVariant?.NameEng}")"
+           Subtitle="@RecipeSubtitle"
+           ConfirmText="Save recipe" BusyText="Saving" Busy="@_saving"
+           OnConfirm="SaveRecipeAsync" OnCancel="CloseDialogs">
+    @if (_recipeOpen && _recipeVariant is not null)
+    {
+        @* Copying is how Full stays consistent with Half — typing it twice is how the two
+           quietly drift apart over a year.
+
+           Buttons rather than a select and a multiplier box: "Double" is a thing the Owner
+           means, "× 2" is arithmetic he has to translate into one. Open by default only when
+           there is no recipe yet, since that is when copying is the obvious move. *@
+        @if (_copySources.Count > 0)
+        {
+            <div class="mm-copy">
+                @if (!_copyOpen)
+                {
+                    <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.ContentCopy"
+                               Disabled="@_saving"
+                               OnClick="() => _copyOpen = true">Copy from another size</MudButton>
+                }
+                else
+                {
+                    <span class="mm-copy-title">Copy from</span>
+
+                    <div class="mm-copy-chips">
+                        @foreach (var source in _copySources)
+                        {
+                            <button type="button"
+                                    class="mm-copy-chip @(_copyFromVariantId == source.Id ? "is-on" : null)"
+                                    disabled="@_saving"
+                                    @onclick="() => _copyFromVariantId = source.Id">
+                                <span class="mm-copy-chip-name">@source.NameEng</span>
+                                <span class="mm-copy-chip-sub">@source.RecipeLineCount ingredients</span>
+                            </button>
+                        }
+                    </div>
+
+                    @if (_copyFromVariantId != 0)
+                    {
+                        <span class="mm-copy-title">How much of it</span>
+
+                        <div class="mm-copy-chips">
+                            @foreach (var amount in CopyAmounts)
+                            {
+                                <button type="button"
+                                        class="mm-copy-chip is-narrow @(_copyAmount == amount.Value ? "is-on" : null)"
+                                        disabled="@_saving"
+                                        @onclick="() => _copyAmount = amount.Value">
+                                    @amount.Label
+                                </button>
+                            }
+                        </div>
+
+                        @if (_recipeLines.Count > 0)
+                        {
+                            @* Copying replaces rather than merges, and that is worth saying
+                               before the button is pressed rather than after. *@
+                            <p class="mm-copy-note is-warning">
+                                This replaces the @_recipeLines.Count ingredient@(_recipeLines.Count == 1 ? "" : "s")
+                                already here.
+                            </p>
+                        }
+
+                        <div class="mm-copy-actions">
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                                       Disabled="@_saving"
+                                       OnClick="CopyRecipeAsync">@CopyButtonText</MudButton>
+
+                            <MudButton Variant="Variant.Text" Size="Size.Small"
+                                       Disabled="@_saving"
+                                       OnClick="CancelCopy">Cancel</MudButton>
+                        </div>
+                    }
+                }
+            </div>
+        }
+
+        <RecipeEditor Options="_ingredientOptions"
+                      Lines="_recipeLines"
+                      LinesChanged="lines => _recipeLines = lines"
+                      PricePaisa="@(_recipeVariant.PricePaisa)"
+                      Disabled="@_saving" />
     }
 </AppDialog>
 
@@ -536,6 +653,30 @@
     private VariantRow? _targetVariant;
     private int _targetVariantSales;
 
+    private IReadOnlyList<IngredientOption> _ingredientOptions = [];
+
+    // The add-item dialog's recipe, held on the page because the editor is stateless.
+    private List<RecipeLineDraft> _itemRecipe = [];
+
+    private bool _recipeOpen;
+    private VariantRow? _recipeVariant;
+    private List<RecipeLineDraft> _recipeLines = [];
+    private IReadOnlyList<VariantRow> _copySources = [];
+    private int _copyFromVariantId;
+    private decimal _copyAmount = 1m;
+    private bool _copyOpen;
+
+    /// <summary>
+    /// The three multiples anyone actually uses. A free number box invites 1.37 and gets a
+    /// recipe nobody can check by eye.
+    /// </summary>
+    private static readonly (decimal Value, string Label)[] CopyAmounts =
+    [
+        (1m, "Same"),
+        (2m, "Double"),
+        (0.5m, "Half")
+    ];
+
     /// <summary>Non-null while the right pane is showing one item's sizes instead of the item list.</summary>
     private MenuItemRow? _variantsForItem;
 
@@ -578,9 +719,22 @@
     private string VariantFormSubtitle =>
         _variantsForItem is null ? "" : $"A size of {_variantsForItem.NameEng}.";
 
+    /// <summary>The price as typed, so the margin line updates while the dialog is open.</summary>
+    private int ParsedItemPrice =>
+        Money.TryParseRupees(_itemForm.Price, out var paisa) ? paisa : 0;
+
+    private string RecipeSubtitle =>
+        _recipeVariant is null
+            ? ""
+            : $"Deducted from stock every time a {_recipeVariant.NameEng} is sold.";
+
     // ---- load ----
 
-    protected override async Task OnInitializedAsync() => await RefreshAsync(keepSelection: false);
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAsync(keepSelection: false);
+        await LoadIngredientsAsync();
+    }
 
     private async Task RefreshAsync(bool keepSelection = true)
     {
@@ -758,6 +912,10 @@
         _targetItem = null;
         _targetVariant = null;
         _targetVariantSales = 0;
+        _recipeOpen = false;
+        _recipeVariant = null;
+        _recipeLines = [];
+        _copySources = [];
     }
 
     private void OpenCreateCategory()
@@ -786,6 +944,7 @@
         CloseDialogs();
         _editingItem = false;
         _itemForm = new ItemFormModel { CategoryId = _selectedCategoryId ?? 0, PriceRequired = true };
+        _itemRecipe = [];
         StartForm(_itemForm);
         _itemFormOpen = true;
     }
@@ -885,12 +1044,13 @@
         Money.TryParseRupees(_itemForm.Price, out var paisa);
 
         var newCategoryId = _selectedCategoryId.Value;
+        var recipe = _itemRecipe;
 
         await RunSaveAsync(
             () => ItemAdmin.CreateAsync(
                 newCategoryId, name, urdu,
                 new VariantDraft(MenuItemAdminService.DefaultVariantName, null, paisa),
-                image),
+                image, recipe),
             $"{name.Trim()} added",
             "Couldn't create that item. Try again.",
             ItemFieldMap);
@@ -927,6 +1087,141 @@
             $"{name.Trim()} added",
             "Couldn't create that size. Try again.",
             VariantFieldMap);
+    }
+
+    // ---- recipes ----
+
+    private async Task LoadIngredientsAsync()
+    {
+        try
+        {
+            _ingredientOptions = await MenuQuery.ListIngredientOptionsAsync();
+        }
+        catch (Exception ex)
+        {
+            // Not fatal: the menu still works, the recipe editor just has nothing to offer.
+            Logger.LogError(ex, "Failed to load ingredients for the recipe editor");
+            _ingredientOptions = [];
+        }
+    }
+
+    private async Task OpenRecipeAsync(VariantRow variant)
+    {
+        CloseDialogs();
+
+        _recipeVariant = variant;
+        _copyFromVariantId = 0;
+        _copyAmount = 1m;
+
+        // Only sizes that actually have something to copy.
+        _copySources = _variants.Where(v => v.Id != variant.Id && v.HasRecipe).ToList();
+
+        try
+        {
+            var lines = await MenuQuery.ListRecipeAsync(variant.Id);
+
+            _recipeLines = lines
+                .Select(l => new RecipeLineDraft
+                {
+                    InventoryItemId = l.InventoryItemId,
+                    Name = l.Name,
+                    BaseUnit = l.BaseUnit,
+                    AvgCostPerBasePaisa = l.AvgCostPerBasePaisa,
+                    QuantityBase = l.QuantityBase
+                })
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load the recipe for variant {VariantId}", variant.Id);
+            Snackbar.Add("Couldn't load that recipe. Try again.", Severity.Error);
+            _recipeLines = [];
+        }
+
+        // Open when there is nothing to lose and something to copy: an empty recipe beside a
+        // filled one is exactly when copying is the obvious move.
+        _copyOpen = _recipeLines.Count == 0 && _copySources.Count > 0;
+
+        _recipeOpen = true;
+    }
+
+    /// <summary>
+    /// Copies straight into the database rather than into the editor, so the result is what was
+    /// actually written. Reopens on top of it.
+    /// </summary>
+    /// <summary>Says what pressing it will do, with the count, so it needs no confirmation.</summary>
+    private string CopyButtonText
+    {
+        get
+        {
+            var source = _copySources.FirstOrDefault(v => v.Id == _copyFromVariantId);
+            if (source is null) return "Copy";
+
+            var count = source.RecipeLineCount;
+            var amount = CopyAmounts.First(a => a.Value == _copyAmount).Label.ToLower();
+
+            return amount == "same"
+                ? $"Copy {count} ingredient{(count == 1 ? "" : "s")} from {source.NameEng}"
+                : $"Copy {source.NameEng} at {amount} the amounts";
+        }
+    }
+
+    private void CancelCopy()
+    {
+        _copyOpen = false;
+        _copyFromVariantId = 0;
+        _copyAmount = 1m;
+    }
+
+    private async Task CopyRecipeAsync()
+    {
+        if (_recipeVariant is null || _copyFromVariantId == 0 || _saving) return;
+
+        var multiplier = _copyAmount;
+        var variant = _recipeVariant;
+
+        _saving = true;
+
+        try
+        {
+            var result = await RecipeAdmin.CopyFromAsync(_copyFromVariantId, variant.Id, multiplier);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't copy that recipe."), Severity.Error);
+                return;
+            }
+
+            await LoadVariantsAsync();
+
+            var refreshed = _variants.FirstOrDefault(v => v.Id == variant.Id);
+            if (refreshed is not null) await OpenRecipeAsync(refreshed);
+
+            Snackbar.Add("Recipe copied", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to copy a recipe onto variant {VariantId}", variant.Id);
+            Snackbar.Add("Couldn't copy that recipe. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task SaveRecipeAsync()
+    {
+        if (_recipeVariant is null || _saving) return;
+
+        var variantId = _recipeVariant.Id;
+        var lines = _recipeLines;
+
+        await RunSaveAsync(
+            () => RecipeAdmin.SaveAsync(variantId, lines),
+            "Recipe saved",
+            "Couldn't save that recipe. Try again.",
+            fieldMap: null);
     }
 
     // Shared save path: busy state, server errors routed back to fields, unexpected errors
