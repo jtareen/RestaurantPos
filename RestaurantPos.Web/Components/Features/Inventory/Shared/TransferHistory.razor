@@ -1,0 +1,138 @@
+﻿@* Transfer history.
+   
+   One row per transfer, read from the header table rather than the ledger. The two movements a
+   transfer writes are correct but read badly on their own — "-5 kg Store" and "+5 kg Kitchen"
+   with nothing tying them together — which is why stock_transfer exists as a header at all.
+   
+   No void column, and there never will be one: a wrong transfer is corrected by transferring
+   back, because the reversal of a transfer is a transfer. *@
+
+@inject InventoryQueryService Query
+@inject ILogger<TransferHistory> Logger
+
+<div class="tr-toolbar">
+    <FilterSelect Label="Item" Options="_itemOptions"
+                  Value="@_itemId" ValueChanged="OnItemChangedAsync" Disabled="@_loading" />
+
+    <FilterSelect Label="Location" Options="_locationOptions"
+                  Value="@_locationId" ValueChanged="OnLocationChangedAsync" Disabled="@_loading" />
+</div>
+
+<MudTable T="TransferRow" @ref="_table" ServerData="LoadAsync"
+          Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm">
+    <HeaderContent>
+        <MudTh><MudTableSortLabel T="TransferRow" SortLabel="when" InitialDirection="SortDirection.Descending">When</MudTableSortLabel></MudTh>
+        <MudTh><MudTableSortLabel T="TransferRow" SortLabel="item">Item</MudTableSortLabel></MudTh>
+        <MudTh>Moved</MudTh>
+        <MudTh Class="text-right"><MudTableSortLabel T="TransferRow" SortLabel="quantity">Quantity</MudTableSortLabel></MudTh>
+        <MudTh>Notes</MudTh>
+        <MudTh>By</MudTh>
+    </HeaderContent>
+
+    <RowTemplate>
+        <MudTd DataLabel="When">
+            <div class="tr-when">
+                <span>@context.CreatedAtUtc.ToLocalTime().ToString("dd MMM yyyy")</span>
+                <span class="tr-time">@context.CreatedAtUtc.ToLocalTime().ToString("HH:mm")</span>
+            </div>
+        </MudTd>
+
+        <MudTd DataLabel="Item">@context.ItemName</MudTd>
+
+        <MudTd DataLabel="Moved">
+            <span class="tr-route">
+                @context.FromLocationName
+                <MudIcon Icon="@Icons.Material.Outlined.ArrowRightAlt" Size="Size.Small" />
+                @context.ToLocationName
+            </span>
+        </MudTd>
+
+        <MudTd DataLabel="Quantity" Class="text-right">
+            <span class="num">@context.QuantityText</span>
+        </MudTd>
+
+        <MudTd DataLabel="Notes"><span class="tr-muted">@(context.Notes ?? "—")</span></MudTd>
+        <MudTd DataLabel="By"><span class="tr-muted">@context.ByUserName</span></MudTd>
+    </RowTemplate>
+
+    <NoRecordsContent>
+        <EmptyState Icon="@Icons.Material.Outlined.SwapHoriz"
+                    Title="Nothing has been moved"
+                    Description="Use the transfer button on a stock row to move goods between rooms." />
+    </NoRecordsContent>
+
+    <LoadingContent><text>Loading transfers</text></LoadingContent>
+
+    <PagerContent>
+        <div class="panel-footer">
+            <MudTablePager PageSizeOptions="new[] { 25, 50, 100 }"
+                           InfoFormat="{first_item}-{last_item} of {all_items}" />
+        </div>
+    </PagerContent>
+</MudTable>
+
+@code {
+    private MudTable<TransferRow>? _table;
+
+    private string _itemId = "", _locationId = "";
+    private bool _loading;
+
+    private IReadOnlyList<FilterChoice> _itemOptions = [];
+    private IReadOnlyList<FilterChoice> _locationOptions = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var items = await Query.StockGridAsync(new StockGridFilter());
+            var locations = await Query.LocationsAsync();
+
+            _itemOptions = items.Select(i => new FilterChoice(i.ItemId.ToString(), i.Name)).ToList();
+            _locationOptions = locations.Select(l => new FilterChoice(l.Id.ToString(), l.Name)).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load transfer filters");
+        }
+    }
+
+    private async Task<TableData<TransferRow>> LoadAsync(TableState state, CancellationToken ct)
+    {
+        _loading = true;
+
+        try
+        {
+            var result = await Query.TransfersAsync(
+                _itemId.Length == 0 ? null : int.Parse(_itemId),
+                _locationId.Length == 0 ? null : int.Parse(_locationId),
+                state.Page + 1, state.PageSize,
+                state.SortLabel, state.SortDirection == SortDirection.Descending, ct);
+
+            return new TableData<TransferRow> { Items = result.Items, TotalItems = result.Total };
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load transfers");
+            return new TableData<TransferRow> { Items = [], TotalItems = 0 };
+        }
+        finally
+        {
+            // Renders the reset. Without this the filters keep the disabled state from the
+            // render above and stay dead until something else happens to redraw the page.
+            _loading = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task OnItemChangedAsync(string id) { _itemId = id; await ReloadAsync(); }
+    private async Task OnLocationChangedAsync(string id) { _locationId = id; await ReloadAsync(); }
+
+    private async Task ReloadAsync()
+    {
+        if (_table is not null) await _table.ReloadServerData();
+    }
+}

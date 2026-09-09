@@ -41,11 +41,11 @@
                   OnRowClick="OpenBill">
             <HeaderContent>
                 <MudTh>Return</MudTh>
-                <MudTh>Date</MudTh>
-                <MudTh>Against</MudTh>
-                <MudTh>Supplier</MudTh>
+                <MudTh><MudTableSortLabel T="ReturnRow" SortLabel="date" InitialDirection="SortDirection.Descending">Date</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel T="ReturnRow" SortLabel="bill">Against</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel T="ReturnRow" SortLabel="supplier">Supplier</MudTableSortLabel></MudTh>
                 <MudTh>Reason</MudTh>
-                <MudTh Class="text-right">Credit</MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="ReturnRow" SortLabel="credit">Credit</MudTableSortLabel></MudTh>
                 <MudTh></MudTh>
             </HeaderContent>
 
@@ -154,15 +154,14 @@
             var supplierId = _supplierId.Length == 0 ? (int?)null : int.Parse(_supplierId);
 
             var result = await Query.ReturnsAsync(
-                _dates.From, _dates.To, supplierId, state.Page + 1, state.PageSize, ct);
+                _dates.From, _dates.To, supplierId, state.Page + 1, state.PageSize,
+                state.SortLabel, state.SortDirection == SortDirection.Descending, ct);
 
             _total = result.Total;
 
             var live = result.Items.Where(r => !r.IsVoided).ToList();
             _credited = live.Sum(r => r.TotalPaisa);
             _liveCount = live.Count;
-
-            await InvokeAsync(StateHasChanged);
 
             return new TableData<ReturnRow> { Items = result.Items, TotalItems = result.Total };
         }
@@ -178,7 +177,10 @@
         }
         finally
         {
+            // Renders the reset. Without this the filters keep the disabled state from the
+            // render above and stay dead until something else happens to redraw the page.
             _loading = false;
+            await InvokeAsync(StateHasChanged);
         }
     }
 

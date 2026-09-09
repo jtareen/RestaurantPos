@@ -1,0 +1,44 @@
+.ex-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0 16px 10px;
+}
+
+.ex-summary {
+    font-size: 0.8rem;
+    color: var(--muted);
+}
+
+.ex-group {
+    background: #FAFBFC;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.ex-when {
+    display: flex;
+    flex-direction: column;
+    font-size: 0.82rem;
+}
+
+/* The date is the fact; the countdown is what he acts on. Both, because a date alone makes him
+   do the subtraction and a countdown alone is unverifiable against the packet. */
+.ex-days {
+    font-size: 0.72rem;
+    color: var(--muted);
+}
+
+.ex-muted {
+    color: var(--muted);
+    font-size: 0.78rem;
+}
+
+.is-late {
+    color: #B54708;
+    font-weight: 700;
+}

@@ -217,7 +217,12 @@ public sealed class InventoryQueryService(IDbContextFactory<AppDbContext> factor
     /// A reversal shows as an ordinary row that points back at what it undid.
     /// </summary>
     public async Task<PagedResult<MovementRow>> MovementsAsync(
-        MovementFilter filter, int page = 1, int pageSize = 50, CancellationToken ct = default)
+        MovementFilter filter,
+        int page = 1,
+        int pageSize = 50,
+        string? sortBy = null,
+        bool descending = true,
+        CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
 
@@ -246,9 +251,24 @@ public sealed class InventoryQueryService(IDbContextFactory<AppDbContext> factor
 
         var total = await query.CountAsync(ct);
 
+        // Balance-after is deliberately not sortable. It only means anything in the order the
+        // movements happened, so sorting by it would produce a column of numbers that no longer
+        // add up to each other.
+        query = (sortBy, descending) switch
+        {
+            ("item", false) => query.OrderBy(m => m.InventoryItem.Name).ThenBy(m => m.Id),
+            ("item", true) => query.OrderByDescending(m => m.InventoryItem.Name).ThenByDescending(m => m.Id),
+            ("type", false) => query.OrderBy(m => m.MovementType).ThenByDescending(m => m.Id),
+            ("type", true) => query.OrderByDescending(m => m.MovementType).ThenByDescending(m => m.Id),
+            ("location", false) => query.OrderBy(m => m.StorageLocation.Name).ThenByDescending(m => m.Id),
+            ("location", true) => query.OrderByDescending(m => m.StorageLocation.Name).ThenByDescending(m => m.Id),
+            ("change", false) => query.OrderBy(m => m.QuantityBase).ThenByDescending(m => m.Id),
+            ("change", true) => query.OrderByDescending(m => m.QuantityBase).ThenByDescending(m => m.Id),
+            (_, false) => query.OrderBy(m => m.CreatedAtUtc).ThenBy(m => m.Id),
+            _ => query.OrderByDescending(m => m.CreatedAtUtc).ThenByDescending(m => m.Id)
+        };
+
         var rows = await query
-            .OrderByDescending(m => m.CreatedAtUtc)
-            .ThenByDescending(m => m.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(m => new
@@ -397,6 +417,72 @@ public sealed class InventoryQueryService(IDbContextFactory<AppDbContext> factor
             .ToList();
 
         return rows;
+    }
+
+    // ---- transfers ----
+
+    /// <summary>
+    /// Transfer history, newest first. Reads the header table rather than the movement ledger,
+    /// so one transfer is one row.
+    ///
+    /// There is no void here and never will be: a wrong transfer is corrected by transferring
+    /// back, because the reversal of a transfer is a transfer.
+    /// </summary>
+    public async Task<PagedResult<TransferRow>> TransfersAsync(
+        int? itemId = null,
+        int? storageLocationId = null,
+        int page = 1,
+        int pageSize = 50,
+        string? sortBy = null,
+        bool descending = true,
+        CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var query = db.Set<StockTransfer>().AsNoTracking().AsQueryable();
+
+        if (itemId is int id) query = query.Where(t => t.InventoryItemId == id);
+
+        // Either end counts. Filtering to a room should show what came in as well as what left.
+        if (storageLocationId is int locationId)
+        {
+            query = query.Where(t => t.FromStorageLocationId == locationId
+                                     || t.ToStorageLocationId == locationId);
+        }
+
+        var total = await query.CountAsync(ct);
+
+        // Id is always the tie-break, so a page boundary cannot drop or repeat a row when
+        // several transfers share a timestamp.
+        query = (sortBy, descending) switch
+        {
+            ("item", false) => query.OrderBy(t => t.InventoryItem.Name).ThenBy(t => t.Id),
+            ("item", true) => query.OrderByDescending(t => t.InventoryItem.Name).ThenByDescending(t => t.Id),
+            ("quantity", false) => query.OrderBy(t => t.QuantityBase).ThenByDescending(t => t.Id),
+            ("quantity", true) => query.OrderByDescending(t => t.QuantityBase).ThenByDescending(t => t.Id),
+            (_, false) => query.OrderBy(t => t.CreatedAtUtc).ThenBy(t => t.Id),
+            _ => query.OrderByDescending(t => t.CreatedAtUtc).ThenByDescending(t => t.Id)
+        };
+
+        var rows = await query
+            .Skip((page - 1) * pageSize)
+            .Take(pageSize)
+            .Select(t => new TransferRow(
+                t.Id,
+                t.CreatedAtUtc,
+                t.InventoryItemId,
+                t.InventoryItem.Name,
+                t.FromStorageLocation.Name,
+                t.ToStorageLocation.Name,
+                t.QuantityBase,
+                t.InventoryItem.UnitsPerPurchase,
+                t.InventoryItem.PurchaseUnit,
+                t.Notes,
+                db.Users.Where(u => u.Id == t.CreatedByUserId)
+                    .Select(u => u.DisplayName).FirstOrDefault() ?? ""))
+            .ToListAsync(ct);
+
+        return new PagedResult<TransferRow>(rows, total);
     }
 
     // ---- the overview ----

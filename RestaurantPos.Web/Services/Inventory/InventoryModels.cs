@@ -189,6 +189,29 @@ public sealed record BatchRow(
         ExpiryDate is null ? null : ExpiryDate.Value.DayNumber - today.DayNumber;
 }
 
+/// <summary>
+/// One stock movement between two locations, as the history shows it.
+///
+/// A transfer is two rows in the ledger, which is correct but reads badly on its own —
+/// "-5 kg Store" and "+5 kg Kitchen" with nothing tying them together. stock_transfer exists as
+/// a header precisely so history can show it as the one thing it was.
+/// </summary>
+public sealed record TransferRow(
+    int Id,
+    DateTime CreatedAtUtc,
+    int ItemId,
+    string ItemName,
+    string FromLocationName,
+    string ToLocationName,
+    decimal QuantityBase,
+    decimal UnitsPerPurchase,
+    string PurchaseUnit,
+    string? Notes,
+    string ByUserName)
+{
+    public string QuantityText => Quantities.Text(QuantityBase, UnitsPerPurchase, PurchaseUnit);
+}
+
 /// <summary>A dish that consumes this item, for the deactivation gate and the item drawer.</summary>
 public sealed record RecipeUsage(
     int MenuItemId, string MenuItemName, string VariantName, decimal QuantityBase);

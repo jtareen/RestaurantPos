@@ -65,11 +65,14 @@
                   Breakpoint="Breakpoint.Sm"
                   OnRowClick="OpenDetail">
             <HeaderContent>
-                <MudTh>Bill</MudTh>
-                <MudTh>Date</MudTh>
-                <MudTh>Supplier</MudTh>
+                <MudTh><MudTableSortLabel T="PurchaseRow" SortLabel="bill">Bill</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel T="PurchaseRow" SortLabel="date" InitialDirection="SortDirection.Descending">Date</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel T="PurchaseRow" SortLabel="supplier">Supplier</MudTableSortLabel></MudTh>
                 <MudTh>Received into</MudTh>
-                <MudTh Class="text-right">Total</MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="PurchaseRow" SortLabel="total">Total</MudTableSortLabel></MudTh>
+                @* Outstanding is worked out after paging, so the database cannot order by it.
+                   Left unsorted rather than sorting only the visible page, which would look
+                   like sorting and quietly not be. *@
                 <MudTh Class="text-right">Outstanding</MudTh>
                 <MudTh>Status</MudTh>
             </HeaderContent>
@@ -217,14 +220,14 @@
         {
             var filter = CurrentFilter();
 
-            var result = await Query.PurchasesAsync(filter, state.Page + 1, state.PageSize, ct);
+            var result = await Query.PurchasesAsync(
+                filter, state.Page + 1, state.PageSize,
+                state.SortLabel, state.SortDirection == SortDirection.Descending, ct);
 
             // Refreshed with the rows rather than on its own schedule. Paging re-runs it
             // needlessly, but cards that quietly go stale after a payment are worse.
             _totals = await Query.PurchaseTotalsAsync(filter, ct);
             _total = result.Total;
-
-            await InvokeAsync(StateHasChanged);
 
             return new TableData<PurchaseRow> { Items = result.Items, TotalItems = result.Total };
         }
@@ -244,7 +247,10 @@
         }
         finally
         {
+            // Renders the reset. Without this the filters keep the disabled state from the
+            // render above and stay dead until something else happens to redraw the page.
             _loading = false;
+            await InvokeAsync(StateHasChanged);
         }
     }
 

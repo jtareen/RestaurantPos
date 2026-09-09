@@ -20,7 +20,12 @@ public sealed class PurchasingQueryService(IDbContextFactory<AppDbContext> facto
     // ---- purchase register ----
 
     public async Task<PagedResult<PurchaseRow>> PurchasesAsync(
-        PurchaseFilter filter, int page = 1, int pageSize = 50, CancellationToken ct = default)
+        PurchaseFilter filter,
+        int page = 1,
+        int pageSize = 50,
+        string? sortBy = null,
+        bool descending = true,
+        CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         var today = DateOnly.FromDateTime(DateTime.Now);
@@ -44,9 +49,23 @@ public sealed class PurchasingQueryService(IDbContextFactory<AppDbContext> facto
 
         var total = await query.CountAsync(ct);
 
+        // Id is always the tie-break, so a page boundary can never drop or repeat a row when
+        // twenty bills share a date.
+        query = (sortBy, descending) switch
+        {
+            ("supplier", false) => query.OrderBy(p => p.Supplier.Name).ThenBy(p => p.Id),
+            ("supplier", true) => query.OrderByDescending(p => p.Supplier.Name).ThenByDescending(p => p.Id),
+            ("total", false) => query.OrderBy(p => p.TotalPaisa).ThenBy(p => p.Id),
+            ("total", true) => query.OrderByDescending(p => p.TotalPaisa).ThenByDescending(p => p.Id),
+            ("due", false) => query.OrderBy(p => p.DueDate).ThenBy(p => p.Id),
+            ("due", true) => query.OrderByDescending(p => p.DueDate).ThenByDescending(p => p.Id),
+            ("bill", false) => query.OrderBy(p => p.PurchaseNo),
+            ("bill", true) => query.OrderByDescending(p => p.PurchaseNo),
+            (_, false) => query.OrderBy(p => p.PurchaseDate).ThenBy(p => p.Id),
+            _ => query.OrderByDescending(p => p.PurchaseDate).ThenByDescending(p => p.Id)
+        };
+
         var rows = await query
-            .OrderByDescending(p => p.PurchaseDate)
-            .ThenByDescending(p => p.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(p => new
@@ -83,7 +102,7 @@ public sealed class PurchasingQueryService(IDbContextFactory<AppDbContext> facto
     public async Task<(int TotalPaisa, int SettledPaisa, int OutstandingPaisa)> PurchaseTotalsAsync(
         PurchaseFilter filter, CancellationToken ct = default)
     {
-        var page = await PurchasesAsync(filter, page: 1, pageSize: int.MaxValue, ct);
+        var page = await PurchasesAsync(filter, page: 1, pageSize: int.MaxValue, ct: ct);
 
         return (
             page.Items.Where(p => !p.IsVoided).Sum(p => p.TotalPaisa),
@@ -284,7 +303,12 @@ public sealed class PurchasingQueryService(IDbContextFactory<AppDbContext> facto
     // ---- payments and returns ----
 
     public async Task<PagedResult<PaymentRow>> PaymentsAsync(
-        PaymentFilter filter, int page = 1, int pageSize = 50, CancellationToken ct = default)
+        PaymentFilter filter,
+        int page = 1,
+        int pageSize = 50,
+        string? sortBy = null,
+        bool descending = true,
+        CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
 
@@ -299,9 +323,21 @@ public sealed class PurchasingQueryService(IDbContextFactory<AppDbContext> facto
 
         var total = await query.CountAsync(ct);
 
+        query = (sortBy, descending) switch
+        {
+            ("supplier", false) => query.OrderBy(p => p.Supplier.Name).ThenBy(p => p.Id),
+            ("supplier", true) => query.OrderByDescending(p => p.Supplier.Name).ThenByDescending(p => p.Id),
+            ("amount", false) => query.OrderBy(p => p.AmountPaisa).ThenBy(p => p.Id),
+            ("amount", true) => query.OrderByDescending(p => p.AmountPaisa).ThenByDescending(p => p.Id),
+            ("method", false) => query.OrderBy(p => p.Method).ThenBy(p => p.Id),
+            ("method", true) => query.OrderByDescending(p => p.Method).ThenByDescending(p => p.Id),
+            ("payment", false) => query.OrderBy(p => p.PaymentNo),
+            ("payment", true) => query.OrderByDescending(p => p.PaymentNo),
+            (_, false) => query.OrderBy(p => p.PaymentDate).ThenBy(p => p.Id),
+            _ => query.OrderByDescending(p => p.PaymentDate).ThenByDescending(p => p.Id)
+        };
+
         var rows = await query
-            .OrderByDescending(p => p.PaymentDate)
-            .ThenByDescending(p => p.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(p => new PaymentRow(
@@ -327,6 +363,8 @@ public sealed class PurchasingQueryService(IDbContextFactory<AppDbContext> facto
         int? supplierId = null,
         int page = 1,
         int pageSize = 50,
+        string? sortBy = null,
+        bool descending = true,
         CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -339,9 +377,19 @@ public sealed class PurchasingQueryService(IDbContextFactory<AppDbContext> facto
 
         var total = await query.CountAsync(ct);
 
+        query = (sortBy, descending) switch
+        {
+            ("supplier", false) => query.OrderBy(r => r.Purchase.Supplier.Name).ThenBy(r => r.Id),
+            ("supplier", true) => query.OrderByDescending(r => r.Purchase.Supplier.Name).ThenByDescending(r => r.Id),
+            ("credit", false) => query.OrderBy(r => r.TotalPaisa).ThenBy(r => r.Id),
+            ("credit", true) => query.OrderByDescending(r => r.TotalPaisa).ThenByDescending(r => r.Id),
+            ("bill", false) => query.OrderBy(r => r.Purchase.PurchaseNo),
+            ("bill", true) => query.OrderByDescending(r => r.Purchase.PurchaseNo),
+            (_, false) => query.OrderBy(r => r.ReturnDate).ThenBy(r => r.Id),
+            _ => query.OrderByDescending(r => r.ReturnDate).ThenByDescending(r => r.Id)
+        };
+
         var rows = await query
-            .OrderByDescending(r => r.ReturnDate)
-            .ThenByDescending(r => r.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(r => new ReturnRow(

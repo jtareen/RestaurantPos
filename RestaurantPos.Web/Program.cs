@@ -79,6 +79,7 @@ builder.Services.AddScoped<MenuItemAdminService>();
 builder.Services.AddScoped<MenuVariantAdminService>();
 builder.Services.AddScoped<DealQueryService>();
 builder.Services.AddScoped<DealAdminService>();
+builder.Services.AddScoped<RecipeAdminService>();
 // New: only used to pick delete-confirmation wording. Swap when customer_order exists.
 builder.Services.AddScoped<IOrderHistoryProbe, OrderHistoryProbe>();
 
