@@ -11,19 +11,25 @@ namespace RestaurantPos.Web.Services.Orders;
 /// Every status change an order can undergo.
 ///
 /// <code>
-/// pending -> preparing -> ready -> served -> completed
-///    |           |          |         |
-///    +-----------+----------+---------+-> cancelled      completed -> voided
+/// pending -> in_progress[stage 1 -> 2 -> ... -> n] -> completed
+///    |            |
+///    +------------+--------------------------------> cancelled    completed -> voided
 /// </code>
 ///
-/// Authority is split on one principle: **service decisions belong to whoever is standing at the
-/// table; money decisions belong to the owner.** So a waiter may cancel through <c>ready</c>,
-/// because that is the customer changing their mind — but not at <c>served</c>, where the food
-/// was delivered and payment is being waived.
+/// Confirming is the only transition with side effects: it prints the KOT and deducts stock.
+/// Advancing between stages afterwards changes a status column and nothing else — no printing,
+/// no stock, no money. That is precisely what makes an arbitrary, owner-defined number of stages
+/// safe to allow.
+///
+/// Authority is split on one principle: service decisions belong to whoever is standing at the
+/// table; money decisions belong to the owner. Which stages a waiter may advance is now data
+/// (<c>OrderStage.WaitersMayAdvance</c>) rather than a hard-coded rule, because a restaurant
+/// that renames its stages would otherwise silently lose it.
 /// </summary>
 public sealed class OrderStatusService(
     IDbContextFactory<AppDbContext> factory,
     OrderPrintService printing,
+    OrderStageService stages,
     CurrentUser currentUser,
     ILogger<OrderStatusService> logger)
 {
@@ -40,12 +46,26 @@ public sealed class OrderStatusService(
     public async Task<(OperationResult Result, PrintResult Print)> ConfirmAsync(
         int orderId, CancellationToken ct = default)
     {
+        var first = await stages.FirstAsync(ct);
+
+        if (first is null)
+        {
+            return (OperationResult.Fail(
+                "NoStages", "No workflow stages are set up. Add one in Settings first."),
+                PrintResult.Ok());
+        }
+
         var move = await TransitionAsync(
             orderId,
             from: [OrderStatus.Pending],
-            to: OrderStatus.Preparing,
+            to: OrderStatus.InProgress,
             ownerOnly: true,
-            stamp: (o, now) => o.ConfirmedAtUtc = now,
+            stamp: (o, now) =>
+            {
+                o.ConfirmedAtUtc = now;
+                o.OrderStageId = first.Id;
+                o.StageEnteredAtUtc = now;
+            },
             ct);
 
         if (!move.Succeeded) return (move, PrintResult.Ok());
@@ -77,42 +97,86 @@ public sealed class OrderStatusService(
         return (OperationResult.Success, kot);
     }
 
-    /// <summary>Owner only. Notifies the waiter who took the order.</summary>
-    public Task<OperationResult> MarkReadyAsync(int orderId, CancellationToken ct = default) =>
-        TransitionAsync(
-            orderId,
-            from: [OrderStatus.Preparing],
-            to: OrderStatus.Ready,
-            ownerOnly: true,
-            stamp: (o, now) => o.ReadyAtUtc = now,
-            ct);
-
     /// <summary>
-    /// Waiter or owner — the waiter is the one who carried the plates, so they mark it served
-    /// from their own list.
+    /// Moves the order to the next stage.
+    ///
+    /// Replaces MarkReadyAsync and MarkServedAsync, which named two specific steps. There is no
+    /// fixed set of steps any more, so there is one verb: advance. What the button says comes
+    /// from the *next* stage's name, which is why the caller gets it back.
+    ///
+    /// Whether a waiter may do it is read off the stage the order is leaving, not off the role
+    /// alone — that is where "the owner marks ready, the waiter marks served" now lives.
     /// </summary>
-    public Task<OperationResult> MarkServedAsync(int orderId, CancellationToken ct = default) =>
-        TransitionAsync(
-            orderId,
-            from: [OrderStatus.Ready],
-            to: OrderStatus.Served,
-            ownerOnly: false,
-            stamp: (o, now) => o.ServedAtUtc = now,
-            ct);
+    /// <returns>The stage moved into, or null when the result failed.</returns>
+    public async Task<(OperationResult Result, OrderStage? Stage)> AdvanceAsync(
+        int orderId, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null)
+        {
+            return (OperationResult.Fail("Forbidden", "You're not signed in."), null);
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var order = await db.Set<CustomerOrder>()
+            .Include(o => o.OrderStage)
+            .FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+        if (order is null) return (OperationResult.Fail("NotFound", "That order no longer exists."), null);
+
+        if (order.Status != OrderStatus.InProgress || order.OrderStageId is null)
+        {
+            return (OperationResult.Fail(
+                "BadTransition", "That order isn't in the workflow — refresh and try again."), null);
+        }
+
+        if (!isOwner)
+        {
+            if (order.TakenByUserId != userId)
+            {
+                return (OperationResult.Fail("Forbidden", "That's another waiter's order."), null);
+            }
+
+            if (order.OrderStage is not { WaitersMayAdvance: true })
+            {
+                return (OperationResult.Fail(
+                    "OwnerOnly", "Only the owner can move this one on."), null);
+            }
+        }
+
+        var next = await stages.NextAfterAsync(order.OrderStageId.Value, ct);
+
+        if (next is null)
+        {
+            // The end of the workflow is not a transition, it is a bill. Saying so is more use
+            // than a generic refusal.
+            return (OperationResult.Fail(
+                "LastStage", "This is the last stage — take payment to close it."), null);
+        }
+
+        order.OrderStageId = next.Id;
+        order.StageEnteredAtUtc = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+
+        return (OperationResult.Success, next);
+    }
 
     /// <summary>
     /// Payment received. Owner only, and it freezes the order — after this only voiding remains.
     ///
-    /// Allowed from <c>ready</c> as well as <c>served</c>: at a take-away counter the customer
-    /// pays when the food is handed over, and forcing a pointless "served" tap first would just
-    /// train people to tap through screens.
+    /// Allowed from any stage, not only the last: at a take-away counter the customer pays when
+    /// the food is handed over, and making someone tap through three stages first would only
+    /// train them to tap through screens. Paying early is a decision, not a mistake.
     /// </summary>
     public async Task<(OperationResult Result, PrintResult Print)> CompleteAsync(
         int orderId, CancellationToken ct = default)
     {
         var move = await TransitionAsync(
             orderId,
-            from: [OrderStatus.Ready, OrderStatus.Served],
+            from: [OrderStatus.InProgress],
             to: OrderStatus.Completed,
             ownerOnly: true,
             stamp: (o, now) => o.CompletedAtUtc = now,
@@ -147,6 +211,7 @@ public sealed class OrderStatusService(
 
         var order = await db.Set<CustomerOrder>()
             .Include(o => o.Items)
+            .Include(o => o.OrderStage)
             .FirstOrDefaultAsync(o => o.Id == orderId, ct);
 
         if (order is null)
@@ -171,17 +236,20 @@ public sealed class OrderStatusService(
                 return (OperationResult.Fail("Forbidden", "That's another waiter's order."), PrintResult.Ok());
             }
 
-            // Cancelling at served means food was delivered and payment is being waived. That is
-            // a money decision, not a service one.
-            if (order.Status == OrderStatus.Served)
+            // The old rule read "not at served", naming a stage that may not exist any more.
+            // The same judgement, expressed against data: a waiter may cancel out of the stages
+            // they are trusted to move orders through, and no further. Past that the food is
+            // with the customer and cancelling waives payment, which is the owner's call.
+            if (order.OrderStage is not null && !order.OrderStage.WaitersMayAdvance)
             {
                 return (OperationResult.Fail(
-                    "OwnerOnly", "The food is already on the table — ask the owner to cancel this."),
+                    "OwnerOnly", "Ask the owner to cancel this one."),
                     PrintResult.Ok());
             }
         }
 
-        var kitchenSawIt = order.Status is OrderStatus.Preparing or OrderStatus.Ready
+        // Anything past pending has been to the kitchen, so the cook has to be told to stop.
+        var kitchenSawIt = order.Status == OrderStatus.InProgress
             && order.Items.Any(l => l.KotPrintedAtUtc is not null && !l.IsVoided);
 
         var now = DateTime.UtcNow;

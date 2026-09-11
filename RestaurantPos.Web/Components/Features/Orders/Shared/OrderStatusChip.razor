@@ -1,6 +1,11 @@
-﻿@* One order status, everywhere it appears. Colour carries the meaning, so the four live states
-   read at a glance across a room — which is the actual use: the owner scanning a board, not
-   reading a label. *@
+﻿@* Where an order is, everywhere it appears.
+
+   The three fixed statuses keep fixed colours, because they mean the same thing in every
+   restaurant: pending is asking the owner for something, paid is done, cancelled is dead.
+
+   The stages between them cannot have fixed colours — there is no fixed set of them any more —
+   so they cycle a small palette by position on the board. Position rather than name, so the
+   colours stay stable when a stage is renamed and stay distinct when one is inserted. *@
 
 <span class="ost ost-@Key" title="@Title">
     <span class="ost-dot" aria-hidden="true"></span>
@@ -10,36 +15,39 @@
 @code {
     [Parameter, EditorRequired] public OrderStatus Status { get; set; }
 
-    /// <summary>Shown alongside the status when an order has picked up items since its last KOT.</summary>
+    /// <summary>The stage's own name. Ignored unless the status is InProgress.</summary>
+    [Parameter] public string? StageName { get; set; }
+
+    /// <summary>Its position on the board, which picks the colour. Zero-based.</summary>
+    [Parameter] public int StageIndex { get; set; }
+
+    /// <summary>Shown alongside when an order has picked up items since its last KOT.</summary>
     [Parameter] public bool HasNewItems { get; set; }
+
+    /// <summary>Four is enough to keep neighbouring columns distinct; beyond that it repeats.</summary>
+    private const int PaletteSize = 4;
 
     private string Key => Status switch
     {
         OrderStatus.Pending => "pending",
-        OrderStatus.Preparing => "preparing",
-        OrderStatus.Ready => "ready",
-        OrderStatus.Served => "served",
         OrderStatus.Completed => "completed",
-        _ => "cancelled"
+        OrderStatus.Cancelled => "cancelled",
+        _ => $"stage-{Math.Abs(StageIndex) % PaletteSize}"
     };
 
     private string Label => Status switch
     {
         OrderStatus.Pending => "Pending",
-        OrderStatus.Preparing => "Preparing",
-        OrderStatus.Ready => "Ready",
-        OrderStatus.Served => "Served",
         OrderStatus.Completed => "Paid",
-        _ => "Cancelled"
+        OrderStatus.Cancelled => "Cancelled",
+        _ => StageName ?? "In progress"
     };
 
     private string Title => Status switch
     {
-        OrderStatus.Pending => "Waiting for the owner to confirm",
-        OrderStatus.Preparing => "In the kitchen",
-        OrderStatus.Ready => "Ready to take out",
-        OrderStatus.Served => "On the table, not paid yet",
+        OrderStatus.Pending => "Waiting for the owner to send it to the kitchen",
         OrderStatus.Completed => "Paid",
-        _ => "Cancelled"
+        OrderStatus.Cancelled => "Cancelled",
+        _ => StageName is null ? "In progress" : $"In the {StageName} stage"
     };
 }

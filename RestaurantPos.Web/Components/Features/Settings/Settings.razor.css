@@ -61,3 +61,20 @@
     border-top: 1px solid var(--mud-palette-lines-default);
     font-weight: 700;
 }
+
+/* The workflow summary. A numbered list because the order is the point — these are the board's
+   columns left to right, and payment comes off the last one. */
+.set-stages {
+    margin: 0 0 0.75rem;
+    padding-inline-start: 1.25rem;
+}
+
+    .set-stages li {
+        padding: 0.1875rem 0;
+    }
+
+.set-stage-name {
+    font-size: 0.875rem;
+    font-weight: 600;
+    margin-inline-end: 0.375rem;
+}

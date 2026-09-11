@@ -11,6 +11,8 @@ public sealed record LiveOrderRow(
     int Id,
     int OrderNum,
     OrderStatus Status,
+    int? OrderStageId,
+    string? StageName,
     OrderType OrderType,
     int? AreaId,
     string? AreaName,
@@ -30,6 +32,18 @@ public sealed record LiveOrderRow(
     /// No column, no state churn, and the board can never disagree with what is actually cooking.
     /// </summary>
     public bool HasNewItems => UnprintedLineCount > 0 && Status != OrderStatus.Pending;
+
+    /// <summary>
+    /// What the board's column heading says for this order. Pending has no stage of its own —
+    /// it is not in the workflow yet — so it keeps a fixed label.
+    /// </summary>
+    public string StatusLabel => Status switch
+    {
+        OrderStatus.Pending => "Pending",
+        OrderStatus.Completed => "Paid",
+        OrderStatus.Cancelled => "Cancelled",
+        _ => StageName ?? "In progress"
+    };
 
     /// <summary>"G1", "Garden", or "Take-away" — whatever identifies this order at a glance.</summary>
     public string PlacementLabel =>
@@ -88,6 +102,8 @@ public sealed record OrderDetail(
     int BusinessDayId,
     int OrderNum,
     OrderStatus Status,
+    int? OrderStageId,
+    string? StageName,
     OrderType OrderType,
     int? AreaId,
     string? AreaName,
@@ -142,6 +158,7 @@ public sealed record TableTile(
     int? OrderId,
     int? OrderNum,
     OrderStatus? OrderStatus,
+    string? StageName,
     int? OrderTotalPaisa,
     string? TakenByUserId,
     string? TakenByName);
@@ -151,6 +168,7 @@ public sealed record AreaOrderTile(
     int Id,
     int OrderNum,
     OrderStatus Status,
+    string? StageName,
     int TotalPaisa,
     string TakenByUserId,
     string TakenByName);

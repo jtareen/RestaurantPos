@@ -435,23 +435,19 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("order_num");
 
+                    b.Property<int?>("OrderStageId")
+                        .HasColumnType("integer")
+                        .HasColumnName("order_stage_id");
+
                     b.Property<string>("OrderType")
                         .IsRequired()
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)")
                         .HasColumnName("order_type");
 
-                    b.Property<DateTime?>("ReadyAtUtc")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("ready_at_utc");
-
                     b.Property<int>("RoundingAdjustmentPaisa")
                         .HasColumnType("integer")
                         .HasColumnName("rounding_adjustment_paisa");
-
-                    b.Property<DateTime?>("ServedAtUtc")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("served_at_utc");
 
                     b.Property<int>("ServiceChargePaisa")
                         .HasColumnType("integer")
@@ -468,10 +464,14 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("character varying(10)")
                         .HasColumnName("service_charge_type");
 
+                    b.Property<DateTime?>("StageEnteredAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("stage_entered_at_utc");
+
                     b.Property<string>("Status")
                         .IsRequired()
-                        .HasMaxLength(10)
-                        .HasColumnType("character varying(10)")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
                         .HasColumnName("status");
 
                     b.Property<int>("SubtotalPaisa")
@@ -538,6 +538,10 @@ namespace RestaurantPos.Data.Migrations
                         .HasDatabaseName("ux_open_order_per_table")
                         .HasFilter("dining_table_id IS NOT NULL AND status NOT IN ('completed', 'cancelled')");
 
+                    b.HasIndex("OrderStageId")
+                        .HasDatabaseName("ix_order_stage")
+                        .HasFilter("status = 'in_progress'");
+
                     b.HasIndex("Status")
                         .HasDatabaseName("ix_order_status")
                         .HasFilter("status NOT IN ('completed', 'cancelled')");
@@ -578,7 +582,9 @@ namespace RestaurantPos.Data.Migrations
 
                             t.HasCheckConstraint("ck_order_service_charge_shape", "(service_charge_type = 'percent' AND service_charge_rate IS NOT NULL)\r\nOR (service_charge_type <> 'percent' AND service_charge_rate IS NULL)");
 
-                            t.HasCheckConstraint("ck_order_status", "status IN ('pending', 'preparing', 'ready', 'served', 'completed', 'cancelled')");
+                            t.HasCheckConstraint("ck_order_stage_shape", "(status = 'pending' AND order_stage_id IS NULL)\r\nOR (status = 'in_progress' AND order_stage_id IS NOT NULL\r\n    AND stage_entered_at_utc IS NOT NULL)\r\nOR status IN ('completed', 'cancelled')");
+
+                            t.HasCheckConstraint("ck_order_status", "status IN ('pending', 'in_progress', 'completed', 'cancelled')");
 
                             t.HasCheckConstraint("ck_order_tax_shape", "(tax_type = 'percent' AND tax_rate IS NOT NULL)\r\nOR (tax_type <> 'percent' AND tax_rate IS NULL)");
 
@@ -1444,6 +1450,66 @@ namespace RestaurantPos.Data.Migrations
                             t.HasCheckConstraint("ck_order_item_voided_quantity", "voided_quantity >= 0 AND voided_quantity < quantity");
 
                             t.HasCheckConstraint("ck_order_item_voided_shape", "((is_voided OR voided_quantity > 0)\r\n    AND voided_at_utc IS NOT NULL AND voided_by_user_id IS NOT NULL)\r\nOR (NOT is_voided AND voided_quantity = 0\r\n    AND voided_at_utc IS NULL AND voided_by_user_id IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.OrderStage", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("Hint")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("hint");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("name");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("sort_order");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.Property<bool>("WaitersMayAdvance")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("waiters_may_advance");
+
+                    b.HasKey("Id")
+                        .HasName("pk_order_stage");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("ux_order_stage_name");
+
+                    b.HasIndex("SortOrder")
+                        .HasDatabaseName("ix_order_stage_sort");
+
+                    b.ToTable("order_stage", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_order_stage_name", "length(trim(name)) > 0");
                         });
                 });
 
@@ -2986,6 +3052,12 @@ namespace RestaurantPos.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_customer_order_asp_net_users_cancelled_by_user_id");
 
+                    b.HasOne("RestaurantPos.Data.Entities.OrderStage", "OrderStage")
+                        .WithMany()
+                        .HasForeignKey("OrderStageId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_customer_order_order_stages_order_stage_id");
+
                     b.HasOne("RestaurantPos.Data.Identity.ApplicationUser", null)
                         .WithMany()
                         .HasForeignKey("TakenByUserId")
@@ -3017,6 +3089,8 @@ namespace RestaurantPos.Data.Migrations
                     b.Navigation("BusinessDay");
 
                     b.Navigation("DiningTable");
+
+                    b.Navigation("OrderStage");
                 });
 
             modelBuilder.Entity("RestaurantPos.Data.Entities.DealItem", b =>

@@ -6,6 +6,7 @@
 @implements IDisposable
 @inject OrderQueryService OrderQuery
 @inject OrderStatusService Status
+@inject OrderStageService Stages
 @inject OrderPrintService Printing
 @inject OrderNotifier Notifier
 @inject NavigationManager Nav
@@ -49,18 +50,23 @@
         }
         else
         {
-            <div class="lo-board">
+            <div class="lo-board" style="--lo-cols: @Columns.Count">
                 @foreach (var column in Columns)
                 {
-                    var rows = _orders.Where(o => o.Status == column.Status).ToList();
+                    var rows = RowsFor(column);
 
-                    <section class="lo-col" @key="column.Status">
+                    <section class="lo-col" @key="column.Key">
                         <header class="lo-col-head">
-                            <OrderStatusChip Status="column.Status" />
+                            <OrderStatusChip Status="column.Status"
+                                             StageName="@column.Name"
+                                             StageIndex="@column.Index" />
                             <span class="lo-col-count">@rows.Count</span>
                         </header>
 
-                        <p class="lo-col-hint">@column.Hint</p>
+                        @if (!string.IsNullOrWhiteSpace(column.Hint))
+                        {
+                            <p class="lo-col-hint">@column.Hint</p>
+                        }
 
                         <div class="lo-col-body">
                             @if (rows.Count == 0)
@@ -73,6 +79,8 @@
                                 {
                                     <LiveOrderCard @key="order.Id"
                                                    Order="order"
+                                                   NextStageName="@NextStageName(column)"
+                                                   StageIndex="@column.Index"
                                                    Expanded="@(_expandedId == order.Id)"
                                                    Lines="@(_expandedId == order.Id ? _lines : [])"
                                                    Disabled="@_busy"
@@ -80,8 +88,7 @@
                                                    OnOpen="Open"
                                                    OnMove="RequestMove"
                                                    OnConfirm="ConfirmAsync"
-                                                   OnReady="MarkReadyAsync"
-                                                   OnServed="MarkServedAsync"
+                                                   OnAdvance="AdvanceAsync"
                                                    OnPay="OpenPayment"
                                                    OnCancel="RequestCancel"
                                                    OnPrintBill="PrintBillAsync"
@@ -118,7 +125,7 @@
         <MudText Typo="Typo.body2">
             Nothing is charged and the table is freed straight away. This order won't appear in
             any sales total.
-            @if (_cancelTarget.Status is OrderStatus.Preparing or OrderStatus.Ready)
+            @if (_cancelTarget.Status == OrderStatus.InProgress)
             {
                 <text>A cancellation slip prints in the kitchen.</text>
             }
@@ -129,15 +136,51 @@
 </AppDialog>
 
 @code {
-    private sealed record Column(OrderStatus Status, string Hint);
+    /// <summary>
+    /// One column. Pending is always first and is not a stage — it is the queue of orders that
+    /// have not entered the workflow yet, and it exists whatever the owner has configured.
+    /// </summary>
+    private sealed record Column(
+        OrderStatus Status, int? StageId, string Name, string? Hint, int Index)
+    {
+        public string Key => StageId is { } id ? $"s{id}" : "pending";
+    }
 
-    private static readonly Column[] Columns =
-    [
-        new(OrderStatus.Pending, "Waiting for you to send to the kitchen"),
-        new(OrderStatus.Preparing, "Being cooked"),
-        new(OrderStatus.Ready, "Waiting to go out"),
-        new(OrderStatus.Served, "On the table, not paid")
-    ];
+    private IReadOnlyList<OrderStage> _stages = [];
+
+    private List<Column> Columns
+    {
+        get
+        {
+            var columns = new List<Column>
+            {
+                new(OrderStatus.Pending, null, "Pending", "Waiting for you to send to the kitchen", 0)
+            };
+
+            columns.AddRange(_stages.Select((s, i) =>
+                new Column(OrderStatus.InProgress, s.Id, s.Name, s.Hint, i)));
+
+            return columns;
+        }
+    }
+
+    private List<LiveOrderRow> RowsFor(Column column) =>
+        column.StageId is { } stageId
+            ? _orders.Where(o => o.OrderStageId == stageId).ToList()
+            : _orders.Where(o => o.Status == OrderStatus.Pending).ToList();
+
+    /// <summary>
+    /// The column after this one, which is what a card's button is labelled with. Null on the
+    /// last stage — and on Pending, whose button is Confirm rather than an advance.
+    /// </summary>
+    private string? NextStageName(Column column)
+    {
+        if (column.StageId is null) return null;
+
+        var next = _stages.SkipWhile(s => s.Id != column.StageId).Skip(1).FirstOrDefault();
+
+        return next?.Name;
+    }
 
     private IReadOnlyList<LiveOrderRow> _orders = [];
     private IReadOnlyList<OrderLineRow> _lines = [];
@@ -210,6 +253,8 @@
 
         try
         {
+            _stages = await Stages.ListActiveAsync();
+
             var rows = await OrderQuery.ListLiveAsync();
             _orders = await OrderQuery.WithNamesAsync(rows);
 
@@ -293,7 +338,7 @@
 
             if (!result.Succeeded) return result.FirstMessage("Couldn't confirm that order.");
 
-            Notify(order, OrderStatus.Preparing, $"Order #{order.OrderNum} is in the kitchen");
+            Notify(order, OrderStatus.InProgress, $"Order #{order.OrderNum} is in the kitchen");
 
             // The status is already committed. A silent printer is worth saying out loud but
             // must never undo the transition.
@@ -302,25 +347,21 @@
                 : $"Confirmed, but the KOT didn't print — {print.Error} Use Print new items to retry.";
         });
 
-    private async Task MarkReadyAsync(LiveOrderRow order) =>
+    /// <summary>
+    /// One verb for every column. What the waiter's phone says about it comes from the stage the
+    /// order landed in, so a restaurant that renames "Ready" to "At the pass" gets that wording
+    /// in the notification too, without a line of code changing.
+    /// </summary>
+    private async Task AdvanceAsync(LiveOrderRow order) =>
         await RunAsync(order, async () =>
         {
-            var result = await Status.MarkReadyAsync(order.Id);
+            var (result, stage) = await Status.AdvanceAsync(order.Id);
 
-            if (!result.Succeeded) return result.FirstMessage("Couldn't mark that ready.");
+            if (!result.Succeeded) return result.FirstMessage("Couldn't move that on.");
 
-            Notify(order, OrderStatus.Ready, $"Order #{order.OrderNum} is ready — {order.PlacementLabel}");
-            return null;
-        });
+            Notify(order, OrderStatus.InProgress,
+                $"Order #{order.OrderNum} — {stage!.Name} — {order.PlacementLabel}");
 
-    private async Task MarkServedAsync(LiveOrderRow order) =>
-        await RunAsync(order, async () =>
-        {
-            var result = await Status.MarkServedAsync(order.Id);
-
-            if (!result.Succeeded) return result.FirstMessage("Couldn't mark that served.");
-
-            Notify(order, OrderStatus.Served, $"Order #{order.OrderNum} served");
             return null;
         });
 

@@ -105,6 +105,16 @@ public class CustomerOrder
 
     public OrderStatus Status { get; set; } = OrderStatus.Pending;
 
+    /// <summary>
+    /// Which workflow step it is sitting in. Null while pending — the order has not been punched,
+    /// so it is not in the workflow yet — and kept afterwards, including once completed, so
+    /// history can still say which column a bill was in when it was paid.
+    ///
+    /// Restrict on delete: a stage that has ever held an order can only be retired, never
+    /// removed.
+    /// </summary>
+    public int? OrderStageId { get; set; }
+
     // --- Placement. Both mutable: an order can be moved between tables and areas. ---
 
     /// <summary>Required for dine-in, null for take-away.</summary>
@@ -146,8 +156,17 @@ public class CustomerOrder
 
     public DateTime CreatedAtUtc { get; set; }
     public DateTime? ConfirmedAtUtc { get; set; }
-    public DateTime? ReadyAtUtc { get; set; }
-    public DateTime? ServedAtUtc { get; set; }
+
+    /// <summary>
+    /// When the order entered the stage it is in now. Replaces the old ready_at / served_at
+    /// pair, which named two specific steps and so could not survive those steps becoming the
+    /// owner's to define.
+    ///
+    /// One column rather than a history table: the board needs "how long has this been sitting
+    /// here", and nothing has ever needed the full trail.
+    /// </summary>
+    public DateTime? StageEnteredAtUtc { get; set; }
+
     public DateTime? CompletedAtUtc { get; set; }
 
     // --- Cancellation: no money ever changed hands ---
@@ -173,6 +192,7 @@ public class CustomerOrder
     public string? VoidReason { get; set; }
 
     public BusinessDay BusinessDay { get; set; } = null!;
+    public OrderStage? OrderStage { get; set; }
     public Area? Area { get; set; }
     public DiningTable? DiningTable { get; set; }
     public ICollection<OrderItem> Items { get; set; } = new List<OrderItem>();

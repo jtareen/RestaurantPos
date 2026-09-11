@@ -9,6 +9,7 @@
 @inject UserPreferenceService Preferences
 @inject OrderAdminService OrderAdmin
 @inject OrderStatusService StatusService
+@inject OrderStageService Stages
 @inject OrderPrintService Printing
 @inject OrderNotifier Notifier
 @inject NavigationManager Nav
@@ -62,7 +63,8 @@ else
 
                 @if (_detail is not null)
                 {
-                    <OrderStatusChip Status="_detail.Status" HasNewItems="@HasUnsent" />
+                    <OrderStatusChip Status="_detail.Status" StageName="@_detail.StageName"
+                                     StageIndex="@StageIndex" HasNewItems="@HasUnsent" />
                 }
             </div>
 
@@ -266,22 +268,31 @@ else
     // The primary button is a single step in the flow, whatever that step happens to be. Unsaved
     // changes are folded into it rather than sitting behind a separate Save, because at a till
     // an unsaved cart that looks saved is how an order reaches the kitchen missing two items.
+    private IReadOnlyList<OrderStage> _stages = [];
+
+    private OrderStage? CurrentStage =>
+        _detail?.OrderStageId is { } id ? _stages.FirstOrDefault(s => s.Id == id) : null;
+
+    private int StageIndex =>
+        CurrentStage is { } s ? _stages.ToList().IndexOf(s) : 0;
+
+    private OrderStage? NextStage =>
+        _detail?.OrderStageId is { } id
+            ? _stages.SkipWhile(x => x.Id != id).Skip(1).FirstOrDefault()
+            : null;
+
     private string PrimaryLabel =>
         _detail is null ? "Confirm and print KOT"
         : _cart.IsDirty || (HasUnsent && _detail.Status != OrderStatus.Pending) ? "Send new items to kitchen"
-        : _detail.Status switch
-        {
-            OrderStatus.Pending => "Confirm and print KOT",
-            OrderStatus.Preparing => "Mark as ready",
-            OrderStatus.Ready => "Mark as served",
-            OrderStatus.Served => "Take payment",
-            _ => "Take payment"
-        };
+        : _detail.Status == OrderStatus.Pending ? "Confirm and print KOT"
+        // Named after where it goes, so the till and the board say the same word. At the end of
+        // the workflow there is nowhere left to go, and the next step is money.
+        : NextStage is { } next ? $"Move to {next.Name}"
+        : "Take payment";
 
     private string PrimaryIcon =>
         PrimaryLabel.StartsWith("Take") ? Icons.Material.Outlined.Payments
-        : PrimaryLabel.StartsWith("Mark as ready") ? Icons.Material.Outlined.DoneAll
-        : PrimaryLabel.StartsWith("Mark as served") ? Icons.Material.Outlined.RoomService
+        : PrimaryLabel.StartsWith("Move to") ? Icons.Material.Outlined.ArrowForward
         : Icons.Material.Outlined.Print;
 
     private Color PrimaryColour => PrimaryLabel.StartsWith("Take") ? Color.Success : Color.Primary;
@@ -294,6 +305,7 @@ else
 
         try
         {
+            _stages = await Stages.ListActiveAsync();
             _language = await Preferences.GetMenuLanguageAsync();
         }
         catch (Exception ex)
@@ -527,23 +539,17 @@ else
                 return;
             }
 
-            switch (_detail!.Status)
+            if (_detail!.Status == OrderStatus.Pending)
             {
-                case OrderStatus.Pending:
-                    await SendToKitchenAsync();
-                    break;
-
-                case OrderStatus.Preparing:
-                    await TransitionAsync(StatusService.MarkReadyAsync, OrderStatus.Ready, "marked ready");
-                    break;
-
-                case OrderStatus.Ready:
-                    await TransitionAsync(StatusService.MarkServedAsync, OrderStatus.Served, "marked served");
-                    break;
-
-                default:
-                    _payOpen = true;
-                    break;
+                await SendToKitchenAsync();
+            }
+            else if (NextStage is not null)
+            {
+                await AdvanceAsync();
+            }
+            else
+            {
+                _payOpen = true;
             }
         }
         catch (Exception ex)
@@ -636,24 +642,24 @@ else
         await ReloadDetailAsync();
     }
 
-    private async Task TransitionAsync(
-        Func<int, CancellationToken, Task<OperationResult>> action, OrderStatus to, string what)
+    private async Task AdvanceAsync()
     {
         if (_detail is null) return;
 
-        var result = await action(_detail.Id, default);
+        var (result, stage) = await StatusService.AdvanceAsync(_detail.Id);
 
         if (!result.Succeeded)
         {
-            Snackbar.Add(result.FirstMessage($"Couldn't get that {what}."), Severity.Error);
+            Snackbar.Add(result.FirstMessage("Couldn't move that on."), Severity.Error);
             return;
         }
 
         Notifier.NotifyStatusChanged(new OrderEvent(
-            _detail.Id, _detail.OrderNum, to, _detail.PlacementLabel, _detail.TakenByUserId,
-            $"Order #{_detail.OrderNum} {what}"));
+            _detail.Id, _detail.OrderNum, OrderStatus.InProgress, _detail.PlacementLabel,
+            _detail.TakenByUserId,
+            $"Order #{_detail.OrderNum} — {stage!.Name} — {_detail.PlacementLabel}"));
 
-        Snackbar.Add($"#{_detail.OrderNum} {what}.", Severity.Success);
+        Snackbar.Add($"#{_detail.OrderNum} moved to {stage.Name}.", Severity.Success);
         await ReloadDetailAsync();
     }
 
