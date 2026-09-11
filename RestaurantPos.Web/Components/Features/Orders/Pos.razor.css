@@ -115,13 +115,45 @@
         color: inherit;
     }
 
-/* auto-fit rather than a fixed pair: the row carries two buttons on a take-away order and three
-   on a dine-in one, and a fixed two-column grid would leave the third stranded on its own line. */
+/* Two columns, so the four secondary actions sit two-by-two rather than being squeezed into one
+   row. auto-fit was putting four buttons across a 22rem panel, which left "Undo changes" and
+   "Print bill" wrapping onto two lines each — a taller row than two clean ones. */
 .pos-secondary {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.5rem;
 }
+
+/* The primary action takes the room it can; cancel takes only what its label needs. The width
+   difference is what says which one is the ordinary move.
+
+   ::deep throughout, because both children are MudButton's own markup rather than this
+   component's — without it the flex rules matched nothing, which is what left cancel stretched
+   to the primary's height with its label broken across two lines. */
+.pos-primary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+    .pos-primary ::deep .mud-button-root {
+        white-space: nowrap;
+    }
+
+        .pos-primary ::deep .mud-button-root:first-child {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        /* Its own height, not the primary's. A 44px block of error colour beside the pay button
+       reads as a second action of equal weight, which is exactly what it is not. */
+        .pos-primary ::deep .mud-button-root:last-child:not(:first-child) {
+            flex: 0 0 auto;
+            align-self: center;
+            height: auto;
+            min-height: 0;
+            padding: 0.375rem 0.625rem;
+        }
 
 /* Below a laptop the till is not really usable side by side, so the cart drops underneath and
    the menu takes what is left. The waiter's sheet layout is the right answer on a phone. */

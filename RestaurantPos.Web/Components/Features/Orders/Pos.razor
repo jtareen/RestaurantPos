@@ -131,6 +131,16 @@ else
 
                 <Actions>
                     <div class="pos-secondary">
+                        @* Two jobs behind one button, because from the till they are the same
+                           intent: "undo what I just typed". On a new order there is nothing
+                           saved, so it empties the cart; on an existing one it drops the unsaved
+                           edits and reloads what the kitchen and the bill already know about.
+                           It can never remove a line the kitchen has seen. *@
+                        <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Outlined.Backspace"
+                                   Disabled="@(_busy || !CanClear)"
+                                   OnClick="@(() => _clearOpen = true)">@ClearLabel</MudButton>
+
                         <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
                                    StartIcon="@Icons.Material.Outlined.Percent"
                                    Disabled="@(_busy || _detail is null)"
@@ -151,17 +161,23 @@ else
                         }
                     </div>
 
-                    <MudButton Variant="Variant.Filled" Color="@PrimaryColour" Size="Size.Large" FullWidth="true"
-                               StartIcon="@PrimaryIcon"
-                               Disabled="@(_busy || !CanPrimary)"
-                               OnClick="PrimaryAsync">@PrimaryLabel</MudButton>
+                    @* Cancel sits beside the primary rather than under it. Under it, the last
+                       thing in the panel is the destructive one, which is the wrong shape for a
+                       row someone taps at speed. Beside it, the width itself says which is the
+                       ordinary action. *@
+                    <div class="pos-primary">
+                        <MudButton Variant="Variant.Filled" Color="@PrimaryColour" Size="Size.Large" FullWidth="true"
+                                   StartIcon="@PrimaryIcon"
+                                   Disabled="@(_busy || !CanPrimary)"
+                                   OnClick="PrimaryAsync">@PrimaryLabel</MudButton>
 
-                    @if (_detail is not null)
-                    {
-                        <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small"
-                                   Disabled="@_busy"
-                                   OnClick="RequestCancel">Cancel order</MudButton>
-                    }
+                        @if (_detail is not null)
+                        {
+                            <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small"
+                                       Disabled="@_busy"
+                                       OnClick="RequestCancel">Cancel order</MudButton>
+                        }
+                    </div>
                 </Actions>
             </CartPanel>
         </aside>
@@ -171,6 +187,31 @@ else
 <VariantPickerDialog Visible="@_pickerOpen" VisibleChanged="v => _pickerOpen = v"
                      Item="_pickerItem" Variants="_pickerVariants" Language="@_language"
                      OnPicked="OnVariantPickedAsync" />
+
+<AppDialog Visible="@_clearOpen" VisibleChanged="v => { if (!v) _clearOpen = false; }"
+           Title="@($"{ClearLabel} this order?")"
+           Subtitle="@PlacementLabel"
+           ConfirmText="@ClearLabel" ConfirmColor="Color.Error"
+           Busy="@_busy" BusyText="Clearing"
+           OnConfirm="ConfirmClearAsync" OnCancel="@(() => _clearOpen = false)">
+    @if (_clearOpen)
+    {
+        <MudText Typo="Typo.body2">
+            @if (_detail is null)
+            {
+                <text>Everything in the cart is removed. Nothing has been sent anywhere yet.</text>
+            }
+            else
+            {
+                <text>
+                    Anything added or changed since the last save is dropped. What the kitchen
+                    already has stays on the order — use the cancel button on a line to take that
+                    off.
+                </text>
+            }
+        </MudText>
+    }
+</AppDialog>
 
 <PunchedOrdersDialog Visible="@_punchedOpen" VisibleChanged="v => _punchedOpen = v" />
 
@@ -244,6 +285,17 @@ else
 @code {
     [Parameter] public int? OrderId { get; set; }
 
+    // Picking a table used to change nothing about the address, so the browser had no entry to
+    // go back to and Back left the POS entirely. Putting the placement in the query gives the
+    // menu screen a history entry of its own, which is what makes the browser button land on
+    // the table picker instead of on whatever page came before.
+
+    // Both attributes, not just the query one. On a routable component [SupplyParameterFromQuery]
+    // does not bind by itself — without [Parameter] these stay null however the URL reads.
+    [Parameter, SupplyParameterFromQuery(Name = "area")] public int? AreaQuery { get; set; }
+    [Parameter, SupplyParameterFromQuery(Name = "table")] public int? TableQuery { get; set; }
+    [Parameter, SupplyParameterFromQuery(Name = "away")] public bool? AwayQuery { get; set; }
+
     private readonly Cart _cart = new();
 
     // This person's own choice, not the restaurant's. Loaded once per page and re-read on
@@ -264,7 +316,7 @@ else
     private MenuTile? _pickerItem;
     private IReadOnlyList<VariantChoice> _pickerVariants = [];
 
-    private bool _payOpen, _voidOpen, _cancelOpen, _moveOpen, _punchedOpen;
+    private bool _payOpen, _voidOpen, _cancelOpen, _moveOpen, _punchedOpen, _clearOpen;
     private CartLine? _voidTarget;
     private string? _voidReason, _cancelReason;
     private int _voidQuantity = 1;
@@ -311,6 +363,14 @@ else
 
     private bool CanPrimary => _detail is not null || !_cart.IsEmpty;
 
+    /// <summary>
+    /// Nothing to clear when a new cart is empty, or when a saved order has no unsaved edits —
+    /// pressing it then would do nothing and look broken.
+    /// </summary>
+    private bool CanClear => _detail is null ? !_cart.IsEmpty : _cart.IsDirty;
+
+    private string ClearLabel => _detail is null ? "Clear" : "Undo changes";
+
     protected override async Task OnInitializedAsync()
     {
         Notifier.BoardChanged += OnBoardChanged;
@@ -330,10 +390,34 @@ else
 
     protected override async Task OnParametersSetAsync()
     {
-        if (OrderId is { } id && _detail?.Id != id)
+        if (OrderId is { } id)
         {
-            await LoadOrderAsync(id);
+            if (_detail?.Id != id) await LoadOrderAsync(id);
+            return;
         }
+
+        // No order in the route, so the query is the whole state. Compared before assigning:
+        // this runs on every parameter set, and reloading unconditionally would empty a cart
+        // someone is halfway through building.
+        var placement = PlacementFromQuery();
+
+        if (placement != _placement || _detail is not null)
+        {
+            _detail = null;
+            _placement = placement;
+            _cart.Load([]);
+        }
+    }
+
+    private OrderPlacement? PlacementFromQuery()
+    {
+        if (AwayQuery == true) return OrderPlacement.TakeAway;
+
+        if (AreaQuery is not { } areaId) return null;
+
+        return TableQuery is { } tableId
+            ? OrderPlacement.Table(areaId, tableId)
+            : OrderPlacement.Area(areaId);
     }
 
     private void OnBoardChanged() => InvokeAsync(async () =>
@@ -350,12 +434,16 @@ else
 
     private Task StartAsync(OrderPlacement placement)
     {
-        _placement = placement;
-        _detail = null;
-        _cart.Load([]);
+        // Navigate rather than assign, so the menu screen is a place the browser knows about.
+        Nav.NavigateTo(UrlFor(placement));
 
         return Task.CompletedTask;
     }
+
+    private static string UrlFor(OrderPlacement placement) =>
+        placement.OrderType == OrderType.TakeAway ? "/pos?away=true"
+        : placement.TableId is { } tableId ? $"/pos?area={placement.AreaId}&table={tableId}"
+        : $"/pos?area={placement.AreaId}";
 
     private Task OpenExistingAsync(int orderId)
     {
@@ -410,17 +498,12 @@ else
         StateHasChanged();
     }
 
-    private void Back()
-    {
-        if (_detail is not null)
-        {
-            Nav.NavigateTo("/orders");
-            return;
-        }
-
-        _placement = null;
-        _cart.Clear();
-    }
+    /// <summary>
+    /// Always the table picker, whether this is a new order or one opened from the board. It is
+    /// the POS's own home, and anything else makes the arrow mean two different things depending
+    /// on how the page was reached.
+    /// </summary>
+    private void Back() => Nav.NavigateTo("/pos");
 
     // ---- adding ----
 
@@ -508,6 +591,25 @@ else
         StateHasChanged();
 
         await Task.CompletedTask;
+    }
+
+    private async Task ConfirmClearAsync()
+    {
+        if (_busy) return;
+
+        _clearOpen = false;
+
+        // A saved order reloads rather than empties: the cart is a view of it, and throwing the
+        // view away means fetching it again. A new one has nothing behind it to fetch.
+        if (_detail is null)
+        {
+            _cart.Clear();
+            _menu?.Refresh();
+            StateHasChanged();
+            return;
+        }
+
+        await ReloadDetailAsync();
     }
 
     private async Task OnSearchAsync(string term)
@@ -603,7 +705,11 @@ else
         }
 
         Notifier.NotifyBoardChanged();
-        Nav.NavigateTo($"/pos/{orderId}");
+
+        // Replaces the "new order at table 5" entry rather than stacking on it. That table is
+        // occupied now, and browser-back onto a screen that would try to seat it again is a
+        // dead end.
+        Nav.NavigateTo($"/pos/{orderId}", replace: true);
     }
 
     private async Task<bool> SaveAsync()
@@ -731,7 +837,9 @@ else
             _detail = null;
             _placement = null;
 
-            Nav.NavigateTo("/pos");
+            // Replace: the order is closed, so going back to its URL would only bounce to the
+            // board with "that order is closed".
+            Nav.NavigateTo("/pos", replace: true);
         }
         finally
         {
@@ -847,7 +955,8 @@ else
             _detail = null;
             _placement = null;
 
-            Nav.NavigateTo("/pos");
+            // Same as payment: a cancelled order's URL is a dead end.
+            Nav.NavigateTo("/pos", replace: true);
         }
         finally
         {

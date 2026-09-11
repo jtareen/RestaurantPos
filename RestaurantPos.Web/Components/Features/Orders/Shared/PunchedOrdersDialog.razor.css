@@ -4,8 +4,12 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 0.5rem;
-    /* Roughly three rows before it scrolls, which is where a quick glance stops being quick. */
-    max-height: 22rem;
+    /* Grows with its contents and stops short of the viewport. The dialog's own chrome — title,
+       search box, padding — takes roughly 16rem, so the grid gets what is left of 85vh; below
+       that a nine-tile list would push its own top off the screen.
+
+       Not a fixed max-height: three rows was right for three rows and wrong for six. */
+    max-height: max(14rem, calc(85vh - 16rem));
     overflow-y: auto;
     padding: 2px;
 }

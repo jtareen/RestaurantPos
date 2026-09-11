@@ -85,3 +85,47 @@
                 background: linear-gradient(135deg, var(--brand-500), var(--brand-600));
                 color: #fff;
             }
+
+/* ---- Collapsed rail ----
+   The mini drawer keeps every destination one click away instead of two, which is the whole
+   reason to collapse rather than hide. At 64px only the icons fit, so the labels go and the
+   section headings with them — "Service" over a column of icons is a caption with nothing to
+   caption.
+
+   Ancestor selectors rather than ::deep: .nav-section and .nav-divider are this component's own
+   markup, so the scope attribute lands on them. MudBlazor's closed class has moved between
+   versions, so both spellings are matched. */
+.mud-drawer--closed .nav-section,
+.mud-drawer-mini--closed .nav-section {
+    display: none;
+}
+
+.mud-drawer--closed .nav-scroll,
+.mud-drawer-mini--closed .nav-scroll {
+    padding: 12px 8px 20px;
+}
+
+/* The dividers stay. They are the only thing left separating Service from Inventory from
+   Manage, and without them the rail is one undifferentiated column of glyphs. */
+.mud-drawer--closed .nav-divider,
+.mud-drawer-mini--closed .nav-divider {
+    margin: 8px 4px;
+}
+
+.mud-drawer--closed .nav-scroll ::deep .mud-navmenu .mud-nav-link,
+.mud-drawer-mini--closed .nav-scroll ::deep .mud-navmenu .mud-nav-link {
+    justify-content: center;
+    padding: 10px 0;
+}
+
+    /* MudBlazor hides this itself in most versions; stated here so the rail cannot end up
+       showing half a word if that changes. */
+    .mud-drawer--closed .nav-scroll ::deep .mud-navmenu .mud-nav-link .mud-nav-link-text,
+    .mud-drawer-mini--closed .nav-scroll ::deep .mud-navmenu .mud-nav-link .mud-nav-link-text {
+        display: none;
+    }
+
+    .mud-drawer--closed .nav-scroll ::deep .mud-navmenu .mud-nav-link .mud-nav-link-icon,
+    .mud-drawer-mini--closed .nav-scroll ::deep .mud-navmenu .mud-nav-link .mud-nav-link-icon {
+        margin-right: 0;
+    }

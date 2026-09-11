@@ -12,8 +12,12 @@
 <MudLayout>
     <MudAppBar Elevation="0"
                Style="border-bottom:1px solid #E3E7EC;">
+        @* No longer d-md-none. On a desktop this collapses the drawer to an icon rail rather
+           than hiding it: the till and the board want the width, and a rail keeps every
+           destination one click away instead of two. *@
         <MudIconButton Icon="@Icons.Material.Outlined.Menu" Edge="Edge.Start"
-                       OnClick="@(() => _drawer = !_drawer)" Class="d-md-none" />
+                       Title="@(_drawer ? "Collapse the menu" : "Expand the menu")"
+                       OnClick="@(() => _drawer = !_drawer)" />
 
         <div class="app-brand">
             <div class="app-brand-mark">
@@ -25,11 +29,6 @@
             </div>
         </div>
 
-        <div class="app-search">
-            <MudIcon Icon="@Icons.Material.Outlined.Search" Class="app-search-icon" />
-            <input class="app-search-input" type="search" placeholder="Search"
-                   @bind="_query" @bind:event="oninput" aria-label="Search" />
-        </div>
 
         <MudSpacer />
 
@@ -37,16 +36,21 @@
             @* Renders nothing for a waiter — the component authorizes itself. *@
             <BusinessDayButton />
 
-            <MudIconButton Icon="@Icons.Material.Outlined.NotificationsNone"
-                           Size="Size.Medium" Class="app-bar-icon" />
-            <MudIconButton Icon="@Icons.Material.Outlined.MailOutline"
-                           Size="Size.Medium" Class="app-bar-icon" />
+            @* Browser frame only. The app bar and sidebar stay — this reclaims the strip the
+               browser takes on a machine that is never actually browsed with. *@
+            <FullscreenButton />
+
             <UserMenu />
         </div>
     </MudAppBar>
 
+    @* Mini rather than Responsive: closing it on a desktop leaves a 64px rail of icons instead
+       of nothing at all. Below the breakpoint MudBlazor falls back to the usual overlay, which
+       is the right behaviour on a phone where a permanent rail would be a third of the width. *@
     <MudDrawer @bind-Open="_drawer" Elevation="0"
+               Variant="DrawerVariant.Mini"
                Width="256px"
+               MiniWidth="64px"
                Breakpoint="Breakpoint.Md"
                ClipMode="DrawerClipMode.Always"
                Style="border-right:1px solid #E3E7EC;">
@@ -85,7 +89,6 @@
     [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
 
     private bool _drawer = true;
-    private string _query = "";
     private bool _isOwner;
 
     private sealed record Crumb(string Label, string? Href = null);

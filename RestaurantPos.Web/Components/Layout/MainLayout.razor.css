@@ -43,47 +43,6 @@
     line-height: 1.2;
 }
 
-/* ---- Search ---- */
-.app-search {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    max-width: 420px;
-    height: 40px;
-    padding: 0 14px;
-    background: #F5F7F9;
-    border: 1px solid transparent;
-    border-radius: 10px;
-    transition: border-color .12s, background .12s;
-}
-
-    .app-search:focus-within {
-        background: #fff;
-        border-color: var(--brand-300);
-    }
-
-    .app-search ::deep .app-search-icon {
-        font-size: 1.1rem;
-        color: #9AA3AE;
-        flex: none;
-    }
-
-.app-search-input {
-    flex: 1;
-    min-width: 0;
-    border: none;
-    outline: none;
-    background: transparent;
-    font: inherit;
-    font-size: .85rem;
-    color: var(--ink);
-}
-
-    .app-search-input::placeholder {
-        color: #9AA3AE;
-    }
-
 /* ---- Right cluster ---- */
 .app-bar-right {
     display: flex;
@@ -91,9 +50,6 @@
     gap: 4px;
 }
 
-    .app-bar-right ::deep .app-bar-icon {
-        color: #7A8593;
-    }
 
 /* ---- Content surface ----
    Non-dense MudAppBar is 64px; MudMainContent already offsets for it. */
@@ -173,14 +129,6 @@ a.crumb:focus-visible {
     }
 
     .app-brand-text {
-        display: none;
-    }
-
-    .app-search {
-        max-width: none;
-    }
-
-    .app-bar-right ::deep .app-bar-icon:not(:last-child) {
         display: none;
     }
 }
