@@ -633,6 +633,7 @@ else
             Snackbar.Add(
                 !result.Succeeded ? result.FirstMessage("Couldn't send those to the kitchen.")
                 : kot.NothingToPrint ? "The kitchen already has everything on this order."
+                : kot.CounterOnly ? "Confirmed. Nothing on it for the kitchen."
                 : kot.Print.Succeeded ? "New items sent to the kitchen."
                 : $"Couldn't reach the kitchen printer — {kot.Print.Error}",
                 !result.Succeeded ? Severity.Error : kot.Print.Succeeded ? Severity.Success : Severity.Warning);

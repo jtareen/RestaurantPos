@@ -1192,6 +1192,12 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("character varying(120)")
                         .HasColumnName("name_ur");
 
+                    b.Property<bool>("SendsToKitchen")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("sends_to_kitchen");
+
                     b.Property<int>("SortOrder")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -1362,6 +1368,12 @@ namespace RestaurantPos.Data.Migrations
                     b.Property<int>("Quantity")
                         .HasColumnType("integer")
                         .HasColumnName("quantity");
+
+                    b.Property<bool>("SendsToKitchen")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("sends_to_kitchen");
 
                     b.Property<DateTime?>("StockDeductedAtUtc")
                         .HasColumnType("timestamp with time zone")

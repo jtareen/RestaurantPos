@@ -621,6 +621,7 @@ public sealed class OrderAdminService(
                 v.MenuItemId,
                 ItemName = v.MenuItem.NameEng,
                 ItemNameUr = v.MenuItem.NameUr,
+                v.MenuItem.SendsToKitchen,
                 ItemLive = v.MenuItem.IsActive && v.MenuItem.IsAvailable
             })
             .ToDictionaryAsync(v => v.Id, ct);
@@ -640,7 +641,8 @@ public sealed class OrderAdminService(
                     VariantName = c.MenuItemVariant.NameEng,
                     c.MenuItemVariant.MenuItemId,
                     ItemName = c.MenuItemVariant.MenuItem.NameEng,
-                    ItemNameUr = c.MenuItemVariant.MenuItem.NameUr
+                    ItemNameUr = c.MenuItemVariant.MenuItem.NameUr,
+                    c.MenuItemVariant.MenuItem.SendsToKitchen
                 }).ToList()
             })
             .ToDictionaryAsync(d => d.Id, ct);
@@ -677,6 +679,7 @@ public sealed class OrderAdminService(
                     ItemNameSnapshot = v.ItemName,
                     ItemNameUrSnapshot = v.ItemNameUr,
                     VariantNameSnapshot = v.NameEng,
+                    SendsToKitchen = v.SendsToKitchen,
                     Quantity = draft.Quantity,
                     UnitPricePaisa = v.PricePaisa,
                     TotalPricePaisa = v.PricePaisa * draft.Quantity,
@@ -708,6 +711,7 @@ public sealed class OrderAdminService(
                 LineType = LineType.DealHeader,
                 DealId = deal.Id,
                 DealNameSnapshot = deal.NameEng,
+                SendsToKitchen = false,
                 Quantity = draft.Quantity,
                 UnitPricePaisa = deal.PricePaisa,
                 TotalPricePaisa = deal.PricePaisa * draft.Quantity,
@@ -726,6 +730,7 @@ public sealed class OrderAdminService(
                     ItemNameSnapshot = component.ItemName,
                     ItemNameUrSnapshot = component.ItemNameUr,
                     VariantNameSnapshot = component.VariantName,
+                    SendsToKitchen = component.SendsToKitchen,
                     Quantity = component.Quantity * draft.Quantity,
                     UnitPricePaisa = 0,
                     TotalPricePaisa = 0,

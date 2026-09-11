@@ -23,6 +23,7 @@ public sealed record MenuItemRow(
     string? ImagePath,
     bool IsActive,
     bool IsAvailable,
+    bool SendsToKitchen,
     int SortOrder,
     int VariantCount,
     int DefaultPricePaisa,

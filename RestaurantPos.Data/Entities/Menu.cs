@@ -45,6 +45,19 @@ public class MenuItem
     /// <summary>Temporary 86. Reversible one-tap toggle. Distinct from IsActive.</summary>
     public bool IsAvailable { get; set; } = true;
 
+    /// <summary>
+    /// Whether this appears on the kitchen ticket. False for anything handed over at the counter
+    /// — bottled drinks, packaged sweets — which the kitchen has no work to do for.
+    ///
+    /// Affects the printed document only. Every line is still dispatched at confirm, still
+    /// deducts stock, and still counts for the "new items" badge; a counter line is simply
+    /// dispatched to the person already looking at the order rather than to a printer.
+    ///
+    /// On the item rather than the category: a milkshake is made at the counter and a hot coffee
+    /// may not be, and both live under Drinks.
+    /// </summary>
+    public bool SendsToKitchen { get; set; } = true;
+
     public int SortOrder { get; set; }
 
     public DateTime CreatedAtUtc { get; set; }

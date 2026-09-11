@@ -374,6 +374,10 @@
 
             if (kot.NothingToPrint) return "The kitchen already has everything on this order.";
 
+            // Something was dispatched, it just was not the kitchen's. Said plainly, or a
+            // silent printer is the only explanation left to reach for.
+            if (kot.CounterOnly) return "Confirmed. Nothing on it for the kitchen.";
+
             return kot.Print.Succeeded
                 ? null
                 : $"Couldn't reach the kitchen printer — {kot.Print.Error}";

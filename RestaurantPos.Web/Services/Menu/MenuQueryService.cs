@@ -67,6 +67,7 @@ public sealed class MenuQueryService(IDbContextFactory<AppDbContext> factory)
                 i.ImagePath,
                 i.IsActive,
                 i.IsAvailable,
+                i.SendsToKitchen,
                 i.SortOrder,
                 i.Variants.Count(),
                 // An item always has a default variant, but the projection cannot assume an
@@ -86,6 +87,7 @@ public sealed class MenuQueryService(IDbContextFactory<AppDbContext> factory)
             .Where(i => i.Id == itemId)
             .Select(i => new MenuItemRow(
                 i.Id, i.MenuCategoryId, i.NameEng, i.NameUr, i.ImagePath, i.IsActive, i.IsAvailable,
+                i.SendsToKitchen,
                 i.SortOrder,
                 i.Variants.Count(),
                 i.Variants.Where(v => v.IsDefault).Select(v => (int?)v.PricePaisa).FirstOrDefault() ?? 0,

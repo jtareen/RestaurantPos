@@ -107,10 +107,15 @@
            adds cold drinks must not have its karahi printed a second time. *@
         @if (Order.HasNewItems)
         {
+            @* Reads Confirm when the pending lines are all counter items, because pressing it
+               produces no paper. A button labelled Print that prints nothing looks broken even
+               when it worked. *@
             <MudButton Variant="Variant.Filled" Color="Color.Warning" Size="Size.Small" FullWidth="true"
-                       StartIcon="@Icons.Material.Outlined.Print"
+                       StartIcon="@(Order.HasKitchenNewItems ? Icons.Material.Outlined.Print : Icons.Material.Outlined.Check)"
                        Disabled="@Disabled"
-                       OnClick="() => OnPrintNewItems.InvokeAsync(Order)">Print new items</MudButton>
+                       OnClick="() => OnPrintNewItems.InvokeAsync(Order)">
+                @(Order.HasKitchenNewItems ? "Print new items" : "Confirm new items")
+            </MudButton>
         }
 
         @if (Order.Status == OrderStatus.Pending)

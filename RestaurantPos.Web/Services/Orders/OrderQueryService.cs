@@ -71,7 +71,10 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
 
             // Drives the "new items" badge. Voided lines never count — they are removals, not
             // additions, and they print their own cancellation slip at the moment of voiding.
-            o.Items.Count(l => !l.IsVoided && l.KotPrintedAtUtc == null)));
+            o.Items.Count(l => !l.IsVoided && l.KotPrintedAtUtc == null),
+
+            // The subset the kitchen would actually be told about.
+            o.Items.Count(l => !l.IsVoided && l.KotPrintedAtUtc == null && l.SendsToKitchen)));
 
     // ---- one order ----
 

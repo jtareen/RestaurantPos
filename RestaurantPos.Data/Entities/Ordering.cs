@@ -239,6 +239,16 @@ public class OrderItem
     /// <summary>Set on DealHeader rows only.</summary>
     public string? DealNameSnapshot { get; set; }
 
+    /// <summary>
+    /// Whether this line belongs on the kitchen ticket. Snapshotted like every other field here:
+    /// moving a drink to kitchen-made next month must not change what a bill reprinted from last
+    /// week says was sent where.
+    ///
+    /// False on a deal header, which carries no food of its own — its components each answer for
+    /// themselves.
+    /// </summary>
+    public bool SendsToKitchen { get; set; } = true;
+
     public int Quantity { get; set; }
 
     /// <summary>The money. Always 0 on DealComponent rows.</summary>

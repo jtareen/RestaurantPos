@@ -24,7 +24,8 @@ public sealed record LiveOrderRow(
     int TotalPaisa,
     DateTime CreatedAtUtc,
     DateTime? ConfirmedAtUtc,
-    int UnprintedLineCount)
+    int UnprintedLineCount,
+    int UnprintedKitchenLineCount)
 {
     /// <summary>
     /// The "modified" indicator, derived rather than stored. An order past confirmation that
@@ -32,6 +33,12 @@ public sealed record LiveOrderRow(
     /// No column, no state churn, and the board can never disagree with what is actually cooking.
     /// </summary>
     public bool HasNewItems => UnprintedLineCount > 0 && Status != OrderStatus.Pending;
+
+    /// <summary>
+    /// Whether pressing the new-items button will actually produce paper. False when everything
+    /// waiting is a counter item, which is what makes the button say Confirm instead of Print.
+    /// </summary>
+    public bool HasKitchenNewItems => UnprintedKitchenLineCount > 0;
 
     /// <summary>
     /// What the board's column heading says for this order. Pending has no stage of its own —

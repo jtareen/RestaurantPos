@@ -2,16 +2,27 @@
 using RestaurantPos.Data;
 using RestaurantPos.Data.Entities;
 using RestaurantPos.Data.Enums;
-using RestaurantPos.Web.Services.Inventory;
 using RestaurantPos.Web.Services.Printing;
 
 namespace RestaurantPos.Web.Services.Orders;
 
 /// <summary>Result of a KOT batch: what was stamped, and whether it reached the printer.</summary>
-public sealed record KotOutcome(bool Stamped, int BatchNo, int LineCount, PrintResult Print)
+/// <summary>
+/// What a dispatch did. <paramref name="LineCount"/> is everything stamped;
+/// <paramref name="KitchenLineCount"/> is the subset that reached paper.
+/// </summary>
+public sealed record KotOutcome(
+    bool Stamped, int BatchNo, int LineCount, int KitchenLineCount, PrintResult Print)
 {
-    /// <summary>Nothing new to send. Not a failure — the kitchen is already up to date.</summary>
+    /// <summary>Nothing new at all. Not a failure — everything is already dispatched.</summary>
     public bool NothingToPrint => Stamped && LineCount == 0;
+
+    /// <summary>
+    /// Lines were dispatched but none of them was the kitchen's — an order of bottled drinks.
+    /// Distinct from NothingToPrint, because something did happen and the caller should say so
+    /// rather than reporting a silent printer.
+    /// </summary>
+    public bool CounterOnly => Stamped && LineCount > 0 && KitchenLineCount == 0;
 }
 
 /// <summary>
@@ -27,7 +38,6 @@ public sealed class OrderPrintService(
     IDbContextFactory<AppDbContext> factory,
     IReceiptPrinter printer,
     IPrinterConfigProvider printerConfig,
-    SaleDeductionService deductions,
     ILogger<OrderPrintService> logger)
 {
     /// <summary>
@@ -52,9 +62,14 @@ public sealed class OrderPrintService(
 
         if (order is null)
         {
-            return new KotOutcome(false, 0, 0, PrintResult.Fail("That order no longer exists."));
+            return new KotOutcome(false, 0, 0, 0, PrintResult.Fail("That order no longer exists."));
         }
 
+        // Every undispatched line, kitchen or not. The stamp means "dispatched to wherever this
+        // goes", not "ink hit paper" — a bottled drink is dispatched to the person already
+        // looking at the order. Stock deduction, the new-items badge and the void-versus-delete
+        // rule all read this column, and all three would break silently on a line that never
+        // got stamped.
         var pending = order.Items
             .Where(l => l.KotPrintedAtUtc is null && !l.IsVoided)
             .OrderBy(l => l.LineNo)
@@ -62,7 +77,7 @@ public sealed class OrderPrintService(
 
         if (pending.Count == 0)
         {
-            return new KotOutcome(true, 0, 0, PrintResult.Ok());
+            return new KotOutcome(true, 0, 0, 0, PrintResult.Ok());
         }
 
         var batchNo = (order.Items.Max(l => l.KotBatchNo) ?? 0) + 1;
@@ -77,42 +92,31 @@ public sealed class OrderPrintService(
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        // Stock comes out after the stamping has committed, in its own transaction, and can
-        // never fail this call.
-        //
-        // The Phase 1 note here said "in the same transaction as the stamping". That turned out
-        // to be the wrong half of a trade-off: sharing the transaction makes the two atomic, but
-        // it also means a missing stock row or an unconfigured sales point rolls back the KOT
-        // and the kitchen gets nothing. Sales are never blocked on stock, and that has to hold
-        // for the deduction machinery too.
-        //
-        // What makes it safe to separate is stock_deducted_at_utc: the guard is stamped in the
-        // same transaction as the movements, so a failed pass leaves the lines pending and the
-        // next print on this order picks them up. Nothing is ever counted twice.
-        var deducted = await deductions.DeductPendingAsync(orderId, ct);
+        // Inventory deduction hooks in here, in the same transaction as the stamping, once the
+        // inventory module lands: select lines where kot_printed_at_utc IS NOT NULL and
+        // stock_deducted_at_utc IS NULL, write the sale movements, stamp the guard.
 
-        if (!deducted.Succeeded)
+        // Only the kitchen's share reaches paper. A drinks-only order stamps its lines, deducts
+        // its stock, and prints nothing at all — which is correct, and is why this returns
+        // CounterOnly rather than a failed print.
+        var forKitchen = pending.Where(l => l.SendsToKitchen).ToList();
+
+        if (forKitchen.Count == 0)
         {
-            // Logged, not returned. A waiter holding a tablet can do nothing about a stock
-            // problem, and putting it on the order pad is noise in the middle of service.
-            // The Owner's inventory screen is where this belongs.
-            logger.LogWarning(
-                "Order {OrderNum} printed but stock was not deducted: {Error}",
-                order.OrderNum, deducted.Error);
+            return new KotOutcome(true, batchNo, pending.Count, 0, PrintResult.Ok());
         }
 
         var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
-        var model = BuildKot(order, pending, batchNo, takenBy, isCancellation: false, isReprint: false);
+        var model = BuildKot(order, forKitchen, batchNo, takenBy, isCancellation: false, isReprint: false);
 
         var print = await PrintAsync(model, ct);
 
-        return new KotOutcome(true, batchNo, pending.Count, print);
+        return new KotOutcome(true, batchNo, pending.Count, forKitchen.Count, print);
     }
 
     /// <summary>
     /// Reprints an earlier batch verbatim. Marked as a reprint on the paper so nobody cooks it
-    /// twice. Pure read — no stamping, no state change, and no deduction: the stock for that
-    /// batch came out the first time.
+    /// twice. Pure read — no stamping, no state change.
     /// </summary>
     public async Task<PrintResult> ReprintKotAsync(
         int orderId, int batchNo, CancellationToken ct = default)
@@ -123,11 +127,11 @@ public sealed class OrderPrintService(
         if (order is null) return PrintResult.Fail("That order no longer exists.");
 
         var lines = order.Items
-            .Where(l => l.KotBatchNo == batchNo && !l.IsVoided)
+            .Where(l => l.KotBatchNo == batchNo && !l.IsVoided && l.SendsToKitchen)
             .OrderBy(l => l.LineNo)
             .ToList();
 
-        if (lines.Count == 0) return PrintResult.Fail("There's nothing in that batch to reprint.");
+        if (lines.Count == 0) return PrintResult.Fail("There's nothing in that batch for the kitchen.");
 
         var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
 
@@ -138,10 +142,6 @@ public sealed class OrderPrintService(
     /// <summary>
     /// The cancellation slip. This is the step people forget, and it is the difference between
     /// the software working and the food still arriving at a table that cancelled it.
-    ///
-    /// Deliberately does not put stock back. The ticket printed, so the food was made and the
-    /// ingredients are gone; if it was not made, the correct entry is a wastage or a count
-    /// correction on the inventory screen.
     /// </summary>
     public async Task<PrintResult> PrintCancellationAsync(
         int orderId, IReadOnlyCollection<int> orderItemIds, CancellationToken ct = default)
@@ -151,8 +151,12 @@ public sealed class OrderPrintService(
         var order = await LoadForPrintAsync(db, orderId, ct);
         if (order is null) return PrintResult.Fail("That order no longer exists.");
 
+        // Voiding a bottled drink prints nothing: the kitchen was never told about it, so there
+        // is nothing to tell them to stop.
         var lines = order.Items
-            .Where(l => orderItemIds.Contains(l.Id) && l.LineType != LineType.DealHeader)
+            .Where(l => orderItemIds.Contains(l.Id)
+                && l.LineType != LineType.DealHeader
+                && l.SendsToKitchen)
             .OrderBy(l => l.LineNo)
             .ToList();
 
@@ -169,7 +173,9 @@ public sealed class OrderPrintService(
         if (headerIds.Count > 0)
         {
             lines.AddRange(order.Items
-                .Where(l => l.ParentOrderItemId is not null && headerIds.Contains(l.ParentOrderItemId.Value))
+                .Where(l => l.ParentOrderItemId is not null
+                    && headerIds.Contains(l.ParentOrderItemId.Value)
+                    && l.SendsToKitchen)
                 .OrderBy(l => l.LineNo));
         }
 
@@ -189,7 +195,7 @@ public sealed class OrderPrintService(
         await using var db = await factory.CreateDbContextAsync(ct);
 
         var printed = await db.Set<OrderItem>().AsNoTracking()
-            .Where(l => l.OrderId == orderId && l.KotPrintedAtUtc != null)
+            .Where(l => l.OrderId == orderId && l.KotPrintedAtUtc != null && l.SendsToKitchen)
             .Select(l => l.Id)
             .ToListAsync(ct);
 

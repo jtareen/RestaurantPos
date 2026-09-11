@@ -248,6 +248,7 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
         b.Property(x => x.CancelReason).HasMaxLength(200);
         b.Property(x => x.VoidReason).HasMaxLength(200);
         b.Property(x => x.IsVoided).IsRequired().HasDefaultValue(false);
+
         b.Property(x => x.CreatedAtUtc).IsRequired();
 
         // --- Indexes ---
@@ -404,6 +405,9 @@ public class OrderItemConfig : IEntityTypeConfiguration<OrderItem>
         b.Property(x => x.VoidReason).HasMaxLength(200);
         b.Property(x => x.VoidedByUserId).HasMaxLength(450);
         b.Property(x => x.IsVoided).IsRequired().HasDefaultValue(false);
+        // True by default so the migration marks every existing line kitchen-bound, matching the
+        // menu-side default. The safe direction in both places.
+        b.Property(x => x.SendsToKitchen).IsRequired().HasDefaultValue(true);
 
         // Defaulted at the database too, so the migration fills existing rows without a script.
         b.Property(x => x.VoidedQuantity).IsRequired().HasDefaultValue(0);

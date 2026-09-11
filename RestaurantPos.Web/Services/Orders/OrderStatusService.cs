@@ -89,7 +89,7 @@ public sealed class OrderStatusService(
         if (userId is null || !isOwner)
         {
             return (OperationResult.Fail("Forbidden", "Only the owner can send items to the kitchen."),
-                new KotOutcome(false, 0, 0, PrintResult.Ok()));
+                new KotOutcome(false, 0, 0, 0, PrintResult.Ok()));
         }
 
         var kot = await printing.PrintKotAsync(orderId, ct);
