@@ -212,12 +212,26 @@
 }
 
 .cart-amount {
-    min-width: 4.5rem;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    min-width: 5.5rem;
     text-align: right;
-    font-size: 0.875rem;
-    font-weight: 600;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+}
+
+/* Quieter than the total beneath it: the working, not the result. */
+.cart-calc {
+    font-size: 0.6875rem;
+    line-height: 1.3;
+    color: var(--mud-palette-text-secondary);
+}
+
+.cart-sum {
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.3;
 }
 
 .cart-actions {

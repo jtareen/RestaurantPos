@@ -78,3 +78,93 @@
     font-size: 0.8125rem;
     color: var(--mud-palette-text-secondary);
 }
+
+/* ---- view switcher ---- */
+
+.lo-views {
+    display: flex;
+    gap: 0.25rem;
+    padding: 2px;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 999px;
+    background: var(--mud-palette-background-gray);
+}
+
+.lo-view {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.3125rem 0.75rem;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--mud-palette-text-secondary);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+    .lo-view.is-on {
+        background: var(--mud-palette-surface);
+        color: var(--mud-palette-primary);
+        box-shadow: 0 1px 2px rgb(16 24 40 / 10%);
+    }
+
+    .lo-view:focus-visible {
+        outline: 2px solid var(--mud-palette-primary);
+        outline-offset: 2px;
+    }
+
+.lo-view-count {
+    min-width: 1.125rem;
+    padding: 0 0.25rem;
+    border-radius: 999px;
+    background: var(--mud-palette-lines-default);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.lo-view.is-on .lo-view-count {
+    background: color-mix(in srgb, var(--mud-palette-primary) 14%, transparent);
+}
+
+.lo-search {
+    flex: 1 1 16rem;
+    max-width: 24rem;
+}
+
+    .lo-search ::deep .field {
+        margin-bottom: 0;
+    }
+
+/* ---- list views ----
+   Four across, which is the count that keeps a card wide enough to read a table code and a total
+   without either wrapping. Below that it steps down rather than shrinking further. */
+.lo-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.75rem;
+    padding: 0.75rem;
+    align-items: start;
+}
+
+@media (max-width: 1400px) {
+    .lo-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 1000px) {
+    .lo-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 640px) {
+    .lo-grid {
+        grid-template-columns: 1fr;
+    }
+}

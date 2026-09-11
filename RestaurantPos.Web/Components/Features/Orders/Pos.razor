@@ -27,6 +27,12 @@
 {
     <TablePanel Title="Point of sale" Subtitle="Pick a table, an area, or take-away.">
         <Actions>
+            @* Answers "has table 7's food gone in" without abandoning a half-built cart, which
+               is what walking to the board would cost. *@
+            <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
+                       StartIcon="@Icons.Material.Outlined.Visibility"
+                       OnClick="@(() => _punchedOpen = true)">In the kitchen</MudButton>
+
             <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
                        StartIcon="@Icons.Material.Outlined.ViewKanban"
                        OnClick="@(() => Nav.NavigateTo("/orders"))">Live orders</MudButton>
@@ -57,6 +63,10 @@ else
                     <SearchBox @bind-Value="_search" Placeholder="Search the menu"
                                OnSearch="OnSearchAsync" />
                 </div>
+
+                <MudIconButton Icon="@Icons.Material.Outlined.Visibility" Size="Size.Small"
+                               Disabled="@_busy" title="See what's in the kitchen"
+                               OnClick="@(() => _punchedOpen = true)" />
 
                 <MenuLanguageToggle Value="@_language" ValueChanged="OnLanguageChangedAsync"
                                     Disabled="@_busy" />
@@ -162,6 +172,8 @@ else
                      Item="_pickerItem" Variants="_pickerVariants" Language="@_language"
                      OnPicked="OnVariantPickedAsync" />
 
+<PunchedOrdersDialog Visible="@_punchedOpen" VisibleChanged="v => _punchedOpen = v" />
+
 <MoveOrderDialog Visible="@_moveOpen" VisibleChanged="v => { if (!v) _moveOpen = false; }"
                  OrderId="@(_detail?.Id ?? 0)"
                  CurrentAreaId="@_detail?.AreaId"
@@ -252,7 +264,7 @@ else
     private MenuTile? _pickerItem;
     private IReadOnlyList<VariantChoice> _pickerVariants = [];
 
-    private bool _payOpen, _voidOpen, _cancelOpen, _moveOpen;
+    private bool _payOpen, _voidOpen, _cancelOpen, _moveOpen, _punchedOpen;
     private CartLine? _voidTarget;
     private string? _voidReason, _cancelReason;
     private int _voidQuantity = 1;

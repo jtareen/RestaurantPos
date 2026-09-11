@@ -60,7 +60,14 @@
                             }
                         </span>
 
-                        <span class="loc-line-amount">@line.PriceText</span>
+                        <span class="loc-line-amount">
+                            @if (!line.IsComponent)
+                            {
+                                <span class="loc-line-calc">@line.BillableQuantity &times; @Money.Format(line.UnitPricePaisa)</span>
+                            }
+
+                            <span class="loc-line-sum">@line.PriceText</span>
+                        </span>
                     </div>
                 }
             }

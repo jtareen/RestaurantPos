@@ -126,7 +126,12 @@
                             }
                         </div>
 
-                        <span class="cart-amount">@Money.Format(line.LineTotalPaisa)</span>
+                        @* The sum, not only the answer. "3 x Rs 250" is checkable against a
+                           menu at a glance; "Rs 750" has to be taken on trust. *@
+                        <span class="cart-amount">
+                            <span class="cart-calc">@line.BillableQuantity &times; @Money.Format(line.UnitPricePaisa)</span>
+                            <span class="cart-sum">@Money.Format(line.LineTotalPaisa)</span>
+                        </span>
 
                         <div class="cart-actions">
                             @if (line.IsPrinted)

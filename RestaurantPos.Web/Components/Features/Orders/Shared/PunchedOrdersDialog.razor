@@ -1,0 +1,135 @@
+﻿@inject OrderQueryService OrderQuery
+@inject NavigationManager Nav
+
+@* A glance at what is already cooking, without leaving the till.
+
+   The board answers this properly, but going there means abandoning a half-built cart. This is
+   the question asked mid-order — "has table 7's food gone in yet" — so it is read-only and one
+   Escape away from where you were.
+
+   Tapping a tile does leave, deliberately: at that point the answer was no and the next move is
+   to open the order.
+
+   Medium width rather than Small, because three tiles across a 400px dialog leaves each one too
+   narrow for a table code and a total without wrapping. *@
+
+<AppDialog Visible="@Visible" VisibleChanged="@VisibleChanged"
+           Title="Orders in the kitchen"
+           Subtitle="@Subtitle"
+           ShowCloseButton="true"
+           HideActions="true"
+           MaxWidth="MaxWidth.Medium">
+
+    @if (Visible)
+    {
+        <div class="field">
+            <SearchBox @bind-Value="_search" Placeholder="Table, order number or waiter" />
+        </div>
+
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (Rows.Count == 0)
+        {
+            <p class="field-hint">
+                @(_search.Length > 0 ? "Nothing matches that." : "Nothing is in the kitchen right now.")
+            </p>
+        }
+        else
+        {
+            @* Three across. A tile is scanned for its table code, so what matters is how many
+               land in one glance — a single column makes six orders a scroll. *@
+            <div class="pod-grid">
+                @foreach (var order in Rows)
+                {
+                    <button type="button" class="pod-tile" @key="order.Id"
+                            @onclick="() => Open(order)">
+                        <span class="pod-place">@order.PlacementLabel</span>
+
+                        <OrderStatusChip Status="order.Status" StageName="@order.StageName" />
+
+                        <span class="pod-total">@order.TotalText</span>
+
+                        <span class="pod-meta">
+                            #@order.OrderNum · @order.TakenByName
+                        </span>
+
+                        <span class="pod-meta">@Ago(order.CreatedAtUtc)</span>
+                    </button>
+                }
+            </div>
+        }
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    private IReadOnlyList<LiveOrderRow> _orders = [];
+    private string _search = "";
+    private bool _loading;
+    private bool _loaded;
+
+    private string Subtitle =>
+        _orders.Count == 0 ? "" : $"{_orders.Count} open";
+
+    private List<LiveOrderRow> Rows
+    {
+        get
+        {
+            var term = _search.Trim();
+
+            var rows = term.Length == 0
+                ? _orders
+                : _orders.Where(o =>
+                    o.OrderNum.ToString().Contains(term, StringComparison.OrdinalIgnoreCase)
+                    || (o.TableCode ?? "").Contains(term, StringComparison.OrdinalIgnoreCase)
+                    || (o.AreaName ?? "").Contains(term, StringComparison.OrdinalIgnoreCase)
+                    || o.TakenByName.Contains(term, StringComparison.OrdinalIgnoreCase));
+
+            return rows.OrderBy(o => o.CreatedAtUtc).ToList();
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible)
+        {
+            // Reloaded on each open rather than cached. It is a snapshot of a moving thing, and
+            // a stale one is worse than a half-second wait.
+            _loaded = false;
+            _search = "";
+            return;
+        }
+
+        if (_loaded) return;
+
+        _loaded = true;
+        _loading = true;
+
+        try
+        {
+            var rows = await OrderQuery.ListLiveAsync();
+            rows = await OrderQuery.WithNamesAsync(rows);
+
+            _orders = rows.Where(o => o.Status == OrderStatus.InProgress).ToList();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void Open(LiveOrderRow order) => Nav.NavigateTo($"/pos/{order.Id}");
+
+    private static string Ago(DateTime utc)
+    {
+        var span = DateTime.UtcNow - utc;
+
+        return span.TotalMinutes < 1 ? "just now"
+            : span.TotalHours < 1 ? $"{(int)span.TotalMinutes} min"
+            : $"{(int)span.TotalHours} hr";
+    }
+}
