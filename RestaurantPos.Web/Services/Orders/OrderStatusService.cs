@@ -3,6 +3,7 @@ using RestaurantPos.Data;
 using RestaurantPos.Data.Entities;
 using RestaurantPos.Data.Enums;
 using RestaurantPos.Web.Services.Common;
+using RestaurantPos.Web.Services.Inventory;
 using RestaurantPos.Web.Services.Printing;
 
 namespace RestaurantPos.Web.Services.Orders;
@@ -30,6 +31,7 @@ public sealed class OrderStatusService(
     IDbContextFactory<AppDbContext> factory,
     OrderPrintService printing,
     OrderStageService stages,
+    SaleDeductionService deductions,
     CurrentUser currentUser,
     ILogger<OrderStatusService> logger)
 {
@@ -259,10 +261,24 @@ public sealed class OrderStatusService(
         order.CancelledByUserId = userId;
         order.CancelReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
 
-        await db.SaveChangesAsync(ct);
+        // Cancelling a whole order is the same question as voiding each of its lines, asked once.
+        // Kitchen lines keep their stock deducted — the food was made and wasted, which is what
+        // the KOT boundary exists to encode. Counter lines put theirs back, because the bottle
+        // was never opened.
+        //
+        // In a transaction with the status change: an order that is cancelled but whose drinks
+        // never came back on the shelf is worse than either outcome on its own.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
 
-        // Stock already deducted at KOT print stays deducted — the food was made and wasted,
-        // which is exactly what the KOT boundary is there to encode. No inventory logic needed.
+        foreach (var line in order.Items.Where(l => !l.IsVoided && !l.SendsToKitchen))
+        {
+            // Quantity, not the billable count. Everything still on the line is coming back.
+            await deductions.ReturnForVoidAsync(
+                db, line, line.Quantity - line.VoidedQuantity, userId, ct);
+        }
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
         var print = kitchenSawIt
             ? await printing.PrintOrderCancellationAsync(orderId, ct)

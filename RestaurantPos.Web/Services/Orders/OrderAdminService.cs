@@ -4,6 +4,7 @@ using RestaurantPos.Data.Entities;
 using RestaurantPos.Data.Enums;
 using RestaurantPos.Web.Services.BusinessDays;
 using RestaurantPos.Web.Services.Common;
+using RestaurantPos.Web.Services.Inventory;
 
 namespace RestaurantPos.Web.Services.Orders;
 
@@ -25,6 +26,7 @@ public sealed record SaveLinesOutcome(
 public sealed class OrderAdminService(
     IDbContextFactory<AppDbContext> factory,
     BusinessDayService businessDays,
+    SaleDeductionService deductions,
     CurrentUser currentUser,
     ILogger<OrderAdminService> logger)
 {
@@ -372,12 +374,21 @@ public sealed class OrderAdminService(
 
         var whole = line.VoidedQuantity + take >= line.Quantity;
 
+        // Stock goes back only for things the kitchen never touched — a sealed bottle returns to
+        // the fridge, a cooked karahi does not. Inside this transaction, because a void and its
+        // stock return are one decision and must not half-happen.
+        await deductions.ReturnForVoidAsync(db, line, take, userId, ct);
+
         if (whole)
         {
             Void(line, now, userId, reason);
 
             foreach (var component in order.Items.Where(c => c.ParentOrderItemId == line.Id && !c.IsVoided))
             {
+                // A deal's components each answer for themselves: the drink in a meal deal comes
+                // back, the burger does not.
+                await deductions.ReturnForVoidAsync(db, component, component.Quantity, userId, ct);
+
                 Void(component, now, userId, reason);
             }
         }

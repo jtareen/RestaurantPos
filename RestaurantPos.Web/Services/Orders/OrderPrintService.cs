@@ -2,6 +2,7 @@
 using RestaurantPos.Data;
 using RestaurantPos.Data.Entities;
 using RestaurantPos.Data.Enums;
+using RestaurantPos.Web.Services.Inventory;
 using RestaurantPos.Web.Services.Printing;
 
 namespace RestaurantPos.Web.Services.Orders;
@@ -38,6 +39,7 @@ public sealed class OrderPrintService(
     IDbContextFactory<AppDbContext> factory,
     IReceiptPrinter printer,
     IPrinterConfigProvider printerConfig,
+    SaleDeductionService deductions,
     ILogger<OrderPrintService> logger)
 {
     /// <summary>
@@ -92,9 +94,21 @@ public sealed class OrderPrintService(
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        // Inventory deduction hooks in here, in the same transaction as the stamping, once the
-        // inventory module lands: select lines where kot_printed_at_utc IS NOT NULL and
-        // stock_deducted_at_utc IS NULL, write the sale movements, stamp the guard.
+        // Stock comes off here: after the stamping has committed, before the printer is spoken
+        // to. Before, because printing opens a socket and a printer that has been switched off
+        // holds this for seconds — the kitchen's stock should already be right by then.
+        //
+        // Never awaited for its result beyond logging. A missing stock row or an unconfigured
+        // sales point must not stop food being cooked, and the service's own guard column means
+        // anything it could not do stays pending for the next pass rather than being lost.
+        var deduction = await deductions.DeductPendingAsync(order.Id, ct);
+
+        if (!deduction.Succeeded)
+        {
+            logger.LogError(
+                "Order {OrderNum}: KOT printed but stock was not deducted — {Error}",
+                order.OrderNum, deduction.Error);
+        }
 
         // Only the kitchen's share reaches paper. A drinks-only order stamps its lines, deducts
         // its stock, and prints nothing at all — which is correct, and is why this returns
