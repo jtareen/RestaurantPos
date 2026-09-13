@@ -1310,6 +1310,11 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("character varying(120)")
                         .HasColumnName("deal_name_snapshot");
 
+                    b.Property<string>("DealNameUrSnapshot")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("deal_name_ur_snapshot");
+
                     b.Property<bool>("IsVoided")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -1392,6 +1397,11 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("character varying(60)")
                         .HasColumnName("variant_name_snapshot");
 
+                    b.Property<string>("VariantNameUrSnapshot")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("variant_name_ur_snapshot");
+
                     b.Property<string>("VoidReason")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
@@ -1445,7 +1455,7 @@ namespace RestaurantPos.Data.Migrations
                         {
                             t.HasCheckConstraint("ck_order_item_component_shape", "(line_type = 'deal_component' AND parent_order_item_id IS NOT NULL\r\n    AND unit_price_paisa = 0 AND total_price_paisa = 0\r\n    AND menu_item_id IS NOT NULL AND item_name_snapshot IS NOT NULL)\r\nOR (line_type <> 'deal_component' AND parent_order_item_id IS NULL)");
 
-                            t.HasCheckConstraint("ck_order_item_deal_header_shape", "(line_type = 'deal_header' AND deal_id IS NOT NULL\r\n    AND deal_name_snapshot IS NOT NULL AND menu_item_id IS NULL)\r\nOR (line_type <> 'deal_header' AND deal_name_snapshot IS NULL)");
+                            t.HasCheckConstraint("ck_order_item_deal_header_shape", "(line_type = 'deal_header' AND deal_id IS NOT NULL\r\n    AND deal_name_snapshot IS NOT NULL AND menu_item_id IS NULL)\r\nOR (line_type <> 'deal_header' AND deal_name_snapshot IS NULL\r\n    AND deal_name_ur_snapshot IS NULL)");
 
                             t.HasCheckConstraint("ck_order_item_deduction_after_kot", "stock_deducted_at_utc IS NULL OR kot_printed_at_utc IS NOT NULL");
 

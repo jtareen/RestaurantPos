@@ -30,19 +30,32 @@ public sealed record KotPrintModel
     /// <summary>Set on a reprint of an earlier batch, so nobody cooks it twice.</summary>
     public bool IsReprint { get; init; }
 
-    public required IReadOnlyList<KotPrintLine> Lines { get; init; }
+    /// <summary>
+    /// Plain items and deals together, in the waiter's entry order. A deal is one entry carrying
+    /// its components, not a component list each repeating the deal's name — which is what the
+    /// flat shape here used to force, and why the deal name printed once per component.
+    /// </summary>
+    public required IReadOnlyList<KotPrintEntry> Entries { get; init; }
 }
 
-public sealed record KotPrintLine
+/// <summary>
+/// One line on a kitchen ticket. A deal is the same record with <see cref="Components"/> filled
+/// in, because everything a deal needs — a name in two languages, a quantity, a place in the
+/// order — is what a plain item needs too.
+/// </summary>
+public sealed record KotPrintEntry
 {
     public required int Quantity { get; init; }
     public required string Name { get; init; }
     public string? NameUr { get; init; }
     public string? VariantName { get; init; }
+    public string? VariantNameUr { get; init; }
     public string? Notes { get; init; }
 
-    /// <summary>Components print indented under their deal so the cook sees the grouping.</summary>
-    public string? DealName { get; init; }
+    /// <summary>Empty on a plain item.</summary>
+    public IReadOnlyList<KotPrintEntry> Components { get; init; } = [];
+
+    public bool IsDeal => Components.Count > 0;
 }
 
 /// <summary>
@@ -67,7 +80,7 @@ public sealed record BillPrintModel
     public required string TakenBy { get; init; }
     public required DateTime PrintedAtLocal { get; init; }
 
-    public required IReadOnlyList<BillPrintLine> Lines { get; init; }
+    public required IReadOnlyList<BillPrintEntry> Entries { get; init; }
 
     public required int SubtotalPaisa { get; init; }
     public int DiscountPaisa { get; init; }
@@ -96,19 +109,23 @@ public sealed record BillPrintModel
     public bool IsVoided { get; init; }
 }
 
-public sealed record BillPrintLine
+/// <summary>
+/// One charged line. A deal carries its components here rather than as sibling rows, so the
+/// builder can put the bundle's price underneath the things it bought — which is the order a
+/// customer reads it in.
+/// </summary>
+public sealed record BillPrintEntry
 {
     public required int Quantity { get; init; }
     public required string Name { get; init; }
     public string? NameUr { get; init; }
     public string? VariantName { get; init; }
+    public string? VariantNameUr { get; init; }
     public required int UnitPricePaisa { get; init; }
     public required int LineTotalPaisa { get; init; }
 
-    /// <summary>Carries the bundle price; its components print under it unpriced.</summary>
-    public bool IsDealHeader { get; init; }
-
-    public bool IsDealComponent { get; init; }
+    /// <summary>Empty on a plain item. Components are listed unpriced, under the name.</summary>
+    public IReadOnlyList<BillPrintComponent> Components { get; init; } = [];
 
     /// <summary>Struck lines still appear on the bill, excluded from the subtotal.</summary>
     public bool IsVoided { get; init; }
@@ -119,4 +136,16 @@ public sealed record BillPrintLine
     /// than having to trust the arithmetic.
     /// </summary>
     public int VoidedQuantity { get; init; }
+
+    public bool IsDeal => Components.Count > 0;
+}
+
+/// <summary>What came inside a deal. Never priced — the bundle price sits on the entry.</summary>
+public sealed record BillPrintComponent
+{
+    public required int Quantity { get; init; }
+    public required string Name { get; init; }
+    public string? NameUr { get; init; }
+    public string? VariantName { get; init; }
+    public string? VariantNameUr { get; init; }
 }

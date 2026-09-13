@@ -354,7 +354,8 @@ public class OrderItemConfig : IEntityTypeConfiguration<OrderItem>
             t.HasCheckConstraint("ck_order_item_deal_header_shape", """
                 (line_type = 'deal_header' AND deal_id IS NOT NULL
                     AND deal_name_snapshot IS NOT NULL AND menu_item_id IS NULL)
-                OR (line_type <> 'deal_header' AND deal_name_snapshot IS NULL)
+                OR (line_type <> 'deal_header' AND deal_name_snapshot IS NULL
+                    AND deal_name_ur_snapshot IS NULL)
                 """);
 
             t.HasCheckConstraint("ck_order_item_plain_shape", """
@@ -400,7 +401,9 @@ public class OrderItemConfig : IEntityTypeConfiguration<OrderItem>
         b.Property(x => x.ItemNameSnapshot).HasMaxLength(120);
         b.Property(x => x.ItemNameUrSnapshot).HasMaxLength(120);
         b.Property(x => x.VariantNameSnapshot).HasMaxLength(60);
+        b.Property(x => x.VariantNameUrSnapshot).HasMaxLength(60);
         b.Property(x => x.DealNameSnapshot).HasMaxLength(120);
+        b.Property(x => x.DealNameUrSnapshot).HasMaxLength(120);
         b.Property(x => x.Notes).HasMaxLength(200);
         b.Property(x => x.VoidReason).HasMaxLength(200);
         b.Property(x => x.VoidedByUserId).HasMaxLength(450);

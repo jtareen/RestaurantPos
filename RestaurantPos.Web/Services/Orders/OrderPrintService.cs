@@ -2,7 +2,9 @@
 using RestaurantPos.Data;
 using RestaurantPos.Data.Entities;
 using RestaurantPos.Data.Enums;
+using Microsoft.Extensions.Options;
 using RestaurantPos.Web.Services.Inventory;
+using RestaurantPos.Web.Services.Media;
 using RestaurantPos.Web.Services.Printing;
 
 namespace RestaurantPos.Web.Services.Orders;
@@ -40,6 +42,7 @@ public sealed class OrderPrintService(
     IReceiptPrinter printer,
     IPrinterConfigProvider printerConfig,
     SaleDeductionService deductions,
+    IOptions<ImageOptions> images,
     ILogger<OrderPrintService> logger)
 {
     /// <summary>
@@ -243,10 +246,32 @@ public sealed class OrderPrintService(
 
         var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
 
-        var lines = order.Items
-            .Where(l => l.LineType != LineType.DealComponent || ShowComponents)
+        // Components hang off their deal rather than sitting beside it as sibling rows, so the
+        // bundle's price can print underneath the things it bought — which is the order a
+        // customer reads it in, and the reason the old flat list could not produce it.
+        var components = ShowComponents
+            ? order.Items
+                .Where(l => l.LineType == LineType.DealComponent && l.ParentOrderItemId is not null)
+                .OrderBy(l => l.LineNo)
+                .GroupBy(l => l.ParentOrderItemId!.Value)
+                .ToDictionary(
+                    g => g.Key,
+                    g => (IReadOnlyList<BillPrintComponent>)g
+                        .Select(c => new BillPrintComponent
+                        {
+                            Quantity = c.Quantity,
+                            Name = c.ItemNameSnapshot ?? "",
+                            NameUr = c.ItemNameUrSnapshot,
+                            VariantName = c.VariantNameSnapshot,
+                            VariantNameUr = c.VariantNameUrSnapshot
+                        })
+                        .ToList())
+            : [];
+
+        var entries = order.Items
+            .Where(l => l.LineType != LineType.DealComponent)
             .OrderBy(l => l.LineNo)
-            .Select(l => new BillPrintLine
+            .Select(l => new BillPrintEntry
             {
                 Quantity = l.Quantity,
 
@@ -255,12 +280,16 @@ public sealed class OrderPrintService(
                 Name = l.LineType == LineType.DealHeader
                     ? l.DealNameSnapshot ?? ""
                     : l.ItemNameSnapshot ?? "",
-                NameUr = l.ItemNameUrSnapshot,
+                NameUr = l.LineType == LineType.DealHeader
+                    ? l.DealNameUrSnapshot
+                    : l.ItemNameUrSnapshot,
                 VariantName = l.LineType == LineType.DealHeader ? null : l.VariantNameSnapshot,
+                VariantNameUr = l.LineType == LineType.DealHeader ? null : l.VariantNameUrSnapshot,
                 UnitPricePaisa = l.UnitPricePaisa,
                 LineTotalPaisa = l.TotalPricePaisa,
-                IsDealHeader = l.LineType == LineType.DealHeader,
-                IsDealComponent = l.LineType == LineType.DealComponent,
+                Components = l.LineType == LineType.DealHeader
+                    ? components.GetValueOrDefault(l.Id, [])
+                    : [],
                 IsVoided = l.IsVoided,
                 VoidedQuantity = l.VoidedQuantity
             })
@@ -281,7 +310,7 @@ public sealed class OrderPrintService(
             AreaName = order.Area?.Name,
             TakenBy = takenBy,
             PrintedAtLocal = DateTime.Now,
-            Lines = lines,
+            Entries = entries,
             SubtotalPaisa = order.SubtotalPaisa,
             DiscountPaisa = order.DiscountPaisa,
             DiscountLabel = Label("Discount", order.DiscountType, order.DiscountRate),
@@ -339,7 +368,62 @@ public sealed class OrderPrintService(
     {
         var headers = order.Items
             .Where(l => l.LineType == LineType.DealHeader)
-            .ToDictionary(l => l.Id, l => l.DealNameSnapshot);
+            .ToDictionary(l => l.Id);
+
+        // Deal headers carry nothing cookable, so the kitchen sees the components — but grouped
+        // under one copy of the deal's name rather than with the name repeated on every
+        // component, which is what the flat list used to produce.
+        var plain = new List<(int LineNo, KotPrintEntry Entry)>();
+        var deals = new Dictionary<int, (int LineNo, OrderItem Header, List<KotPrintEntry> Components)>();
+
+        foreach (var line in lines
+            .Where(l => l.LineType != LineType.DealHeader)
+            .OrderBy(l => l.LineNo))
+        {
+            var entry = new KotPrintEntry
+            {
+                // On a cancellation slip this has to be what is being *taken off*, not what the
+                // line holds. A partial cancel says "one fewer roti"; a whole-line void and an
+                // order-level cancel both say the full quantity, which is what these two
+                // fallbacks give.
+                Quantity = isCancellation && !line.IsVoided && line.VoidedQuantity > 0
+                    ? line.VoidedQuantity
+                    : line.Quantity,
+                Name = line.ItemNameSnapshot ?? "",
+                NameUr = line.ItemNameUrSnapshot,
+                VariantName = line.VariantNameSnapshot,
+                VariantNameUr = line.VariantNameUrSnapshot,
+                Notes = line.Notes
+            };
+
+            if (line.ParentOrderItemId is { } parentId && headers.TryGetValue(parentId, out var header))
+            {
+                if (!deals.TryGetValue(parentId, out var group))
+                {
+                    group = (header.LineNo, header, []);
+                    deals[parentId] = group;
+                }
+
+                group.Components.Add(entry);
+                continue;
+            }
+
+            plain.Add((line.LineNo, entry));
+        }
+
+        // Back into the waiter's entry order, so a deal sits where it was added rather than
+        // being swept to the end of the ticket.
+        var entries = plain
+            .Concat(deals.Values.Select(d => (d.LineNo, Entry: new KotPrintEntry
+            {
+                Quantity = d.Header.Quantity,
+                Name = d.Header.DealNameSnapshot ?? "",
+                NameUr = d.Header.DealNameUrSnapshot,
+                Components = d.Components
+            })))
+            .OrderBy(x => x.LineNo)
+            .Select(x => x.Entry)
+            .ToList();
 
         return new KotPrintModel
         {
@@ -355,29 +439,7 @@ public sealed class OrderPrintService(
             OrderNotes = order.Notes,
             IsCancellation = isCancellation,
             IsReprint = isReprint,
-
-            // Deal headers carry nothing cookable, so the kitchen sees the components instead,
-            // grouped under the deal name.
-            Lines = lines
-                .Where(l => l.LineType != LineType.DealHeader)
-                .Select(l => new KotPrintLine
-                {
-                    // On a cancellation slip this has to be what is being *taken off*, not what
-                    // the line holds. A partial cancel says "one fewer roti"; a whole-line void
-                    // and an order-level cancel both say the full quantity, which is what these
-                    // two fallbacks give.
-                    Quantity = isCancellation && !l.IsVoided && l.VoidedQuantity > 0
-                        ? l.VoidedQuantity
-                        : l.Quantity,
-                    Name = l.ItemNameSnapshot ?? "",
-                    NameUr = l.ItemNameUrSnapshot,
-                    VariantName = l.VariantNameSnapshot,
-                    Notes = l.Notes,
-                    DealName = l.ParentOrderItemId is not null
-                        ? headers.GetValueOrDefault(l.ParentOrderItemId.Value)
-                        : null
-                })
-                .ToList()
+            Entries = entries
         };
     }
 
@@ -400,7 +462,20 @@ public sealed class OrderPrintService(
 
         try
         {
-            return File.Exists(path) ? await File.ReadAllBytesAsync(path, ct) : null;
+            var resolved = ResolveMediaPath(path);
+
+            if (!File.Exists(resolved))
+            {
+                // Said out loud. A logo that silently never prints looks like a printing bug
+                // and is almost always a path that did not resolve.
+                logger.LogWarning(
+                    "Logo is set to {Path} but there is no file at {Resolved}; "
+                    + "the bill will print without it", path, resolved);
+
+                return null;
+            }
+
+            return await File.ReadAllBytesAsync(resolved, ct);
         }
         catch (Exception ex)
         {
@@ -408,6 +483,32 @@ public sealed class OrderPrintService(
             logger.LogWarning(ex, "Couldn't read the logo at {Path}", path);
             return null;
         }
+    }
+
+    /// <summary>
+    /// Stored image paths are relative to the media root, not to the working directory, which is
+    /// what the raw value used to be tested against.
+    ///
+    /// Also accepts a value that is already absolute, and one carrying the public request prefix,
+    /// so a settings row written by hand or by an older build still resolves.
+    /// </summary>
+    private string ResolveMediaPath(string path)
+    {
+        if (Path.IsPathRooted(path)) return path;
+
+        var relative = path
+            .Replace('/', Path.DirectorySeparatorChar)
+            .TrimStart(Path.DirectorySeparatorChar);
+
+        var prefix = images.Value.RequestPath?.Trim('/', '\\');
+
+        if (!string.IsNullOrEmpty(prefix)
+            && relative.StartsWith(prefix + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            relative = relative[(prefix.Length + 1)..];
+        }
+
+        return Path.Combine(images.Value.RootPath, relative);
     }
 
     private static async Task<string> ResolveNameAsync(

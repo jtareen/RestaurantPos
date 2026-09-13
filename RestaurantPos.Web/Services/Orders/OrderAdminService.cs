@@ -627,6 +627,7 @@ public sealed class OrderAdminService(
             {
                 v.Id,
                 v.NameEng,
+                VariantNameUr = v.NameUr,
                 v.PricePaisa,
                 v.IsAvailable,
                 v.MenuItemId,
@@ -643,6 +644,7 @@ public sealed class OrderAdminService(
             {
                 d.Id,
                 d.NameEng,
+                DealNameUr = d.NameUr,
                 d.PricePaisa,
                 d.IsAvailable,
                 Components = d.DealItems.Select(c => new
@@ -650,6 +652,7 @@ public sealed class OrderAdminService(
                     c.MenuItemVariantId,
                     c.Quantity,
                     VariantName = c.MenuItemVariant.NameEng,
+                    VariantNameUr = c.MenuItemVariant.NameUr,
                     c.MenuItemVariant.MenuItemId,
                     ItemName = c.MenuItemVariant.MenuItem.NameEng,
                     ItemNameUr = c.MenuItemVariant.MenuItem.NameUr,
@@ -687,6 +690,7 @@ public sealed class OrderAdminService(
                     LineType = LineType.Item,
                     MenuItemId = v.MenuItemId,
                     MenuItemVariantId = v.Id,
+                    VariantNameUrSnapshot = v.VariantNameUr,
                     ItemNameSnapshot = v.ItemName,
                     ItemNameUrSnapshot = v.ItemNameUr,
                     VariantNameSnapshot = v.NameEng,
@@ -718,6 +722,7 @@ public sealed class OrderAdminService(
             // variant, and a deal that is later hard-deleted stays fully reconstructable.
             var header = new OrderItem
             {
+                DealNameUrSnapshot = deal.DealNameUr,
                 LineNo = lineNo++,
                 LineType = LineType.DealHeader,
                 DealId = deal.Id,
@@ -737,6 +742,7 @@ public sealed class OrderAdminService(
                     LineNo = lineNo++,
                     LineType = LineType.DealComponent,
                     MenuItemId = component.MenuItemId,
+                    VariantNameUrSnapshot = component.VariantNameUr,
                     MenuItemVariantId = component.MenuItemVariantId,
                     ItemNameSnapshot = component.ItemName,
                     ItemNameUrSnapshot = component.ItemNameUr,

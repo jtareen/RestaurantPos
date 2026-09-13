@@ -111,7 +111,7 @@ public sealed class PrintFontOptions
     /// Nastaliq loses its joins fast when rasterised small. 22 pt at 203 dpi is about the floor
     /// for a cook reading at arm's length under kitchen light.
     /// </summary>
-    public float UrduPointSize { get; set; } = 22f;
+    public float UrduPointSize { get; set; } = 10f;
 
     /// <summary>Used for the numeric side of an Urdu two-column row, and for PNG previews.</summary>
     public string PreviewMonospaceFamily { get; set; } = "Consolas";

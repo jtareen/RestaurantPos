@@ -239,6 +239,12 @@ public class OrderItem
     /// <summary>Set on DealHeader rows only.</summary>
     public string? DealNameSnapshot { get; set; }
 
+    /// <summary>Set on DealHeader rows only. Urdu bills rasterise from this.</summary>
+    public string? DealNameUrSnapshot { get; set; }
+
+    /// <summary>Kept out of the shaped Urdu run when null — the English variant prints beside it.</summary>
+    public string? VariantNameUrSnapshot { get; set; }
+
     /// <summary>
     /// Whether this line belongs on the kitchen ticket. Snapshotted like every other field here:
     /// moving a drink to kitchen-made next month must not change what a bill reprinted from last

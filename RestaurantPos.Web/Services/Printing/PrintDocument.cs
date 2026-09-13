@@ -41,30 +41,46 @@ public sealed record Columns(
     TextScale Scale = TextScale.Normal,
     int Indent = 0) : PrintBlock;
 
-/// <summary>
-/// Urdu text, shaped and rasterised. Its own block type so the decision lives in one place
-/// instead of every builder having to remember that Nastaliq cannot be sent as characters.
-/// </summary>
-public sealed record UrduLine(
-    string Text,
-    PrintAlign Align = PrintAlign.Right,
-    bool Bold = false,
-    float ScaleFactor = 1f) : PrintBlock;
+/// <summary>One run of Latin text inside a <see cref="MixedLine"/>, with its own size.</summary>
+public sealed record TextSegment(string Text, TextScale Scale = TextScale.Normal, bool Bold = false);
 
 /// <summary>
-/// An Urdu label against a numeric value, drawn as one full-width bitmap: label on the right,
-/// value on the left, which is the correct reading order for an Urdu bill.
+/// Several sizes on one physical line, with an optional right-aligned tail.
 ///
-/// This exists because mixing a raster label with an ESC/POS text column cannot be aligned — the
-/// two live in different coordinate systems. Drawing both into one image sidesteps that entirely
-/// and is what makes a genuinely Urdu receipt possible rather than an English one with Urdu
-/// item names bolted on.
+/// Exists for the bill header, where "Bill #5" has to be large enough to read across a counter
+/// while the business date beside it stays ordinary text. ESC/POS is happy to change size
+/// mid-line; what it cannot do is tell the renderer how wide the result is, so the padding is
+/// worked out here in normal-width character cells — a Wide or Large glyph costs two.
 /// </summary>
-public sealed record UrduColumns(
-    string LabelUr,
-    string Value,
+public sealed record MixedLine(IReadOnlyList<TextSegment> Segments, string? Right = null) : PrintBlock;
+
+/// <summary>
+/// One row whose name is Urdu, shaped and rasterised, with optional Latin text around it.
+///
+/// Nastaliq cannot be sent as characters — no thermal printer carries it in ROM — so the Urdu
+/// run becomes a bitmap. The Latin parts are drawn into that same bitmap rather than emitted as
+/// separate ESC/POS text, because a raster and a text line live in different coordinate systems
+/// and cannot be aligned against each other.
+///
+/// Keeping the Latin parts as their own draw calls is also what keeps the shaping honest: a
+/// quantity or an English variant name never enters the Urdu run, so there is no bidirectional
+/// text to reorder and nothing for the shaper to get wrong.
+/// </summary>
+/// <param name="FallbackText">
+/// What to print instead when the Urdu font is missing or the raster fails. Never null: a row
+/// that cannot be drawn in Urdu prints in English rather than vanishing, which is the one
+/// behaviour a kitchen ticket cannot do without.
+/// </param>
+public sealed record UrduRow(
+    string UrduText,
+    string FallbackText,
+    string? LatinPrefix = null,
+    string? LatinSuffix = null,
+    string? Value = null,
+    int Indent = 0,
     bool Bold = false,
-    float ScaleFactor = 1f) : PrintBlock;
+    float ScaleFactor = 1f,
+    TextScale FallbackScale = TextScale.Normal) : PrintBlock;
 
 public sealed record Divider(char Character = '-') : PrintBlock;
 
@@ -103,20 +119,6 @@ public sealed class PrintDocument
         return this;
     }
 
-    public PrintDocument Urdu(
-        string? text,
-        PrintAlign align = PrintAlign.Right,
-        bool bold = false,
-        float scaleFactor = 1f)
-    {
-        if (!string.IsNullOrWhiteSpace(text))
-        {
-            Blocks.Add(new UrduLine(text, align, bold, scaleFactor));
-        }
-
-        return this;
-    }
-
     public PrintDocument Cols(
         string left,
         string right,
@@ -128,9 +130,42 @@ public sealed class PrintDocument
         return this;
     }
 
-    public PrintDocument UrduCols(string labelUr, string value, bool bold = false, float scaleFactor = 1f)
+    public PrintDocument Mixed(IReadOnlyList<TextSegment> segments, string? right = null)
     {
-        Blocks.Add(new UrduColumns(labelUr, value, bold, scaleFactor));
+        Blocks.Add(new MixedLine(segments, right));
+        return this;
+    }
+
+    /// <summary>
+    /// Adds an Urdu row, or the English fallback when there is no Urdu name for this line. The
+    /// caller never has to check: passing a null or blank <paramref name="urduText"/> is how a
+    /// half-translated menu stays printable.
+    /// </summary>
+    public PrintDocument UrduRow(
+        string? urduText,
+        string fallbackText,
+        string? latinPrefix = null,
+        string? latinSuffix = null,
+        string? value = null,
+        int indent = 0,
+        bool bold = false,
+        float scaleFactor = 1f,
+        TextScale fallbackScale = TextScale.Normal)
+    {
+        if (string.IsNullOrWhiteSpace(urduText))
+        {
+            return Cols(
+                (latinPrefix ?? "") + fallbackText + (latinSuffix ?? ""),
+                value ?? "",
+                bold,
+                fallbackScale,
+                indent);
+        }
+
+        Blocks.Add(new UrduRow(
+            urduText, fallbackText, latinPrefix, latinSuffix, value,
+            indent, bold, scaleFactor, fallbackScale));
+
         return this;
     }
 
