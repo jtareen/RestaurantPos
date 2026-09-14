@@ -18,13 +18,22 @@ public enum OrderType
     TakeAway
 }
 
-/// <summary>pending | preparing | ready | served | completed | cancelled</summary>
+/// <summary>
+/// pending | in_progress | completed | cancelled
+///
+/// Only the four states that carry an invariant the database enforces. Pending means no KOT and
+/// no stock deducted; completed means paid and frozen; cancelled means dead and the table freed.
+/// ux_open_order_per_table and ix_order_status both name these in raw SQL, which is exactly why
+/// they cannot be configurable.
+///
+/// Everything between confirming and paying — Preparing, Ready, Served, or whatever a particular
+/// restaurant calls its steps — is an OrderStage row rather than a member here. An order in any
+/// of them is in_progress, and which one it sits in is a foreign key.
+/// </summary>
 public enum OrderStatus
 {
     Pending,
-    Preparing,
-    Ready,
-    Served,
+    InProgress,
     Completed,
     Cancelled
 }

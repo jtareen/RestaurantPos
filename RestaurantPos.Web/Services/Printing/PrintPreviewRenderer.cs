@@ -1,5 +1,4 @@
 ﻿using SkiaSharp;
-using SkiaSharp.HarfBuzz;
 
 namespace RestaurantPos.Web.Services.Printing;
 
@@ -53,7 +52,7 @@ public sealed class PrintPreviewRenderer
 
                 foreach (var strip in strips)
                 {
-                    canvas.DrawBitmap(strip, 0, y);
+                    canvas.DrawBitmap(strip, new SKPoint(0, y), SKSamplingOptions.Default);
                     y += strip.Height;
                 }
 
@@ -82,12 +81,7 @@ public sealed class PrintPreviewRenderer
         // preview shows exactly what the printer would burn — thresholding, ink and all.
         return block switch
         {
-            UrduLine urdu => FromRaster(
-                _rasterizer.RenderUrdu(urdu.Text, width, urdu.Align, urdu.Bold, urdu.ScaleFactor)),
-
-            UrduColumns columns => FromRaster(
-                _rasterizer.RenderUrduColumns(
-                    columns.LabelUr, columns.Value, width, columns.Bold, columns.ScaleFactor)),
+            UrduRow row => RenderUrdu(row, config),
 
             Raster raster => FromRaster(_rasterizer.RenderImage(raster.ImageBytes, width, raster.Align)),
 
@@ -95,6 +89,15 @@ public sealed class PrintPreviewRenderer
 
             Columns columns => DrawMonospace(
                 Compose(columns, config), PrintAlign.Left, columns.Bold, columns.Scale, config),
+
+            // Approximated at the largest size on the line. The preview is for checking layout
+            // and shaping, and mixing sizes inside one strip would cost more than it tells you.
+            MixedLine mixed => DrawMonospace(
+                Compose(mixed, config),
+                PrintAlign.Left,
+                mixed.Segments.Any(s => s.Bold),
+                TextScale.Normal,
+                config),
 
             Divider divider => DrawMonospace(
                 new string(divider.Character, config.CharactersPerLine),
@@ -106,6 +109,36 @@ public sealed class PrintPreviewRenderer
         };
     }
 
+    /// <summary>
+    /// Falls back the same way the printer does, so a preview taken with no Urdu font installed
+    /// shows the English ticket that would actually come out rather than a gap.
+    /// </summary>
+    private SKBitmap? RenderUrdu(UrduRow row, PrinterConfig config)
+    {
+        var cell = config.PaperWidthDots / Math.Max(config.CharactersPerLine, 1);
+        var indentDots = Math.Clamp(row.Indent, 0, 8) * cell;
+
+        var raster = _rasterizer.RenderUrduRow(
+            row.UrduText, row.LatinPrefix, row.LatinSuffix, row.Value,
+            config.PaperWidthDots, indentDots, row.Bold, row.ScaleFactor);
+
+        if (raster is not null) return FromRaster(raster);
+
+        return DrawMonospace(
+            Compose(
+                new Columns(
+                    (row.LatinPrefix ?? "") + row.FallbackText + (row.LatinSuffix ?? ""),
+                    row.Value ?? "",
+                    row.Bold,
+                    row.FallbackScale,
+                    row.Indent),
+                config),
+            PrintAlign.Left,
+            row.Bold,
+            row.FallbackScale,
+            config);
+    }
+
     private static string Compose(Columns columns, PrinterConfig config)
     {
         var width = config.CharactersPerLine;
@@ -114,6 +147,19 @@ public sealed class PrintPreviewRenderer
         var padding = Math.Max(width - indent.Length - columns.Left.Length - right.Length, 1);
 
         return indent + columns.Left + new string(' ', padding) + right;
+    }
+
+    private static string Compose(MixedLine mixed, PrinterConfig config)
+    {
+        var width = config.CharactersPerLine;
+        var right = mixed.Right ?? "";
+
+        var used = mixed.Segments.Sum(
+            s => s.Text.Length * (s.Scale is TextScale.Wide or TextScale.Large ? 2 : 1));
+
+        var padding = Math.Max(width - used - right.Length, 1);
+
+        return string.Concat(mixed.Segments.Select(s => s.Text)) + new string(' ', padding) + right;
     }
 
     private SKBitmap DrawMonospace(

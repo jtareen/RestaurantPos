@@ -4,6 +4,7 @@ using RestaurantPos.Data.Entities;
 using RestaurantPos.Data.Enums;
 using RestaurantPos.Web.Services.BusinessDays;
 using RestaurantPos.Web.Services.Common;
+using RestaurantPos.Web.Services.Inventory;
 
 namespace RestaurantPos.Web.Services.Orders;
 
@@ -25,6 +26,7 @@ public sealed record SaveLinesOutcome(
 public sealed class OrderAdminService(
     IDbContextFactory<AppDbContext> factory,
     BusinessDayService businessDays,
+    SaleDeductionService deductions,
     CurrentUser currentUser,
     ILogger<OrderAdminService> logger)
 {
@@ -372,12 +374,21 @@ public sealed class OrderAdminService(
 
         var whole = line.VoidedQuantity + take >= line.Quantity;
 
+        // Stock goes back only for things the kitchen never touched — a sealed bottle returns to
+        // the fridge, a cooked karahi does not. Inside this transaction, because a void and its
+        // stock return are one decision and must not half-happen.
+        await deductions.ReturnForVoidAsync(db, line, take, userId, ct);
+
         if (whole)
         {
             Void(line, now, userId, reason);
 
             foreach (var component in order.Items.Where(c => c.ParentOrderItemId == line.Id && !c.IsVoided))
             {
+                // A deal's components each answer for themselves: the drink in a meal deal comes
+                // back, the burger does not.
+                await deductions.ReturnForVoidAsync(db, component, component.Quantity, userId, ct);
+
                 Void(component, now, userId, reason);
             }
         }
@@ -616,11 +627,13 @@ public sealed class OrderAdminService(
             {
                 v.Id,
                 v.NameEng,
+                VariantNameUr = v.NameUr,
                 v.PricePaisa,
                 v.IsAvailable,
                 v.MenuItemId,
                 ItemName = v.MenuItem.NameEng,
                 ItemNameUr = v.MenuItem.NameUr,
+                v.MenuItem.SendsToKitchen,
                 ItemLive = v.MenuItem.IsActive && v.MenuItem.IsAvailable
             })
             .ToDictionaryAsync(v => v.Id, ct);
@@ -631,6 +644,7 @@ public sealed class OrderAdminService(
             {
                 d.Id,
                 d.NameEng,
+                DealNameUr = d.NameUr,
                 d.PricePaisa,
                 d.IsAvailable,
                 Components = d.DealItems.Select(c => new
@@ -638,9 +652,11 @@ public sealed class OrderAdminService(
                     c.MenuItemVariantId,
                     c.Quantity,
                     VariantName = c.MenuItemVariant.NameEng,
+                    VariantNameUr = c.MenuItemVariant.NameUr,
                     c.MenuItemVariant.MenuItemId,
                     ItemName = c.MenuItemVariant.MenuItem.NameEng,
-                    ItemNameUr = c.MenuItemVariant.MenuItem.NameUr
+                    ItemNameUr = c.MenuItemVariant.MenuItem.NameUr,
+                    c.MenuItemVariant.MenuItem.SendsToKitchen
                 }).ToList()
             })
             .ToDictionaryAsync(d => d.Id, ct);
@@ -674,9 +690,11 @@ public sealed class OrderAdminService(
                     LineType = LineType.Item,
                     MenuItemId = v.MenuItemId,
                     MenuItemVariantId = v.Id,
+                    VariantNameUrSnapshot = v.VariantNameUr,
                     ItemNameSnapshot = v.ItemName,
                     ItemNameUrSnapshot = v.ItemNameUr,
                     VariantNameSnapshot = v.NameEng,
+                    SendsToKitchen = v.SendsToKitchen,
                     Quantity = draft.Quantity,
                     UnitPricePaisa = v.PricePaisa,
                     TotalPricePaisa = v.PricePaisa * draft.Quantity,
@@ -704,10 +722,12 @@ public sealed class OrderAdminService(
             // variant, and a deal that is later hard-deleted stays fully reconstructable.
             var header = new OrderItem
             {
+                DealNameUrSnapshot = deal.DealNameUr,
                 LineNo = lineNo++,
                 LineType = LineType.DealHeader,
                 DealId = deal.Id,
                 DealNameSnapshot = deal.NameEng,
+                SendsToKitchen = false,
                 Quantity = draft.Quantity,
                 UnitPricePaisa = deal.PricePaisa,
                 TotalPricePaisa = deal.PricePaisa * draft.Quantity,
@@ -722,10 +742,12 @@ public sealed class OrderAdminService(
                     LineNo = lineNo++,
                     LineType = LineType.DealComponent,
                     MenuItemId = component.MenuItemId,
+                    VariantNameUrSnapshot = component.VariantNameUr,
                     MenuItemVariantId = component.MenuItemVariantId,
                     ItemNameSnapshot = component.ItemName,
                     ItemNameUrSnapshot = component.ItemNameUr,
                     VariantNameSnapshot = component.VariantName,
+                    SendsToKitchen = component.SendsToKitchen,
                     Quantity = component.Quantity * draft.Quantity,
                     UnitPricePaisa = 0,
                     TotalPricePaisa = 0,

@@ -9,6 +9,7 @@
 @inject UserPreferenceService Preferences
 @inject OrderAdminService OrderAdmin
 @inject OrderStatusService StatusService
+@inject OrderStageService Stages
 @inject OrderPrintService Printing
 @inject OrderNotifier Notifier
 @inject NavigationManager Nav
@@ -58,7 +59,7 @@ else
 
             @if (_detail is not null)
             {
-                <OrderStatusChip Status="_detail.Status" />
+                <OrderStatusChip Status="_detail.Status" StageName="@_detail.StageName" StageIndex="@StageIndex" />
             }
         </div>
 
@@ -102,12 +103,12 @@ else
                            Disabled="@(_busy || !CanSend)"
                            OnClick="SendAsync">@SendLabel</MudButton>
 
-                @if (_detail is { Status: OrderStatus.Ready })
+                @if (CanAdvance && NextStage is { } next)
                 {
                     <MudButton Variant="Variant.Outlined" Color="Color.Primary" FullWidth="true"
-                               StartIcon="@Icons.Material.Outlined.RoomService"
+                               StartIcon="@Icons.Material.Outlined.ArrowForward"
                                Disabled="@_busy"
-                               OnClick="MarkServedAsync">Mark as served</MudButton>
+                               OnClick="AdvanceAsync">Move to @next.Name</MudButton>
                 }
             </Actions>
         </CartPanel>
@@ -211,6 +212,7 @@ else
 
         try
         {
+            _stages = await Stages.ListActiveAsync();
             _language = await Preferences.GetMenuLanguageAsync();
         }
         catch (Exception ex)
@@ -502,7 +504,27 @@ else
         Nav.NavigateTo("/my-orders");
     }
 
-    private async Task MarkServedAsync()
+    private IReadOnlyList<OrderStage> _stages = [];
+
+    private OrderStage? CurrentStage =>
+        _detail?.OrderStageId is { } id ? _stages.FirstOrDefault(s => s.Id == id) : null;
+
+    private int StageIndex => CurrentStage is { } s ? _stages.ToList().IndexOf(s) : 0;
+
+    private OrderStage? NextStage =>
+        _detail?.OrderStageId is { } id
+            ? _stages.SkipWhile(x => x.Id != id).Skip(1).FirstOrDefault()
+            : null;
+
+    /// <summary>
+    /// Whether this waiter may move it on. Read off the stage rather than the role — the same
+    /// flag that used to be the hard-coded "waiters may mark served" rule.
+    /// </summary>
+    private bool CanAdvance =>
+        _detail?.Status == OrderStatus.InProgress
+        && CurrentStage is { WaitersMayAdvance: true };
+
+    private async Task AdvanceAsync()
     {
         if (_detail is null || _busy) return;
 
@@ -510,19 +532,20 @@ else
 
         try
         {
-            var result = await StatusService.MarkServedAsync(_detail.Id);
+            var (result, stage) = await StatusService.AdvanceAsync(_detail.Id);
 
             if (!result.Succeeded)
             {
-                Snackbar.Add(result.FirstMessage("Couldn't mark that as served."), Severity.Error);
+                Snackbar.Add(result.FirstMessage("Couldn't move that on."), Severity.Error);
                 return;
             }
 
             Notifier.NotifyStatusChanged(new OrderEvent(
-                _detail.Id, _detail.OrderNum, OrderStatus.Served, _detail.PlacementLabel,
-                _detail.TakenByUserId, $"Order #{_detail.OrderNum} served"));
+                _detail.Id, _detail.OrderNum, OrderStatus.InProgress, _detail.PlacementLabel,
+                _detail.TakenByUserId,
+                $"Order #{_detail.OrderNum} — {stage!.Name} — {_detail.PlacementLabel}"));
 
-            Snackbar.Add("Marked as served.", Severity.Success);
+            Snackbar.Add($"Moved to {stage.Name}.", Severity.Success);
             Nav.NavigateTo("/my-orders");
         }
         finally

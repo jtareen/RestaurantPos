@@ -28,18 +28,4 @@
     <ProjectReference Include="..\RestaurantPos.Domain\RestaurantPos.Domain.csproj" />
   </ItemGroup>
 
-  <ItemGroup>
-    <Folder Include="wwwroot\fonts\" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <None Include="C:\Users\jtare\Downloads\ibm-plex-mono-v20-latin\ibm-plex-mono-v20-latin-500.woff2" Link="wwwroot\fonts\ibm-plex-mono-v20-latin-500.woff2" />
-    <None Include="C:\Users\jtare\Downloads\ibm-plex-mono-v20-latin\ibm-plex-mono-v20-latin-600.woff2" Link="wwwroot\fonts\ibm-plex-mono-v20-latin-600.woff2" />
-    <None Include="C:\Users\jtare\Downloads\ibm-plex-mono-v20-latin\ibm-plex-mono-v20-latin-regular.woff2" Link="wwwroot\fonts\ibm-plex-mono-v20-latin-regular.woff2" />
-    <None Include="C:\Users\jtare\Downloads\ibm-plex-sans-v23-latin\ibm-plex-sans-v23-latin-500.woff2" Link="wwwroot\fonts\ibm-plex-sans-v23-latin-500.woff2" />
-    <None Include="C:\Users\jtare\Downloads\ibm-plex-sans-v23-latin\ibm-plex-sans-v23-latin-600.woff2" Link="wwwroot\fonts\ibm-plex-sans-v23-latin-600.woff2" />
-    <None Include="C:\Users\jtare\Downloads\ibm-plex-sans-v23-latin\ibm-plex-sans-v23-latin-700.woff2" Link="wwwroot\fonts\ibm-plex-sans-v23-latin-700.woff2" />
-    <None Include="C:\Users\jtare\Downloads\ibm-plex-sans-v23-latin\ibm-plex-sans-v23-latin-regular.woff2" Link="wwwroot\fonts\ibm-plex-sans-v23-latin-regular.woff2" />
-  </ItemGroup>
-
 </Project>

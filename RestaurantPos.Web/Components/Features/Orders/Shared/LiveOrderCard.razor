@@ -60,7 +60,14 @@
                             }
                         </span>
 
-                        <span class="loc-line-amount">@line.PriceText</span>
+                        <span class="loc-line-amount">
+                            @if (!line.IsComponent)
+                            {
+                                <span class="loc-line-calc">@line.BillableQuantity &times; @Money.Format(line.UnitPricePaisa)</span>
+                            }
+
+                            <span class="loc-line-sum">@line.PriceText</span>
+                        </span>
                     </div>
                 }
             }
@@ -107,41 +114,41 @@
            adds cold drinks must not have its karahi printed a second time. *@
         @if (Order.HasNewItems)
         {
+            @* Reads Confirm when the pending lines are all counter items, because pressing it
+               produces no paper. A button labelled Print that prints nothing looks broken even
+               when it worked. *@
             <MudButton Variant="Variant.Filled" Color="Color.Warning" Size="Size.Small" FullWidth="true"
-                       StartIcon="@Icons.Material.Outlined.Print"
+                       StartIcon="@(Order.HasKitchenNewItems ? Icons.Material.Outlined.Print : Icons.Material.Outlined.Check)"
                        Disabled="@Disabled"
-                       OnClick="() => OnPrintNewItems.InvokeAsync(Order)">Print new items</MudButton>
+                       OnClick="() => OnPrintNewItems.InvokeAsync(Order)">
+                @(Order.HasKitchenNewItems ? "Print new items" : "Confirm new items")
+            </MudButton>
         }
 
-        @switch (Order.Status)
+        @if (Order.Status == OrderStatus.Pending)
         {
-            case OrderStatus.Pending:
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" FullWidth="true"
-                           StartIcon="@Icons.Material.Outlined.Print"
-                           Disabled="@Disabled"
-                           OnClick="() => OnConfirm.InvokeAsync(Order)">Confirm and print KOT</MudButton>
-                break;
-
-            case OrderStatus.Preparing:
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" FullWidth="true"
-                           StartIcon="@Icons.Material.Outlined.DoneAll"
-                           Disabled="@Disabled"
-                           OnClick="() => OnReady.InvokeAsync(Order)">Mark as ready</MudButton>
-                break;
-
-            case OrderStatus.Ready:
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" FullWidth="true"
-                           StartIcon="@Icons.Material.Outlined.RoomService"
-                           Disabled="@Disabled"
-                           OnClick="() => OnServed.InvokeAsync(Order)">Mark as served</MudButton>
-                break;
-
-            case OrderStatus.Served:
-                <MudButton Variant="Variant.Filled" Color="Color.Success" Size="Size.Small" FullWidth="true"
-                           StartIcon="@Icons.Material.Outlined.Payments"
-                           Disabled="@Disabled"
-                           OnClick="() => OnPay.InvokeAsync(Order)">Take payment</MudButton>
-                break;
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" FullWidth="true"
+                       StartIcon="@Icons.Material.Outlined.Print"
+                       Disabled="@Disabled"
+                       OnClick="() => OnConfirm.InvokeAsync(Order)">Confirm and print KOT</MudButton>
+        }
+        else if (NextStageName is { Length: > 0 })
+        {
+            @* The button says where the order is going, not what step it is on. With stages the
+               owner names, "Mark as ready" is a guess about their workflow; "Move to Ready" is
+               read straight off the next column. *@
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" FullWidth="true"
+                       StartIcon="@Icons.Material.Outlined.ArrowForward"
+                       Disabled="@Disabled"
+                       OnClick="() => OnAdvance.InvokeAsync(Order)">Move to @NextStageName</MudButton>
+        }
+        else
+        {
+            @* The end of the workflow is not another step, it is a bill. *@
+            <MudButton Variant="Variant.Filled" Color="Color.Success" Size="Size.Small" FullWidth="true"
+                       StartIcon="@Icons.Material.Outlined.Payments"
+                       Disabled="@Disabled"
+                       OnClick="() => OnPay.InvokeAsync(Order)">Take payment</MudButton>
         }
     </div>
 </div>
@@ -153,12 +160,21 @@
     [Parameter] public IReadOnlyList<OrderLineRow> Lines { get; set; } = [];
     [Parameter] public bool Disabled { get; set; }
 
+    /// <summary>
+    /// The stage after this order's, or null when it is already in the last one. Passed down
+    /// rather than looked up here: the board already holds the stage list, and a card fetching
+    /// its own successor would be one query per card.
+    /// </summary>
+    [Parameter] public string? NextStageName { get; set; }
+
+    /// <summary>Position of this order's stage on the board. Picks the chip's colour.</summary>
+    [Parameter] public int StageIndex { get; set; }
+
     [Parameter] public EventCallback<LiveOrderRow> OnToggle { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnOpen { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnMove { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnConfirm { get; set; }
-    [Parameter] public EventCallback<LiveOrderRow> OnReady { get; set; }
-    [Parameter] public EventCallback<LiveOrderRow> OnServed { get; set; }
+    [Parameter] public EventCallback<LiveOrderRow> OnAdvance { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnPay { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnCancel { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnPrintBill { get; set; }

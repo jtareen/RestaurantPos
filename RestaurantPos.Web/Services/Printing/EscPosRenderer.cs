@@ -35,26 +35,12 @@ public sealed class EscPosRenderer
                     WriteColumns(buffer, text, columns, config);
                     break;
 
-                case UrduLine urdu:
-                    WriteRaster(
-                        buffer,
-                        _rasterizer.RenderUrdu(
-                            urdu.Text, config.PaperWidthDots, urdu.Align, urdu.Bold, urdu.ScaleFactor));
-
-                    text.AppendLine(Pad(urdu.Text, config.CharactersPerLine, urdu.Align));
+                case MixedLine mixed:
+                    WriteMixed(buffer, text, mixed, config);
                     break;
 
-                case UrduColumns urduColumns:
-                    WriteRaster(
-                        buffer,
-                        _rasterizer.RenderUrduColumns(
-                            urduColumns.LabelUr, urduColumns.Value, config.PaperWidthDots,
-                            urduColumns.Bold, urduColumns.ScaleFactor));
-
-                    // Mirrored in the text file too: value left, label right, the same reading
-                    // order the bitmap uses.
-                    text.AppendLine(TwoColumn(
-                        urduColumns.Value, urduColumns.LabelUr, config.CharactersPerLine));
+                case UrduRow urdu:
+                    WriteUrdu(buffer, text, urdu, config);
                     break;
 
                 case Raster raster:
@@ -123,7 +109,7 @@ public sealed class EscPosRenderer
         buffer.Write(EscPos.Size(columns.Scale));
 
         var right = columns.Right ?? "";
-        var indent = new string(' ', Math.Clamp(columns.Indent, 0, 8));
+        var indent = new string(' ', IndentChars(columns.Indent));
 
         // One space minimum between the sides, so a long name never runs into its price.
         var leftWidth = Math.Max(width - right.Length - 1 - indent.Length, 1);
@@ -142,6 +128,84 @@ public sealed class EscPosRenderer
         }
 
         Reset(buffer);
+    }
+
+    /// <summary>
+    /// Several sizes on one line. The printer changes size mid-line happily enough; the padding
+    /// has to be counted here, in normal-width cells, because a Wide or Large glyph occupies two
+    /// of them and nothing downstream knows that.
+    /// </summary>
+    private static void WriteMixed(
+        MemoryStream buffer, StringBuilder text, MixedLine mixed, PrinterConfig config)
+    {
+        var width = config.CharactersPerLine;
+        var right = mixed.Right ?? "";
+
+        var used = mixed.Segments.Sum(s => s.Text.Length * Cells(s.Scale));
+        var padding = Math.Max(width - used - right.Length, 1);
+
+        buffer.Write(EscPos.Align(PrintAlign.Left));
+
+        foreach (var segment in mixed.Segments)
+        {
+            buffer.Write(EscPos.Bold(segment.Bold));
+            buffer.Write(EscPos.Size(segment.Scale));
+            buffer.Write(Encoding.ASCII.GetBytes(segment.Text));
+        }
+
+        // Back to normal before the padding, or every space would be double width too and the
+        // right-hand side would fall off the paper.
+        buffer.Write(EscPos.Bold(false));
+        buffer.Write(EscPos.Size(TextScale.Normal));
+
+        WriteLine(buffer, new string(' ', padding) + right);
+        Reset(buffer);
+
+        text.AppendLine(
+            string.Concat(mixed.Segments.Select(s => s.Text)) + new string(' ', padding) + right);
+    }
+
+    /// <summary>
+    /// An Urdu row, or the same row in English when the raster could not be produced.
+    ///
+    /// The fallback is the whole point. A missing or unreadable font used to make Urdu lines
+    /// disappear from the middle of an otherwise normal ticket, which reads as a software fault
+    /// and loses food.
+    /// </summary>
+    private void WriteUrdu(
+        MemoryStream buffer, StringBuilder text, UrduRow row, PrinterConfig config)
+    {
+        var indentDots = IndentChars(row.Indent) * CellWidthDots(config);
+
+        var image = _rasterizer.RenderUrduRow(
+            row.UrduText, row.LatinPrefix, row.LatinSuffix, row.Value,
+            config.PaperWidthDots, indentDots, row.Bold, row.ScaleFactor);
+
+        if (image is null)
+        {
+            WriteColumns(
+                buffer,
+                text,
+                new Columns(
+                    (row.LatinPrefix ?? "") + row.FallbackText + (row.LatinSuffix ?? ""),
+                    row.Value ?? "",
+                    row.Bold,
+                    row.FallbackScale,
+                    row.Indent),
+                config);
+
+            return;
+        }
+
+        WriteRaster(buffer, image);
+
+        // The text file mirrors the reading order the bitmap uses, so a ticket recovered from
+        // disk lines up with the paper it should have been.
+        text.AppendLine(TwoColumn(
+            new string(' ', IndentChars(row.Indent))
+                + (row.LatinPrefix ?? "") + row.UrduText + (row.LatinSuffix ?? ""),
+            row.Value ?? "",
+            config.CharactersPerLine));
     }
 
     private static void WriteRaster(MemoryStream buffer, RasterImage? image)
@@ -163,10 +227,16 @@ public sealed class EscPosRenderer
         buffer.Write(EscPos.Align(PrintAlign.Left));
     }
 
+    private static int Cells(TextScale scale) => scale is TextScale.Wide or TextScale.Large ? 2 : 1;
+
     private static int ColumnsFor(PrinterConfig config, TextScale scale) =>
-        scale is TextScale.Wide or TextScale.Large
-            ? Math.Max(config.CharactersPerLine / 2, 1)
-            : config.CharactersPerLine;
+        Math.Max(config.CharactersPerLine / Cells(scale), 1);
+
+    /// <summary>Indents are given in characters. Eight is already a third of a 58 mm roll.</summary>
+    private static int IndentChars(int indent) => Math.Clamp(indent, 0, 8);
+
+    private static int CellWidthDots(PrinterConfig config) =>
+        config.PaperWidthDots / Math.Max(config.CharactersPerLine, 1);
 
     private static void WriteLine(MemoryStream buffer, string text)
     {

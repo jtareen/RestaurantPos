@@ -162,6 +162,16 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
                 OR (status <> 'cancelled' AND cancelled_at_utc IS NULL AND cancelled_by_user_id IS NULL)
                 """);
 
+            // A pending order is not in the workflow yet, so it has no stage. Everything past
+            // confirmation does, including after payment — history has to be able to say which
+            // column a bill was in when it was settled.
+            t.HasCheckConstraint("ck_order_stage_shape", """
+                (status = 'pending' AND order_stage_id IS NULL)
+                OR (status = 'in_progress' AND order_stage_id IS NOT NULL
+                    AND stage_entered_at_utc IS NOT NULL)
+                OR status IN ('completed', 'cancelled')
+                """);
+
             // Only completed orders can be voided.
             t.HasCheckConstraint("ck_order_voided_shape", """
                 (is_voided AND status = 'completed' AND voided_at_utc IS NOT NULL
@@ -208,9 +218,12 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
             .HasConversion(new SnakeCaseEnumConverter<OrderType>())
             .IsRequired().HasMaxLength(10);
 
+        // 20 rather than 10: 'in_progress' is eleven characters. Every other enum column here
+        // stays at 10, which their values still fit inside — this is the only one that outgrew
+        // it, and widening the rest would be churn for nothing.
         b.Property(x => x.Status)
             .HasConversion(new SnakeCaseEnumConverter<OrderStatus>())
-            .IsRequired().HasMaxLength(10);
+            .IsRequired().HasMaxLength(20);
 
         b.Property(x => x.TakenByUserId).IsRequired().HasMaxLength(450);
         b.Property(x => x.CancelledByUserId).HasMaxLength(450);
@@ -235,6 +248,7 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
         b.Property(x => x.CancelReason).HasMaxLength(200);
         b.Property(x => x.VoidReason).HasMaxLength(200);
         b.Property(x => x.IsVoided).IsRequired().HasDefaultValue(false);
+
         b.Property(x => x.CreatedAtUtc).IsRequired();
 
         // --- Indexes ---
@@ -259,6 +273,12 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
 
         b.HasIndex(x => x.TakenByUserId).HasDatabaseName("ix_order_taken_by");
 
+        // The board groups live orders by stage, so this is the second half of the same query
+        // ix_order_status serves.
+        b.HasIndex(x => x.OrderStageId)
+            .HasFilter("status = 'in_progress'")
+            .HasDatabaseName("ix_order_stage");
+
         // --- Relationships ---
 
         b.HasOne(x => x.BusinessDay)
@@ -269,6 +289,13 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
         b.HasOne<BusinessDay>()
             .WithMany()
             .HasForeignKey(x => x.VoidedBusinessDayId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // Restrict, like every other reporting FK here: a stage that has ever held an order is
+        // retired rather than deleted, or a completed bill loses the name of its own column.
+        b.HasOne(x => x.OrderStage)
+            .WithMany()
+            .HasForeignKey(x => x.OrderStageId)
             .OnDelete(DeleteBehavior.Restrict);
 
         b.HasOne(x => x.Area)
@@ -327,7 +354,8 @@ public class OrderItemConfig : IEntityTypeConfiguration<OrderItem>
             t.HasCheckConstraint("ck_order_item_deal_header_shape", """
                 (line_type = 'deal_header' AND deal_id IS NOT NULL
                     AND deal_name_snapshot IS NOT NULL AND menu_item_id IS NULL)
-                OR (line_type <> 'deal_header' AND deal_name_snapshot IS NULL)
+                OR (line_type <> 'deal_header' AND deal_name_snapshot IS NULL
+                    AND deal_name_ur_snapshot IS NULL)
                 """);
 
             t.HasCheckConstraint("ck_order_item_plain_shape", """
@@ -373,11 +401,16 @@ public class OrderItemConfig : IEntityTypeConfiguration<OrderItem>
         b.Property(x => x.ItemNameSnapshot).HasMaxLength(120);
         b.Property(x => x.ItemNameUrSnapshot).HasMaxLength(120);
         b.Property(x => x.VariantNameSnapshot).HasMaxLength(60);
+        b.Property(x => x.VariantNameUrSnapshot).HasMaxLength(60);
         b.Property(x => x.DealNameSnapshot).HasMaxLength(120);
+        b.Property(x => x.DealNameUrSnapshot).HasMaxLength(120);
         b.Property(x => x.Notes).HasMaxLength(200);
         b.Property(x => x.VoidReason).HasMaxLength(200);
         b.Property(x => x.VoidedByUserId).HasMaxLength(450);
         b.Property(x => x.IsVoided).IsRequired().HasDefaultValue(false);
+        // True by default so the migration marks every existing line kitchen-bound, matching the
+        // menu-side default. The safe direction in both places.
+        b.Property(x => x.SendsToKitchen).IsRequired().HasDefaultValue(true);
 
         // Defaulted at the database too, so the migration fills existing rows without a script.
         b.Property(x => x.VoidedQuantity).IsRequired().HasDefaultValue(0);

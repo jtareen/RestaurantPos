@@ -35,6 +35,10 @@ public class MenuItemConfig : IEntityTypeConfiguration<MenuItem>
         b.Property(x => x.ImagePath).HasMaxLength(255);
         b.Property(x => x.IsActive).IsRequired();
         b.Property(x => x.IsAvailable).IsRequired();
+        // Defaulted true in the database as well as the CLR, so the migration marks every
+        // existing item kitchen-made. The safe direction: a drink wrongly printed wastes a
+        // slip, a dish wrongly not printed is a missing meal.
+        b.Property(x => x.SendsToKitchen).IsRequired().HasDefaultValue(true);
         b.Property(x => x.SortOrder).IsRequired().HasDefaultValue(0);
         b.Property(x => x.CreatedAtUtc).IsRequired();
 
@@ -66,6 +70,7 @@ public class MenuItemVariantConfig : IEntityTypeConfiguration<MenuItemVariant>
         b.Property(x => x.PricePaisa).IsRequired();
         b.Property(x => x.IsDefault).IsRequired().HasDefaultValue(false);
         b.Property(x => x.IsAvailable).IsRequired();
+
         b.Property(x => x.SortOrder).IsRequired().HasDefaultValue(0);
         b.Property(x => x.CreatedAtUtc).IsRequired();
 

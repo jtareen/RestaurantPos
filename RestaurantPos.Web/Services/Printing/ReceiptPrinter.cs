@@ -107,7 +107,7 @@ public sealed class ReceiptPrinter : IReceiptPrinter
 
             // The Urdu sample is the point of this slip: it is how you confirm the font loaded
             // and shaped into joined Nastaliq before a real order depends on it.
-            .UrduCols("چکن کڑاہی (ہاف)", "1 x 1,250.00")
+            .UrduRow("چکن کڑاہی (ہاف)", "Chicken Karahi (Half)", value: "1 x 1,250.00")
             .Rule('=')
             .Cols("TOTAL", "1,250.00", bold: true, scale: TextScale.Tall)
             .Rule('=');

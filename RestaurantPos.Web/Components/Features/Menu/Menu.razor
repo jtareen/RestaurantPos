@@ -159,6 +159,15 @@
                                                 {
                                                     <TagPill Text="All sizes off" Tone="TagPill.PillTone.Warning" />
                                                 }
+
+                                                @* Only the exception is marked. Most of a menu is
+                                                   cooked, so a pill on every cooked dish would be
+                                                   noise — this list is scanned, and what earns a
+                                                   mark is what differs. *@
+                                                @if (!context.SendsToKitchen)
+                                                {
+                                                    <TagPill Text="Counter" />
+                                                }
                                             </div>
                                         </div>
                                     </MudTd>
@@ -425,6 +434,23 @@
             <ImageUploadField Label="Photo" Profile="ImageProfile.MenuItem"
                               Name="@_itemForm.NameEng" Disabled="@_saving"
                               @bind-Value="_itemForm.ImagePath" />
+
+            @* Ticked by default: most things on a menu are cooked. Untick it for anything handed
+               over at the counter — bottled drinks, packaged sweets — which the kitchen has no
+               work to do for.
+
+               This only decides what reaches the paper. The line is still sent at confirm, still
+               deducts its stock, and still shows up as a change on the owner's board. *@
+            <div class="field">
+                <MudCheckBox T="bool" @bind-Value="_itemForm.SendsToKitchen"
+                             Disabled="@_saving" Dense="true" Color="Color.Primary"
+                             Label="Print on the kitchen ticket" />
+
+                <p class="field-hint">
+                    Leave this off for drinks and anything else served straight from the counter.
+                    An order with nothing for the kitchen prints no ticket at all.
+                </p>
+            </div>
 
             @if (_editingItem)
             {
@@ -943,7 +969,12 @@
 
         CloseDialogs();
         _editingItem = false;
-        _itemForm = new ItemFormModel { CategoryId = _selectedCategoryId ?? 0, PriceRequired = true };
+        _itemForm = new ItemFormModel
+        {
+            CategoryId = _selectedCategoryId ?? 0,
+            PriceRequired = true,
+            SendsToKitchen = true
+        };
         _itemRecipe = [];
         StartForm(_itemForm);
         _itemFormOpen = true;
@@ -960,6 +991,7 @@
             NameUr = item.NameUr ?? "",
             CategoryId = item.CategoryId,
             ImagePath = item.ImagePath,
+            SendsToKitchen = item.SendsToKitchen,
             // No price box on this dialog — sizes own the prices once an item exists.
             PriceRequired = false
         };
@@ -1021,6 +1053,7 @@
         var name = _itemForm.NameEng;
         var urdu = _itemForm.NameUr;
         var image = _itemForm.ImagePath;
+        var toKitchen = _itemForm.SendsToKitchen;
 
         if (_editingItem)
         {
@@ -1030,7 +1063,7 @@
             var categoryId = _itemForm.CategoryId;
 
             await RunSaveAsync(
-                () => ItemAdmin.UpdateAsync(id.Value, categoryId, name, urdu, image),
+                () => ItemAdmin.UpdateAsync(id.Value, categoryId, name, urdu, image, toKitchen),
                 "Item updated",
                 "Couldn't save that item. Try again.",
                 ItemFieldMap);
@@ -1050,7 +1083,7 @@
             () => ItemAdmin.CreateAsync(
                 newCategoryId, name, urdu,
                 new VariantDraft(MenuItemAdminService.DefaultVariantName, null, paisa),
-                image, recipe),
+                image, recipe, toKitchen),
             $"{name.Trim()} added",
             "Couldn't create that item. Try again.",
             ItemFieldMap);
@@ -1594,6 +1627,13 @@
         /// page converts to paisa, which is the only unit that reaches the database.
         /// </summary>
         public string Price { get; set; } = "";
+
+        /// <summary>
+        /// Whether the item belongs on the kitchen ticket. True by default, because most of a
+        /// menu is cooked — and because the safe direction is a wasted slip rather than a
+        /// missing meal.
+        /// </summary>
+        public bool SendsToKitchen { get; set; } = true;
 
         /// <summary>
         /// Set by the dialog that opens this. Not a field — it decides whether Price is part of

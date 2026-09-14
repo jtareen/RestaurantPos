@@ -1,0 +1,68 @@
+/* Three across, fixed rather than auto-fit: the dialog is a known width, and two wide tiles on
+   a short list would read as a different component from three narrow ones. */
+.pod-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+    /* Grows with its contents and stops short of the viewport. The dialog's own chrome — title,
+       search box, padding — takes roughly 16rem, so the grid gets what is left of 85vh; below
+       that a nine-tile list would push its own top off the screen.
+
+       Not a fixed max-height: three rows was right for three rows and wrong for six. */
+    max-height: max(14rem, calc(85vh - 16rem));
+    overflow-y: auto;
+    padding: 2px;
+}
+
+.pod-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.1875rem;
+    min-width: 0;
+    padding: 0.625rem;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.625rem;
+    background: var(--mud-palette-surface);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+    .pod-tile:hover {
+        border-color: var(--mud-palette-primary);
+        background: var(--mud-palette-action-default-hover);
+    }
+
+    .pod-tile:focus-visible {
+        outline: 2px solid var(--mud-palette-primary);
+        outline-offset: 2px;
+    }
+
+@media (max-width: 600px) {
+    .pod-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.pod-place {
+    font-size: 0.9375rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.pod-meta {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.6875rem;
+    color: var(--mud-palette-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.pod-total {
+    font-size: 0.875rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}

@@ -165,6 +165,128 @@ public sealed class SaleDeductionService(
     }
 
     /// <summary>
+    /// Puts stock back for units cancelled off a line, where putting it back is honest.
+    ///
+    /// That is decided by <c>SendsToKitchen</c>, which is exactly the distinction needed here. A
+    /// karahi was cooked the moment the ticket printed: cancelling it wastes the food and the
+    /// ingredients are gone, so nothing returns. A sealed bottle was never opened — it goes back
+    /// in the fridge, and pretending otherwise means the stock screen drifts a little further
+    /// from the shelf every time a customer changes their mind.
+    ///
+    /// Done by reversing the sale movements and re-applying whatever is still standing, rather
+    /// than by writing a positive sale. A positive sale is refused twice over — by ValidateShape
+    /// and by ck_movement_sign — because a sale removes stock by definition. Reversal rows are
+    /// the mechanism the schema provides for undoing one, and they waive the sign rule precisely
+    /// because that is what they exist for.
+    ///
+    /// Reverse-then-reapply also handles a partial cancel without arithmetic: a movement can be
+    /// reversed once and only as a whole, so taking all of it back and deducting the remainder
+    /// lands on the right balance whether one unit was cancelled or five. The ledger reads
+    /// truthfully too — the original sale was undone and replaced by a corrected one.
+    ///
+    /// Joins the caller's transaction: a void and its stock return are one decision and must not
+    /// half-happen.
+    /// </summary>
+    /// <param name="quantity">Units being cancelled now, not the line's whole quantity.</param>
+    public async Task<OperationResult> ReturnForVoidAsync(
+        AppDbContext db, OrderItem line, int quantity, string userId, CancellationToken ct = default)
+    {
+        if (quantity <= 0) return OperationResult.Success;
+
+        // The kitchen made it; the ingredients are spent whatever happens to the bill.
+        if (line.SendsToKitchen) return OperationResult.Success;
+
+        // Nothing was taken out yet, so there is nothing to put back. The pending pass will
+        // deduct what is left of this line later, by which time VoidedQuantity is already set.
+        if (line.StockDeductedAtUtc is null) return OperationResult.Success;
+
+        if (line.MenuItemVariantId is not { } variantId) return OperationResult.Success;
+
+        // Everything ever written for this line, so the already-reversed ones can be excluded. A
+        // second partial cancel has to reverse the replacement movements, not the originals —
+        // ReverseAsync is idempotent and would otherwise quietly do nothing.
+        var movements = await db.Set<StockMovement>().AsNoTracking()
+            .Where(m => m.OrderItemId == line.Id)
+            .Select(m => new { m.Id, m.MovementType, m.ReversesMovementId })
+            .ToListAsync(ct);
+
+        var reversed = movements
+            .Where(m => m.ReversesMovementId is not null)
+            .Select(m => m.ReversesMovementId!.Value)
+            .ToHashSet();
+
+        var live = movements
+            .Where(m => m.MovementType == MovementType.Sale
+                && m.ReversesMovementId is null
+                && !reversed.Contains(m.Id))
+            .Select(m => m.Id)
+            .ToList();
+
+        foreach (var movementId in live)
+        {
+            var result = await stock.ReverseAsync(db, movementId, userId, ct);
+
+            if (!result.Succeeded)
+            {
+                logger.LogError(
+                    "Line {LineId}: couldn't reverse stock movement {MovementId} on void — {Error}",
+                    line.Id, movementId, result.FirstMessage("unknown"));
+
+                return result;
+            }
+        }
+
+        // What the customer is still taking. The caller has not updated VoidedQuantity yet at
+        // this point, so the units being cancelled now come off here.
+        var remaining = line.Quantity - line.VoidedQuantity - quantity;
+
+        if (remaining <= 0) return OperationResult.Success;
+
+        var salesPointId = await StockService.SalesPointIdAsync(db, ct);
+
+        if (salesPointId is null)
+        {
+            logger.LogError(
+                "Line {LineId}: no sales point configured, so the remainder was not re-deducted",
+                line.Id);
+
+            return OperationResult.Success;
+        }
+
+        var recipe = await db.Set<RecipeLine>().AsNoTracking()
+            .Where(r => r.MenuItemVariantId == variantId)
+            .Select(r => new { r.InventoryItemId, r.QuantityBase })
+            .ToListAsync(ct);
+
+        foreach (var ingredient in recipe)
+        {
+            var amount = ingredient.QuantityBase * remaining;
+            if (amount <= 0) continue;
+
+            var result = await stock.ApplyFefoAsync(db, new StockChange(
+                ingredient.InventoryItemId,
+                salesPointId.Value,
+                MovementType.Sale,
+                -amount)
+            {
+                OrderItemId = line.Id
+            }, userId, ct);
+
+            if (!result.Succeeded)
+            {
+                logger.LogError(
+                    "Line {LineId}: couldn't re-deduct the remainder after a void — {Error}",
+                    line.Id, result.FirstMessage("unknown"));
+
+                return result;
+            }
+        }
+
+        return OperationResult.Success;
+    }
+
+
+    /// <summary>
     /// Sweeps every order with lines still pending deduction.
     ///
     /// Not wired to anything yet. Worth calling from a menu item on the inventory screen — "some

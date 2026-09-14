@@ -55,6 +55,8 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             o.Id,
             o.OrderNum,
             o.Status,
+            o.OrderStageId,
+            o.OrderStage != null ? o.OrderStage.Name : null,
             o.OrderType,
             o.AreaId,
             o.Area != null ? o.Area.Name : null,
@@ -69,7 +71,10 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
 
             // Drives the "new items" badge. Voided lines never count — they are removals, not
             // additions, and they print their own cancellation slip at the moment of voiding.
-            o.Items.Count(l => !l.IsVoided && l.KotPrintedAtUtc == null)));
+            o.Items.Count(l => !l.IsVoided && l.KotPrintedAtUtc == null),
+
+            // The subset the kitchen would actually be told about.
+            o.Items.Count(l => !l.IsVoided && l.KotPrintedAtUtc == null && l.SendsToKitchen)));
 
     // ---- one order ----
 
@@ -85,6 +90,8 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
                 o.BusinessDayId,
                 o.OrderNum,
                 o.Status,
+                o.OrderStageId,
+                StageName = o.OrderStage != null ? o.OrderStage.Name : null,
                 o.OrderType,
                 o.AreaId,
                 AreaName = o.Area != null ? o.Area.Name : null,
@@ -116,7 +123,8 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
         var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
 
         return new OrderDetail(
-            order.Id, order.BusinessDayId, order.OrderNum, order.Status, order.OrderType,
+            order.Id, order.BusinessDayId, order.OrderNum, order.Status,
+            order.OrderStageId, order.StageName, order.OrderType,
             order.AreaId, order.AreaName, order.DiningTableId, order.TableCode,
             order.TakenByUserId, takenBy, order.Notes,
             order.SubtotalPaisa, order.DiscountType, order.DiscountRate, order.DiscountPaisa,
@@ -198,6 +206,7 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
                 o.Id,
                 o.OrderNum,
                 o.Status,
+                StageName = o.OrderStage != null ? o.OrderStage.Name : null,
                 o.TotalPaisa,
                 o.TakenByUserId
             })
@@ -211,12 +220,13 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             {
                 if (!byTable.TryGetValue(t.Id, out var order))
                 {
-                    return new TableTile(t.Id, t.AreaId, t.Code, false, null, null, null, null, null, null);
+                    return new TableTile(
+                        t.Id, t.AreaId, t.Code, false, null, null, null, null, null, null, null);
                 }
 
                 return new TableTile(
                     t.Id, t.AreaId, t.Code, true,
-                    order.Id, order.OrderNum, order.Status, order.TotalPaisa,
+                    order.Id, order.OrderNum, order.Status, order.StageName, order.TotalPaisa,
                     order.TakenByUserId, names.GetValueOrDefault(order.TakenByUserId, ""));
             })
             .ToList();
@@ -237,14 +247,22 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
                 && o.Status != OrderStatus.Completed
                 && o.Status != OrderStatus.Cancelled)
             .OrderBy(o => o.CreatedAtUtc)
-            .Select(o => new { o.Id, o.OrderNum, o.Status, o.TotalPaisa, o.TakenByUserId })
+            .Select(o => new
+            {
+                o.Id,
+                o.OrderNum,
+                o.Status,
+                StageName = o.OrderStage != null ? o.OrderStage.Name : null,
+                o.TotalPaisa,
+                o.TakenByUserId
+            })
             .ToListAsync(ct);
 
         var names = await ResolveNamesAsync(db, orders.Select(o => o.TakenByUserId), ct);
 
         return orders
             .Select(o => new AreaOrderTile(
-                o.Id, o.OrderNum, o.Status, o.TotalPaisa,
+                o.Id, o.OrderNum, o.Status, o.StageName, o.TotalPaisa,
                 o.TakenByUserId, names.GetValueOrDefault(o.TakenByUserId, "")))
             .ToList();
     }

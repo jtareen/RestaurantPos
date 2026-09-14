@@ -1,0 +1,307 @@
+﻿@using RestaurantPos.Web.Services.Orders
+@inject OrderStageService Stages
+@inject ISnackbar Snackbar
+@inject ILogger<WorkflowStagesDialog> Logger
+
+@* The steps an order passes through after it is punched.
+
+   How many there are is a property of the restaurant, not of the software. A dhaba punches an
+   order and serves it. A sit-down place wants Preparing, Ready and Served so the owner can see
+   where the evening is bottlenecked. Neither is more correct.
+
+   Pending, Paid and Cancelled are not here and cannot be: they carry invariants the database
+   enforces, and two of them are named in raw SQL inside indexes. *@
+
+<AppDialog Visible="@Visible" VisibleChanged="@VisibleChanged"
+           Title="Order workflow"
+           Subtitle="The columns on the live orders board, in order."
+           ShowCloseButton="true"
+           HideActions="true"
+           MaxWidth="MaxWidth.Small">
+
+    <div class="field">
+        <label for="stage-new-name">New stage</label>
+        <div class="btn-row">
+            <input class="input" id="stage-new-name" placeholder="e.g. Ready"
+                   value="@_newName" disabled="@_busy"
+                   @oninput="@(e => _newName = e.Value?.ToString() ?? "")" />
+            <button type="button" class="btn-solid btn-solid--auto" disabled="@_busy" @onclick="AddAsync">
+                Add
+            </button>
+        </div>
+
+        @if (_newNameError is not null)
+        {
+            <p class="validation-message" role="alert">@_newNameError</p>
+        }
+    </div>
+
+    <hr />
+
+    @if (_loading)
+    {
+        <p class="field-hint">Loading…</p>
+    }
+    else if (_stages.Count == 0)
+    {
+        <p class="field-hint">
+            No stages yet. Orders can't be sent to the kitchen until there's at least one —
+            add one above.
+        </p>
+    }
+    else
+    {
+        @foreach (var stage in _stages)
+        {
+            var s = stage;
+
+            <div class="stage-row" @key="s.Id">
+                @if (_editingId == s.Id)
+                {
+                    <input class="input" value="@_editingName" disabled="@_busy"
+                           @oninput="@(e => _editingName = e.Value?.ToString() ?? "")" />
+
+                    <input class="input" placeholder="Hint under the column heading (optional)"
+                           value="@_editingHint" disabled="@_busy"
+                           @oninput="@(e => _editingHint = e.Value?.ToString() ?? "")" />
+
+                    @* This is where "the owner marks ready, the waiter marks served" now lives.
+                       It has to be data: a restaurant that renames its stages would otherwise
+                       silently lose the rule. *@
+                    <MudCheckBox T="bool" @bind-Value="_editingWaiters" Dense="true"
+                                 Label="Waiters can move orders out of this stage" />
+
+                    @if (_editError is not null)
+                    {
+                        <p class="validation-message" role="alert">@_editError</p>
+                    }
+
+                    <div class="btn-row btn-row-end">
+                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="@_busy"
+                                   OnClick="CancelEdit">Cancel</MudButton>
+                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary"
+                                   Disabled="@_busy" OnClick="@(() => SaveAsync(s))">Save</MudButton>
+                    </div>
+                }
+                else
+                {
+                    <div class="stage-row-main">
+                        <span class="stage-name @(s.IsActive ? "" : "state-inactive")">@s.Name</span>
+
+                        @if (s.WaitersMayAdvance)
+                        {
+                            <TagPill Text="Waiters" Tone="TagPill.PillTone.Info" />
+                        }
+
+                        @if (s.LiveOrderCount > 0)
+                        {
+                            <span class="field-hint">@s.LiveOrderCount here now</span>
+                        }
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(s.Hint))
+                    {
+                        <p class="field-hint">@s.Hint</p>
+                    }
+
+                    <div class="btn-row btn-row-end">
+                        <MudIconButton Icon="@Icons.Material.Outlined.ArrowUpward" Size="Size.Small"
+                                       Disabled="@_busy" title="Move earlier"
+                                       OnClick="@(() => MoveAsync(s, -1))" />
+                        <MudIconButton Icon="@Icons.Material.Outlined.ArrowDownward" Size="Size.Small"
+                                       Disabled="@_busy" title="Move later"
+                                       OnClick="@(() => MoveAsync(s, 1))" />
+                        <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small"
+                                       Disabled="@_busy" title="Edit"
+                                       OnClick="@(() => StartEdit(s))" />
+
+                        @* Neutral, not red. Turning a stage off hides a column and keeps every
+                           order that ever passed through it; deleting destroys the row. *@
+                        <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Default"
+                                   Disabled="@_busy" OnClick="@(() => ToggleActiveAsync(s))">
+                            @(s.IsActive ? "Turn off" : "Turn on")
+                        </MudButton>
+
+                        @* Only ever offered for a stage no order has been through. Anything else
+                           has completed bills pointing at it. *@
+                        @if (!s.EverUsed)
+                        {
+                            <MudIconButton Icon="@Icons.Material.Outlined.DeleteOutline" Size="Size.Small"
+                                           Color="Color.Error" Disabled="@_busy" title="Delete"
+                                           OnClick="@(() => DeleteAsync(s))" />
+                        }
+                    </div>
+                }
+            </div>
+        }
+
+        <p class="field-hint">
+            A new order lands in the first stage when it's confirmed, and moves down this list one
+            step at a time. The last stage is where payment is taken from.
+        </p>
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    /// <summary>Fires after any change, so the board can rebuild its columns.</summary>
+    [Parameter] public EventCallback OnStagesChanged { get; set; }
+
+    private IReadOnlyList<OrderStageRow> _stages = [];
+    private bool _loading, _busy;
+
+    private string _newName = "";
+    private string? _newNameError;
+
+    private int? _editingId;
+    private string _editingName = "";
+    private string _editingHint = "";
+    private bool _editingWaiters;
+    private string? _editError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Visible && _stages.Count == 0 && !_loading)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+
+        try
+        {
+            _stages = await Stages.ListAllAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load order stages");
+            Snackbar.Add("Couldn't load the workflow. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task AddAsync()
+    {
+        if (_busy) return;
+
+        _busy = true;
+        _newNameError = null;
+
+        try
+        {
+            var result = await Stages.CreateAsync(_newName, null, waitersMayAdvance: false);
+
+            if (!result.Succeeded)
+            {
+                _newNameError = result.FirstMessage("Couldn't add that stage.");
+                return;
+            }
+
+            _newName = "";
+            await ReloadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void StartEdit(OrderStageRow s)
+    {
+        _editingId = s.Id;
+        _editingName = s.Name;
+        _editingHint = s.Hint ?? "";
+        _editingWaiters = s.WaitersMayAdvance;
+        _editError = null;
+    }
+
+    private void CancelEdit()
+    {
+        _editingId = null;
+        _editError = null;
+    }
+
+    private async Task SaveAsync(OrderStageRow s)
+    {
+        if (_busy) return;
+
+        _busy = true;
+        _editError = null;
+
+        try
+        {
+            var result = await Stages.UpdateAsync(s.Id, _editingName, _editingHint, _editingWaiters);
+
+            if (!result.Succeeded)
+            {
+                _editError = result.FirstMessage("Couldn't save that stage.");
+                return;
+            }
+
+            _editingId = null;
+            await ReloadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task MoveAsync(OrderStageRow s, int direction) =>
+        await RunAsync(() => Stages.MoveAsync(s.Id, direction), "Couldn't reorder that.");
+
+    private async Task ToggleActiveAsync(OrderStageRow s) =>
+        await RunAsync(() => Stages.SetActiveAsync(s.Id, !s.IsActive), "Couldn't change that stage.");
+
+    private async Task DeleteAsync(OrderStageRow s) =>
+        await RunAsync(() => Stages.DeleteAsync(s.Id), "Couldn't delete that stage.");
+
+    private async Task RunAsync(Func<Task<OperationResult>> action, string fallback)
+    {
+        if (_busy) return;
+
+        _busy = true;
+
+        try
+        {
+            var result = await action();
+
+            if (!result.Succeeded)
+            {
+                // The refusals here are the interesting part — "orders are in this stage",
+                // "there has to be at least one" — so they go to the user verbatim.
+                Snackbar.Add(result.FirstMessage(fallback), Severity.Error);
+                return;
+            }
+
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Order stage action failed");
+            Snackbar.Add(fallback, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        await LoadAsync();
+
+        if (OnStagesChanged.HasDelegate)
+        {
+            await OnStagesChanged.InvokeAsync();
+        }
+    }
+}

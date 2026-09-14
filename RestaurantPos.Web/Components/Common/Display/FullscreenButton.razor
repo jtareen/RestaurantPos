@@ -1,0 +1,83 @@
+﻿@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@* Browser full screen, and nothing else.
+
+   Only the browser's own frame goes — address bar, tabs, taskbar. The app bar, the sidebar and
+   the breadcrumbs all stay exactly where they are, because this is about reclaiming the strip
+   the browser takes, not about rearranging the app.
+
+   Worth having on a machine that spends the evening on one page and is never browsed with. *@
+
+<MudIconButton Icon="@(_on ? Icons.Material.Outlined.FullscreenExit : Icons.Material.Outlined.Fullscreen)"
+               Size="@Size"
+               Title="@(_on ? "Leave full screen" : "Full screen")"
+               Class="app-bar-icon"
+               OnClick="ToggleAsync" />
+
+@code {
+    [Parameter] public Size Size { get; set; } = Size.Medium;
+
+    private IJSObjectReference? _module;
+    private DotNetObjectReference<FullscreenButton>? _self;
+    private bool _on;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        try
+        {
+            _module = await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./Components/Common/Display/FullscreenButton.razor.js");
+
+            _self = DotNetObjectReference.Create(this);
+
+            // Esc and F11 leave full screen without going through this button, so the icon has
+            // to be told rather than assuming it still knows.
+            _on = await _module.InvokeAsync<bool>("attach", _self);
+
+            StateHasChanged();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    private async Task ToggleAsync()
+    {
+        if (_module is null) return;
+
+        try
+        {
+            _on = await _module.InvokeAsync<bool>("toggle");
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    [JSInvokable]
+    public Task OnChangedAsync(bool on)
+    {
+        _on = on;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is not null)
+        {
+            try
+            {
+                await _module.InvokeVoidAsync("detach");
+                await _module.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+        }
+
+        _self?.Dispose();
+    }
+}

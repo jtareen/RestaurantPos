@@ -6,6 +6,7 @@
 @implements IDisposable
 @inject OrderQueryService OrderQuery
 @inject OrderStatusService StatusService
+@inject OrderStageService Stages
 @inject OrderAdminService OrderAdmin
 @inject OrderPrintService Printing
 @inject OrderNotifier Notifier
@@ -52,7 +53,7 @@
                 {
                     var expanded = _expandedId == order.Id;
 
-                    <li class="mo-card @(order.Status == OrderStatus.Ready ? "is-ready" : null)"
+                    <li class="mo-card @(CanAdvance(order) ? "is-ready" : null)"
                         @key="order.Id">
 
                         <button type="button" class="mo-main" disabled="@_busy"
@@ -60,7 +61,7 @@
 
                             <span class="mo-head">
                                 <span class="mo-place">@order.PlacementLabel</span>
-                                <OrderStatusChip Status="order.Status" />
+                                <OrderStatusChip Status="order.Status" StageName="@order.StageName" />
 
                                 @if (order.HasNewItems)
                                 {
@@ -125,13 +126,15 @@
                         }
 
                         <div class="mo-actions">
-                            @if (order.Status == OrderStatus.Ready)
+                            @if (CanAdvance(order) && NextStageName(order) is { Length: > 0 } next)
                             {
-                                @* The one action on this screen with a deadline attached. *@
+                                @* The action with a deadline attached, whatever this restaurant
+                                   calls it. The label is the next column's name, so the waiter
+                                   reads the same word the owner sees on the board. *@
                                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
-                                           StartIcon="@Icons.Material.Outlined.RoomService"
+                                           StartIcon="@Icons.Material.Outlined.ArrowForward"
                                            Disabled="@_busy"
-                                           OnClick="() => MarkServedAsync(order)">Mark as served</MudButton>
+                                           OnClick="() => AdvanceAsync(order)">Move to @next</MudButton>
                             }
 
                             @if (CanCancel(order))
@@ -157,7 +160,7 @@
     {
         <MudText Typo="Typo.body2">
             Nothing is charged and the table is freed straight away.
-            @if (_cancelTarget is { Status: OrderStatus.Preparing or OrderStatus.Ready })
+            @if (_cancelTarget is { Status: OrderStatus.InProgress })
             {
                 <text>A cancellation slip prints in the kitchen.</text>
             }
@@ -187,7 +190,7 @@
     private string Subtitle =>
         _orders.Count == 0
             ? "Nothing open"
-            : $"{_orders.Count} open · {_orders.Count(o => o.Status == OrderStatus.Ready)} ready to serve";
+            : $"{_orders.Count} open · {_orders.Count(CanAdvance)} waiting on you";
 
     private string CancelSubtitle =>
         _cancelTarget is null ? "" : _cancelTarget.PlacementLabel;
@@ -216,9 +219,11 @@
     {
         // Only worth a toast on this screen when it is this waiter's order and the kitchen is
         // telling them to come and get it.
-        if (e.TakenByUserId == _userId && e.Status == OrderStatus.Ready)
+        // The board carries the stage name in the message, so this screen does not have to know
+        // which stage means "come and get it" — the owner named it and it arrives as text.
+        if (e.TakenByUserId == _userId && e.Status == OrderStatus.InProgress)
         {
-            Snackbar.Add($"Order #{e.OrderNum} is ready — {e.PlacementLabel}", Severity.Success);
+            Snackbar.Add(e.Message, Severity.Success);
         }
 
         StateHasChanged();
@@ -231,17 +236,17 @@
         try
         {
             // The owner sees their own orders here too; the full board is a different screen.
+            _stages = await Stages.ListActiveAsync();
+
             var rows = await OrderQuery.ListLiveAsync(_userId);
             rows = await OrderQuery.WithNamesAsync(rows);
 
+            // Anything this waiter can act on comes first — the sort used to name Ready and
+            // Served, which no longer exist. Then furthest along, then oldest, so the order
+            // closest to leaving their hands is at the top.
             _orders = rows
-                .OrderBy(o => o.Status switch
-                {
-                    OrderStatus.Ready => 0,
-                    OrderStatus.Served => 1,
-                    OrderStatus.Preparing => 2,
-                    _ => 3
-                })
+                .OrderByDescending(CanAdvance)
+                .ThenByDescending(StageIndex)
                 .ThenBy(o => o.CreatedAtUtc)
                 .ToList();
 
@@ -289,13 +294,44 @@
         }
     }
 
-    private bool CanCancel(LiveOrderRow order) =>
-        // Waiter authority runs through ready — that is a customer changing their mind, and the
-        // waiter is the one standing there. Served means food was delivered and payment is being
-        // waived, which is the owner's call.
-        _isOwner || order.Status != OrderStatus.Served;
+    private IReadOnlyList<OrderStage> _stages = [];
 
-    private async Task MarkServedAsync(LiveOrderRow order)
+    private OrderStage? StageOf(LiveOrderRow order) =>
+        order.OrderStageId is { } id ? _stages.FirstOrDefault(s => s.Id == id) : null;
+
+    private int StageIndex(LiveOrderRow order)
+    {
+        var stage = StageOf(order);
+
+        return stage is null ? -1 : _stages.ToList().IndexOf(stage);
+    }
+
+    /// <summary>
+    /// Whether this waiter may move the order on. Read off the stage rather than the role, so
+    /// "the owner marks ready, the waiter marks served" survives a restaurant renaming its
+    /// stages — or having only one.
+    /// </summary>
+    private bool CanAdvance(LiveOrderRow order) =>
+        order.Status == OrderStatus.InProgress
+        && (_isOwner || StageOf(order) is { WaitersMayAdvance: true })
+        && NextStageName(order) is { Length: > 0 };
+
+    private string? NextStageName(LiveOrderRow order)
+    {
+        if (order.OrderStageId is not { } id) return null;
+
+        return _stages.SkipWhile(s => s.Id != id).Skip(1).FirstOrDefault()?.Name;
+    }
+
+    private bool CanCancel(LiveOrderRow order) =>
+        // Same principle as before, now expressed against data: a waiter may cancel out of the
+        // stages they are trusted to move orders through, and no further. Past that the food is
+        // with the customer and cancelling waives payment, which is the owner's call.
+        _isOwner
+        || order.Status == OrderStatus.Pending
+        || StageOf(order) is { WaitersMayAdvance: true };
+
+    private async Task AdvanceAsync(LiveOrderRow order)
     {
         if (_busy) return;
 
@@ -303,25 +339,25 @@
 
         try
         {
-            var result = await StatusService.MarkServedAsync(order.Id);
+            var (result, stage) = await StatusService.AdvanceAsync(order.Id);
 
             if (!result.Succeeded)
             {
-                Snackbar.Add(result.FirstMessage("Couldn't mark that as served."), Severity.Error);
+                Snackbar.Add(result.FirstMessage("Couldn't move that on."), Severity.Error);
                 return;
             }
 
             Notifier.NotifyStatusChanged(new OrderEvent(
-                order.Id, order.OrderNum, OrderStatus.Served, order.PlacementLabel,
-                order.TakenByUserId, $"Order #{order.OrderNum} served"));
+                order.Id, order.OrderNum, OrderStatus.InProgress, order.PlacementLabel,
+                order.TakenByUserId, $"Order #{order.OrderNum} — {stage!.Name} — {order.PlacementLabel}"));
 
-            Snackbar.Add($"#{order.OrderNum} marked as served.", Severity.Success);
+            Snackbar.Add($"#{order.OrderNum} moved to {stage.Name}.", Severity.Success);
             await LoadAsync();
         }
         catch (Exception ex)
         {
-            Logger.LogError(ex, "Failed to mark order {OrderId} served", order.Id);
-            Snackbar.Add("Couldn't mark that as served. Try again.", Severity.Error);
+            Logger.LogError(ex, "Failed to advance order {OrderId}", order.Id);
+            Snackbar.Add("Couldn't move that on. Try again.", Severity.Error);
         }
         finally
         {

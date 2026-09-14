@@ -35,6 +35,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<BusinessDay> BusinessDays => Set<BusinessDay>();
     public DbSet<CustomerOrder> Orders => Set<CustomerOrder>();
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
+    public DbSet<OrderStage> OrderStages => Set<OrderStage>();
 
     // --- Inventory ---
     public DbSet<StorageLocation> StorageLocations => Set<StorageLocation>();

@@ -1,4 +1,5 @@
-﻿using SkiaSharp;
+﻿using SixLabors.ImageSharp.ColorProfiles;
+using SkiaSharp;
 using SkiaSharp.HarfBuzz;
 
 namespace RestaurantPos.Web.Services.Printing;
@@ -8,14 +9,31 @@ public readonly record struct RasterImage(int WidthBytes, int Height, byte[] Dat
 
 public interface IPrintRasterizer
 {
-    /// <summary>Null when no usable Urdu font is loaded — the caller skips the line.</summary>
-    RasterImage? RenderUrdu(string text, int widthDots, PrintAlign align, bool bold, float scaleFactor);
-
-    /// <summary>Urdu label on the right, value on the left, as one full-width bitmap.</summary>
-    RasterImage? RenderUrduColumns(string labelUr, string value, int widthDots, bool bold, float scaleFactor);
+    /// <summary>
+    /// One row: the Urdu name drawn left-to-right from <paramref name="indentDots"/>, with
+    /// optional Latin text before it, after it, and right-aligned at the end of the line.
+    ///
+    /// Null when no usable Urdu font is loaded. The caller falls back to English rather than
+    /// dropping the row.
+    /// </summary>
+    RasterImage? RenderUrduRow(
+        string urduText,
+        string? latinPrefix,
+        string? latinSuffix,
+        string? value,
+        int widthDots,
+        int indentDots,
+        bool bold,
+        float scaleFactor);
 
     /// <summary>Null when the bytes are not a readable image.</summary>
     RasterImage? RenderImage(byte[] imageBytes, int widthDots, PrintAlign align);
+
+    /// <summary>
+    /// False when the font file is missing or unreadable. The settings page can warn about it
+    /// instead of the owner discovering it on a busy evening.
+    /// </summary>
+    bool IsUrduAvailable { get; }
 
     /// <summary>Exposed for the PNG preview renderer, which draws the same text to screen.</summary>
     SKTypeface? UrduTypeface { get; }
@@ -39,6 +57,12 @@ public sealed class SkiaPrintRasterizer : IPrintRasterizer, IDisposable
 
     /// <summary>Pixels darker than this become ink. Thermal paper has no greys.</summary>
     private const byte Threshold = 160;
+
+    /// <summary>
+    /// Latin text sharing a row with Urdu is drawn smaller than the Nastaliq beside it. Nastaliq
+    /// needs the height for its joins; digits do not, and at parity they overwhelm the name.
+    /// </summary>
+    private const float LatinScale = 0.68f;
 
     private readonly PrintFontOptions _fonts;
     private readonly ILogger<SkiaPrintRasterizer> _logger;
@@ -64,7 +88,12 @@ public sealed class SkiaPrintRasterizer : IPrintRasterizer, IDisposable
 
             if (_urdu is null)
             {
-                _logger.LogError("Urdu font at {Path} could not be parsed", path);
+                // A .woff2 lands here: Skia reads TTF and OTF only. Worth saying out loud,
+                // because the file is plainly sitting there and the failure otherwise looks
+                // like the font was never configured.
+                _logger.LogError(
+                    "Urdu font at {Path} could not be parsed. Skia reads .ttf and .otf only — "
+                    + "a .woff2 will always fail here. Urdu lines will print in English.", path);
             }
             else
             {
@@ -74,7 +103,7 @@ public sealed class SkiaPrintRasterizer : IPrintRasterizer, IDisposable
         else
         {
             _logger.LogWarning(
-                "Urdu font not found at {Path}. Urdu lines will be omitted from tickets.", path);
+                "Urdu font not found at {Path}. Urdu lines will print in English instead.", path);
         }
 
         _monospace =
@@ -82,6 +111,8 @@ public sealed class SkiaPrintRasterizer : IPrintRasterizer, IDisposable
             ?? SKTypeface.FromFamilyName("monospace")
             ?? SKTypeface.Default;
     }
+
+    public bool IsUrduAvailable => _urdu is not null && _shaper is not null;
 
     public SKTypeface? UrduTypeface => _urdu;
 
@@ -91,18 +122,49 @@ public sealed class SkiaPrintRasterizer : IPrintRasterizer, IDisposable
 
     // ---- urdu ----
 
-    public RasterImage? RenderUrdu(string text, int widthDots, PrintAlign align, bool bold, float scaleFactor)
+    public RasterImage? RenderUrduRow(
+        string urduText,
+        string? latinPrefix,
+        string? latinSuffix,
+        string? value,
+        int widthDots,
+        int indentDots,
+        bool bold,
+        float scaleFactor)
     {
-        if (_urdu is null || _shaper is null || string.IsNullOrWhiteSpace(text)) return null;
+        if (_urdu is null || _shaper is null || string.IsNullOrWhiteSpace(urduText)) return null;
 
         try
         {
             var size = UrduPixelSize * Math.Clamp(scaleFactor, 0.5f, 3f);
-            using var font = new SKFont(_urdu, size);
 
-            var lines = Wrap(text, font, widthDots);
+            using var urduFont = new SKFont(_urdu, size);
 
-            var metrics = font.Metrics;
+            // The Latin side stays Latin: Western digits are what prices are read in here, and a
+            // monospace face keeps decimal points lining up down the column.
+            using var latinFont = new SKFont(_monospace, size * LatinScale);
+
+            var prefix = latinPrefix ?? "";
+            var suffix = latinSuffix ?? "";
+            var tail = value ?? "";
+
+            var prefixWidth = prefix.Length == 0 ? 0f : latinFont.MeasureText(prefix);
+            var suffixWidth = suffix.Length == 0 ? 0f : latinFont.MeasureText(suffix);
+            var tailWidth = tail.Length == 0 ? 0f : latinFont.MeasureText(tail);
+
+            var indent = Math.Clamp(indentDots, 0, Math.Max(widthDots - 1, 0));
+
+            // What the name itself has to fit in on its first line, once everything sharing the
+            // row has taken its share. Later lines get the full width back.
+            var gap = size * 0.35f;
+            var firstLineWidth = Math.Max(
+                widthDots - indent - prefixWidth - suffixWidth - tailWidth - gap, size);
+
+            var laterLineWidth = Math.Max(widthDots - indent, size);
+
+            var lines = Wrap(urduText, urduFont, firstLineWidth, laterLineWidth);
+
+            var metrics = urduFont.Metrics;
             var lineHeight = metrics.Descent - metrics.Ascent;
 
             // Nastaliq descends a long way below the baseline and some glyph combinations
@@ -115,20 +177,36 @@ public sealed class SkiaPrintRasterizer : IPrintRasterizer, IDisposable
             using var bitmap = NewCanvas(widthDots, height, out var canvas);
             using var paint = NewInkPaint(bold);
 
-            var y = -metrics.Ascent + padding;
+            var baseline = -metrics.Ascent + padding;
 
-            foreach (var line in lines)
+            // Latin sits on the Urdu baseline rather than its own, which is what stops a
+            // quantity floating above the name it belongs to.
+            for (var i = 0; i < lines.Count; i++)
             {
-                var width = MeasureShaped(line, font);
-                var x = align switch
-                {
-                    PrintAlign.Left => 0f,
-                    PrintAlign.Center => (widthDots - width) / 2f,
-                    _ => widthDots - width
-                };
+                var x = (float)indent;
 
-                canvas.DrawShapedText(_shaper, line, Math.Max(x, 0), y, font, paint);
-                y += lineHeight + padding;
+                if (i == 0 && prefix.Length > 0)
+                {
+                    canvas.DrawText(prefix, x, baseline, SKTextAlign.Left, latinFont, paint);
+                    x += prefixWidth;
+                }
+
+                canvas.DrawShapedText(_shaper, lines[i], x, baseline, SKTextAlign.Left, urduFont, paint);
+
+                if (i == 0 && suffix.Length > 0)
+                {
+                    canvas.DrawText(
+                        suffix, x + MeasureShaped(lines[i], urduFont), baseline,
+                        SKTextAlign.Left, latinFont, paint);
+                }
+
+                if (i == 0 && tail.Length > 0)
+                {
+                    canvas.DrawText(
+                        tail, widthDots - tailWidth, baseline, SKTextAlign.Left, latinFont, paint);
+                }
+
+                baseline += lineHeight + padding;
             }
 
             canvas.Flush();
@@ -136,50 +214,7 @@ public sealed class SkiaPrintRasterizer : IPrintRasterizer, IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to rasterise Urdu text");
-            return null;
-        }
-    }
-
-    public RasterImage? RenderUrduColumns(
-        string labelUr, string value, int widthDots, bool bold, float scaleFactor)
-    {
-        if (_urdu is null || _shaper is null) return null;
-
-        try
-        {
-            var size = UrduPixelSize * Math.Clamp(scaleFactor, 0.5f, 3f);
-
-            using var urduFont = new SKFont(_urdu, size);
-
-            // The value stays Latin: Western digits are what everyone here reads prices in, and
-            // a monospace face keeps the decimal points lining up down the column.
-            using var valueFont = new SKFont(_monospace, size * 0.85f);
-
-            var metrics = urduFont.Metrics;
-            var lineHeight = metrics.Descent - metrics.Ascent;
-            var padding = size * 0.2f;
-            var height = (int)Math.Ceiling(lineHeight + padding * 2);
-
-            using var bitmap = NewCanvas(widthDots, height, out var canvas);
-            using var paint = NewInkPaint(bold);
-
-            var baseline = -metrics.Ascent + padding;
-
-            // Label right, value left: reading order for an Urdu bill runs the other way, so the
-            // label sits where the eye starts.
-            var labelWidth = MeasureShaped(labelUr, urduFont);
-            canvas.DrawShapedText(
-                _shaper, labelUr, Math.Max(widthDots - labelWidth, 0), baseline, urduFont, paint);
-
-            canvas.DrawText(value, 0, baseline, SKTextAlign.Left, valueFont, paint);
-
-            canvas.Flush();
-            return Pack(bitmap);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to rasterise Urdu column row");
+            _logger.LogError(ex, "Failed to rasterise Urdu row");
             return null;
         }
     }
@@ -215,7 +250,7 @@ public sealed class SkiaPrintRasterizer : IPrintRasterizer, IDisposable
             };
 
             using var bitmap = NewCanvas(widthDots, target.Height, out var canvas);
-            canvas.DrawBitmap(target, Math.Max(offset, 0), 0);
+            canvas.DrawBitmap(target, new SKPoint(Math.Max(offset, 0), 0), SKSamplingOptions.Default);
             canvas.Flush();
 
             resized?.Dispose();
@@ -264,8 +299,11 @@ public sealed class SkiaPrintRasterizer : IPrintRasterizer, IDisposable
     /// <summary>
     /// Greedy word wrap measured on the shaped run, not on character counts — Urdu glyph widths
     /// have no relationship to string length.
+    ///
+    /// The first line is narrower than the rest, because it is the one sharing its row with a
+    /// quantity or a price.
     /// </summary>
-    private List<string> Wrap(string text, SKFont font, int widthDots)
+    private List<string> Wrap(string text, SKFont font, float firstWidth, float laterWidth)
     {
         var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var lines = new List<string>();
@@ -274,8 +312,9 @@ public sealed class SkiaPrintRasterizer : IPrintRasterizer, IDisposable
         foreach (var word in words)
         {
             var candidate = current.Length == 0 ? word : current + " " + word;
+            var limit = lines.Count == 0 ? firstWidth : laterWidth;
 
-            if (MeasureShaped(candidate, font) <= widthDots || current.Length == 0)
+            if (MeasureShaped(candidate, font) <= limit || current.Length == 0)
             {
                 current = candidate;
                 continue;

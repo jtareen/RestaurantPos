@@ -92,8 +92,22 @@
 }
 
 .loc-line-amount {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+}
+
+/* The working, set quieter than its result. */
+.loc-line-calc {
+    font-size: 0.6875rem;
+    line-height: 1.3;
+    color: var(--mud-palette-text-secondary);
+}
+
+.loc-line-sum {
+    line-height: 1.3;
 }
 
 .loc-foot {

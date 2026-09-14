@@ -32,6 +32,69 @@ public sealed record PrintLanguageOptions(PrintLanguage Primary, bool ShowSecond
     public bool UrduFirst => Primary == PrintLanguage.Urdu;
 }
 
+/// <summary>
+/// A name resolved for one language, split into the part that gets shaped and the part that
+/// stays Latin.
+/// </summary>
+/// <param name="UrduText">
+/// Null when this line prints in English — either because English leads, or because the item
+/// has no Urdu name. The caller passes it straight to <c>UrduRow</c>, which handles null by
+/// printing <paramref name="English"/> instead.
+/// </param>
+/// <param name="LatinSuffix">
+/// An English variant name riding alongside an Urdu item name. Kept out of the shaped run
+/// deliberately: a Latin word inside Urdu text is a bidirectional run, and reordering one
+/// correctly is the sort of thing that looks fine in testing and comes out backwards on a
+/// customer's bill.
+/// </param>
+internal readonly record struct PrintName(string? UrduText, string English, string? LatinSuffix);
+
+internal static class NameResolver
+{
+    public static PrintName Resolve(
+        string name,
+        string? nameUr,
+        string? variantName,
+        string? variantNameUr,
+        PrintLanguageOptions language)
+    {
+        var english = Compose(name, variantName);
+
+        if (!language.UrduFirst || string.IsNullOrWhiteSpace(nameUr))
+        {
+            return new PrintName(null, english, null);
+        }
+
+        // An Urdu variant name joins the shaped run; an English one waits outside it.
+        if (!string.IsNullOrWhiteSpace(variantNameUr))
+        {
+            return new PrintName($"{nameUr} ({variantNameUr})", english, null);
+        }
+
+        var suffix = string.IsNullOrWhiteSpace(variantName) ? null : $" ({variantName})";
+
+        return new PrintName(nameUr, english, suffix);
+    }
+
+    /// <summary>The other language's name, or null when there isn't one worth a second line.</summary>
+    public static string? Secondary(
+        PrintName resolved, string? nameUr, string? variantNameUr, PrintLanguageOptions language)
+    {
+        if (!language.ShowSecondary) return null;
+
+        // Urdu led: the English name is the second line.
+        if (resolved.UrduText is not null) return resolved.English;
+
+        // English led: the Urdu name is, when the item has one.
+        if (language.UrduFirst || string.IsNullOrWhiteSpace(nameUr)) return null;
+
+        return string.IsNullOrWhiteSpace(variantNameUr) ? nameUr : $"{nameUr} ({variantNameUr})";
+    }
+
+    public static string Compose(string name, string? variantName) =>
+        string.IsNullOrWhiteSpace(variantName) ? name : $"{name} ({variantName})";
+}
+
 public static class KotDocumentBuilder
 {
     public static PrintDocument Build(KotPrintModel model, PrintLanguageOptions language)
@@ -58,54 +121,20 @@ public static class KotDocumentBuilder
             document.Text("-- REPRINT --", PrintAlign.Center, bold: true);
         }
 
-        // Where to take it, in the largest type on the slip. The cook reads this from across the
-        // pass and never needs the rest.
+        // Bill number and destination stacked and centred, both in the largest type the roll
+        // carries. These are the two things read from across the pass, and at double size they
+        // do not share a line comfortably — a long area name would push the number off the paper.
         document
+            .Text($"Bill # {model.OrderNum}", PrintAlign.Center, bold: true, scale: TextScale.Large)
             .Text(LocationLine(model), PrintAlign.Center, bold: true, scale: TextScale.Large)
-            .Cols($"Order #{model.OrderNum}", $"Batch {model.BatchNo}", bold: true)
-            .Cols(model.TakenBy, model.PrintedAtLocal.ToString("HH:mm"))
+            .Rule()
+            .Cols(model.TakenBy, $"Batch {model.BatchNo}")
+            .Cols($"Type: {model.OrderTypeLabel}", model.PrintedAtLocal.ToString("HH:mm"))
             .Rule();
 
-        foreach (var line in model.Lines)
+        foreach (var entry in model.Entries)
         {
-            if (!string.IsNullOrWhiteSpace(line.DealName))
-            {
-                document.Text(line.DealName!, bold: true);
-            }
-
-            var indent = string.IsNullOrWhiteSpace(line.DealName) ? 0 : 2;
-
-            // Quantity leads rather than trails. A kitchen ticket is read for counts first, and
-            // a trailing "x2" is the thing that gets missed at speed.
-            var quantity = $"x{line.Quantity}";
-            var english = Compose(line.Name, line.VariantName);
-            var urdu = Compose(line.NameUr, line.VariantName);
-
-            if (language.UrduFirst && urdu is not null)
-            {
-                document.UrduCols(urdu, quantity, bold: true, scaleFactor: 1.25f);
-
-                if (language.ShowSecondary)
-                {
-                    document.Cols(english!, "", indent: indent + 2);
-                }
-            }
-            else
-            {
-                document.Cols(english!, quantity, bold: true, scale: TextScale.Tall, indent: indent);
-
-                // Even on an English-led ticket the Urdu name is worth printing — the cook is
-                // the one reading it.
-                if (language.ShowSecondary)
-                {
-                    document.Urdu(urdu);
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(line.Notes))
-            {
-                document.Text($"   >> {line.Notes}", bold: true);
-            }
+            WriteEntry(document, entry, language);
         }
 
         document.Rule();
@@ -118,23 +147,89 @@ public static class KotDocumentBuilder
         return document;
     }
 
+    private static void WriteEntry(
+        PrintDocument document, KotPrintEntry entry, PrintLanguageOptions language)
+    {
+        if (entry.IsDeal)
+        {
+            // The deal's own name is a label, not a thing to cook, so it sits at ordinary size
+            // under the items it groups. It prints once — the components no longer each carry
+            // a copy of it.
+            WriteRow(document, entry, language, indent: 0, scale: TextScale.Normal, urduScale: 1f);
+
+            foreach (var component in entry.Components)
+            {
+                WriteRow(document, component, language, indent: 4, scale: TextScale.Tall, urduScale: 1.25f);
+            }
+
+            return;
+        }
+
+        WriteRow(document, entry, language, indent: 0, scale: TextScale.Tall, urduScale: 1.25f);
+    }
+
+    private static void WriteRow(
+        PrintDocument document,
+        KotPrintEntry entry,
+        PrintLanguageOptions language,
+        int indent,
+        TextScale scale,
+        float urduScale)
+    {
+        var name = NameResolver.Resolve(
+            entry.Name, entry.NameUr, entry.VariantName, entry.VariantNameUr, language);
+
+        // Quantity on the right, where it sits on every other row. A cook scanning a column of
+        // counts should not have to find them in a different place per line.
+        document.UrduRow(
+            name.UrduText,
+            name.English,
+            latinSuffix: name.LatinSuffix,
+            value: $"x{entry.Quantity}",
+            indent: indent,
+            bold: true,
+            scaleFactor: urduScale,
+            fallbackScale: scale);
+
+        var secondary = NameResolver.Secondary(name, entry.NameUr, entry.VariantNameUr, language);
+
+        if (secondary is not null)
+        {
+            document.UrduRow(
+                name.UrduText is null ? secondary : null,
+                name.UrduText is null ? entry.Name : secondary,
+                indent: indent + 2);
+        }
+
+        if (!string.IsNullOrWhiteSpace(entry.Notes))
+        {
+            document.Text($"   >> {entry.Notes}", bold: true);
+        }
+    }
+
     private static string LocationLine(KotPrintModel model)
     {
-        if (model.TableLabel is { Length: > 0 }) return model.TableLabel;
+        if (model.TableLabel is { Length: > 0 })
+        {
+            return model.AreaName is { Length: > 0 }
+                ? $"{model.AreaName} - {model.TableLabel}"
+                : model.TableLabel;
+        }
+
         if (model.AreaName is { Length: > 0 }) return model.AreaName;
 
         return model.OrderTypeLabel;
     }
-
-    /// <summary>Null when there is no name in that language — the caller falls back.</summary>
-    private static string? Compose(string? name, string? variantName) =>
-        string.IsNullOrWhiteSpace(name)
-            ? null
-            : string.IsNullOrWhiteSpace(variantName) ? name : $"{name} ({variantName})";
 }
 
 public static class BillDocumentBuilder
 {
+    // The client's own footer. Constants rather than settings: it is Quetech's credit on
+    // Quetech's software, not something the restaurant edits.
+    private const string DeveloperCredit = "developed by: Quetech Solutions";
+    private const string DeveloperSite = "www.quetechsol.com";
+    private const string DeveloperPhone = "0339-6969005";
+
     public static PrintDocument Build(BillPrintModel model, PrintLanguageOptions language)
     {
         var document = new PrintDocument(
@@ -158,13 +253,6 @@ public static class BillDocumentBuilder
 
         document.Rule();
 
-        // Not a receipt yet. Said plainly, because this slip is what a customer is handed to
-        // check before paying and it must not double as proof of payment.
-        if (model.IsProforma)
-        {
-            document.Text("NOT A RECEIPT - BILL ONLY", PrintAlign.Center, bold: true).Rule();
-        }
-
         if (model.IsVoided)
         {
             document
@@ -177,17 +265,19 @@ public static class BillDocumentBuilder
             document.Text("-- REPRINT --", PrintAlign.Center, bold: true).Rule();
         }
 
+        WriteHeader(document, model);
+
         document
-            .Cols($"Bill #{model.OrderNum}", model.BusinessDateLabel, bold: true)
-            .Cols(LocationLine(model), model.PrintedAtLocal.ToString("dd/MM/yy HH:mm"))
+            .Rule()
+            .Cols($"Type: {model.OrderTypeLabel}", model.PrintedAtLocal.ToString("dd/MM/yy HH:mm"))
             .Cols("Served by", model.TakenBy)
             .Rule()
-            .Cols("Item", "Amount", bold: true)
+            .Text("ORDERED ITEMS", PrintAlign.Center, bold: true)
             .Rule();
 
-        foreach (var line in model.Lines)
+        foreach (var entry in model.Entries)
         {
-            WriteLine(document, line, language);
+            WriteEntry(document, entry, language);
         }
 
         document
@@ -214,66 +304,117 @@ public static class BillDocumentBuilder
         // is always visibly complete in front of the customer.
         document.Cols("Rounding", "+" + PrintMoney.Amount(model.RoundingPaisa));
 
-        return document
+        document
             .Rule('=')
             .Cols("TOTAL", PrintMoney.Amount(model.TotalPaisa), bold: true, scale: TextScale.Tall)
             .Rule('=')
             .Space()
-            .Text("Thank you", PrintAlign.Center);
+            .Text("Thank you", PrintAlign.Center)
+            .Space()
+            .Text(DeveloperCredit, PrintAlign.Center)
+            .Text(DeveloperPhone, PrintAlign.Center)
+            .Text(DeveloperSite, PrintAlign.Center);
+
+        // Not a receipt yet. Said plainly at the foot, where the eye lands after the total,
+        // because this slip is what a customer is handed to check before paying and it must not
+        // double as proof of payment.
+        if (model.IsProforma)
+        {
+            document
+                .Space()
+                .Rule()
+                .Text("NOT A RECEIPT - BILL ONLY", PrintAlign.Center, bold: true)
+                .Rule();
+        }
+
+        return document;
     }
 
-    private static void WriteLine(PrintDocument document, BillPrintLine line, PrintLanguageOptions language)
+    /// <summary>
+    /// The bill number, the business date under it, and where the order is sitting under that —
+    /// all centred, all stacked. The location sits a step below the number in size: it is the
+    /// second thing looked for, not the first, and at full size a long area name would wrap.
+    /// A take-away bill has no table at all, so one shape serves both order types rather than
+    /// the header changing layout depending on which it is.
+    /// </summary>
+    private static void WriteHeader(PrintDocument document, BillPrintModel model)
     {
-        var english = Compose(line.Name, line.VariantName)!;
-        var urdu = Compose(line.NameUr, line.VariantName);
-        var indent = line.IsDealComponent ? 2 : 0;
+        document
+            .Text($"Bill # {model.OrderNum}", PrintAlign.Center, bold: true, scale: TextScale.Large)
+            .Text(model.BusinessDateLabel, PrintAlign.Center);
+
+        var location = LocationLine(model);
+
+        if (location is not null)
+        {
+            document.Text(location, PrintAlign.Center, bold: true, scale: TextScale.Wide);
+        }
+    }
+
+    private static void WriteEntry(
+        PrintDocument document, BillPrintEntry entry, PrintLanguageOptions language)
+    {
+        var name = NameResolver.Resolve(
+            entry.Name, entry.NameUr, entry.VariantName, entry.VariantNameUr, language);
 
         // Thermal printers have no strikethrough, so a voided line is marked in words and
         // carries no amount. It stays on the paper because the customer watched it arrive.
-        if (line.IsVoided)
+        if (entry.IsVoided)
         {
-            document.Cols($"{line.Quantity} x {english}  [VOID]", "", indent: indent);
+            document.UrduRow(
+                name.UrduText,
+                name.English,
+                latinSuffix: (name.LatinSuffix ?? "") + "  [VOID]");
+
             return;
         }
 
-        // Deal components are zero-priced by design — the bundle price sits on the header.
-        var amount = line.IsDealComponent ? "" : PrintMoney.Amount(line.LineTotalPaisa);
+        // The name gets the full width to itself, and the money goes underneath it. On a 48
+        // character roll that is the difference between a readable dish name and a truncated one.
+        document.UrduRow(name.UrduText, name.English, latinSuffix: name.LatinSuffix);
+
+        var secondary = NameResolver.Secondary(name, entry.NameUr, entry.VariantNameUr, language);
+
+        if (secondary is not null)
+        {
+            document.UrduRow(
+                name.UrduText is null ? secondary : null,
+                name.UrduText is null ? entry.Name : secondary,
+                indent: 2);
+        }
+
+        foreach (var component in entry.Components)
+        {
+            var componentName = NameResolver.Resolve(
+                component.Name, component.NameUr, component.VariantName, component.VariantNameUr,
+                language);
+
+            document.UrduRow(
+                componentName.UrduText,
+                componentName.English,
+                latinPrefix: $"{component.Quantity} x ",
+                latinSuffix: componentName.LatinSuffix,
+                indent: 6);
+        }
 
         // What is charged for, which is not what the kitchen made if some were cancelled.
-        var billable = line.Quantity - line.VoidedQuantity;
+        var billable = entry.Quantity - entry.VoidedQuantity;
 
-        if (language.UrduFirst && urdu is not null)
-        {
-            // The quantity rides with the amount on the Latin side, so nothing numeric has to
-            // survive a bidi run inside the shaped Urdu text.
-            var value = line.IsDealComponent ? $"{billable} x" : $"{billable} x {amount}";
-
-            document.UrduCols(urdu, value);
-
-            if (language.ShowSecondary)
-            {
-                document.Cols(english, "", indent: indent + 2);
-            }
-        }
-        else
-        {
-            document.Cols($"{billable} x {english}", amount, indent: indent);
-
-            if (language.ShowSecondary)
-            {
-                document.Urdu(urdu);
-            }
-        }
+        document.Cols(
+            $"{PrintMoney.Amount(entry.UnitPricePaisa)} x {billable}",
+            PrintMoney.Amount(entry.LineTotalPaisa),
+            indent: 2);
 
         // Said out loud rather than left to the arithmetic. A customer who cancelled one of five
         // rotis should be able to see that on the paper instead of having to trust the total.
-        if (line.VoidedQuantity > 0)
+        if (entry.VoidedQuantity > 0)
         {
-            document.Cols($"({line.VoidedQuantity} cancelled)", "", indent: indent + 2);
+            document.Cols($"({entry.VoidedQuantity} cancelled)", "", indent: 2);
         }
     }
 
-    private static string LocationLine(BillPrintModel model)
+    /// <summary>Null for take-away, which has no table and no area to name.</summary>
+    private static string? LocationLine(BillPrintModel model)
     {
         if (model.TableLabel is { Length: > 0 })
         {
@@ -282,13 +423,6 @@ public static class BillDocumentBuilder
                 : model.TableLabel;
         }
 
-        if (model.AreaName is { Length: > 0 }) return model.AreaName;
-
-        return model.OrderTypeLabel;
+        return model.AreaName is { Length: > 0 } ? model.AreaName : null;
     }
-
-    private static string? Compose(string? name, string? variantName) =>
-        string.IsNullOrWhiteSpace(name)
-            ? null
-            : string.IsNullOrWhiteSpace(variantName) ? name : $"{name} ({variantName})";
 }

@@ -95,6 +95,7 @@ builder.Services.AddScoped<BusinessDayService>();
 builder.Services.AddScoped<OrderQueryService>();
 builder.Services.AddScoped<OrderAdminService>();
 builder.Services.AddScoped<OrderPrintService>();
+builder.Services.AddScoped<OrderStageService>();
 
 // Inventory Module
 builder.Services.AddScoped<StockService>();

@@ -25,21 +25,6 @@
     color: #B42318;
 }
 
-.ost-preparing {
-    background: #FFF4E5;
-    color: #B54708;
-}
-
-.ost-ready {
-    background: #E7F5F6;
-    color: #0E7C86;
-}
-
-.ost-served {
-    background: #EEF2F6;
-    color: #475467;
-}
-
 .ost-completed {
     background: #E9F7EF;
     color: #027A48;
@@ -49,4 +34,29 @@
     background: #F2F4F7;
     color: #667085;
     text-decoration: line-through;
+}
+
+/* ---- workflow stages ----
+   Cycled by position, not by name. A restaurant with two stages uses the first two; one with
+   six repeats after four, which still keeps every pair of neighbours distinct — which is the
+   only thing the colour has to achieve. */
+
+.ost-stage-0 {
+    background: #FFF4E5;
+    color: #B54708;
+}
+
+.ost-stage-1 {
+    background: #E7F5F6;
+    color: #0E7C86;
+}
+
+.ost-stage-2 {
+    background: #EEF2F6;
+    color: #475467;
+}
+
+.ost-stage-3 {
+    background: #F4F0FF;
+    color: #5925DC;
 }

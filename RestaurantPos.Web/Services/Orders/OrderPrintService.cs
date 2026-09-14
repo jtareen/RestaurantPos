@@ -2,16 +2,30 @@
 using RestaurantPos.Data;
 using RestaurantPos.Data.Entities;
 using RestaurantPos.Data.Enums;
+using Microsoft.Extensions.Options;
 using RestaurantPos.Web.Services.Inventory;
+using RestaurantPos.Web.Services.Media;
 using RestaurantPos.Web.Services.Printing;
 
 namespace RestaurantPos.Web.Services.Orders;
 
 /// <summary>Result of a KOT batch: what was stamped, and whether it reached the printer.</summary>
-public sealed record KotOutcome(bool Stamped, int BatchNo, int LineCount, PrintResult Print)
+/// <summary>
+/// What a dispatch did. <paramref name="LineCount"/> is everything stamped;
+/// <paramref name="KitchenLineCount"/> is the subset that reached paper.
+/// </summary>
+public sealed record KotOutcome(
+    bool Stamped, int BatchNo, int LineCount, int KitchenLineCount, PrintResult Print)
 {
-    /// <summary>Nothing new to send. Not a failure — the kitchen is already up to date.</summary>
+    /// <summary>Nothing new at all. Not a failure — everything is already dispatched.</summary>
     public bool NothingToPrint => Stamped && LineCount == 0;
+
+    /// <summary>
+    /// Lines were dispatched but none of them was the kitchen's — an order of bottled drinks.
+    /// Distinct from NothingToPrint, because something did happen and the caller should say so
+    /// rather than reporting a silent printer.
+    /// </summary>
+    public bool CounterOnly => Stamped && LineCount > 0 && KitchenLineCount == 0;
 }
 
 /// <summary>
@@ -28,6 +42,7 @@ public sealed class OrderPrintService(
     IReceiptPrinter printer,
     IPrinterConfigProvider printerConfig,
     SaleDeductionService deductions,
+    IOptions<ImageOptions> images,
     ILogger<OrderPrintService> logger)
 {
     /// <summary>
@@ -52,9 +67,14 @@ public sealed class OrderPrintService(
 
         if (order is null)
         {
-            return new KotOutcome(false, 0, 0, PrintResult.Fail("That order no longer exists."));
+            return new KotOutcome(false, 0, 0, 0, PrintResult.Fail("That order no longer exists."));
         }
 
+        // Every undispatched line, kitchen or not. The stamp means "dispatched to wherever this
+        // goes", not "ink hit paper" — a bottled drink is dispatched to the person already
+        // looking at the order. Stock deduction, the new-items badge and the void-versus-delete
+        // rule all read this column, and all three would break silently on a line that never
+        // got stamped.
         var pending = order.Items
             .Where(l => l.KotPrintedAtUtc is null && !l.IsVoided)
             .OrderBy(l => l.LineNo)
@@ -62,7 +82,7 @@ public sealed class OrderPrintService(
 
         if (pending.Count == 0)
         {
-            return new KotOutcome(true, 0, 0, PrintResult.Ok());
+            return new KotOutcome(true, 0, 0, 0, PrintResult.Ok());
         }
 
         var batchNo = (order.Items.Max(l => l.KotBatchNo) ?? 0) + 1;
@@ -77,42 +97,43 @@ public sealed class OrderPrintService(
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        // Stock comes out after the stamping has committed, in its own transaction, and can
-        // never fail this call.
+        // Stock comes off here: after the stamping has committed, before the printer is spoken
+        // to. Before, because printing opens a socket and a printer that has been switched off
+        // holds this for seconds — the kitchen's stock should already be right by then.
         //
-        // The Phase 1 note here said "in the same transaction as the stamping". That turned out
-        // to be the wrong half of a trade-off: sharing the transaction makes the two atomic, but
-        // it also means a missing stock row or an unconfigured sales point rolls back the KOT
-        // and the kitchen gets nothing. Sales are never blocked on stock, and that has to hold
-        // for the deduction machinery too.
-        //
-        // What makes it safe to separate is stock_deducted_at_utc: the guard is stamped in the
-        // same transaction as the movements, so a failed pass leaves the lines pending and the
-        // next print on this order picks them up. Nothing is ever counted twice.
-        var deducted = await deductions.DeductPendingAsync(orderId, ct);
+        // Never awaited for its result beyond logging. A missing stock row or an unconfigured
+        // sales point must not stop food being cooked, and the service's own guard column means
+        // anything it could not do stays pending for the next pass rather than being lost.
+        var deduction = await deductions.DeductPendingAsync(order.Id, ct);
 
-        if (!deducted.Succeeded)
+        if (!deduction.Succeeded)
         {
-            // Logged, not returned. A waiter holding a tablet can do nothing about a stock
-            // problem, and putting it on the order pad is noise in the middle of service.
-            // The Owner's inventory screen is where this belongs.
-            logger.LogWarning(
-                "Order {OrderNum} printed but stock was not deducted: {Error}",
-                order.OrderNum, deducted.Error);
+            logger.LogError(
+                "Order {OrderNum}: KOT printed but stock was not deducted — {Error}",
+                order.OrderNum, deduction.Error);
+        }
+
+        // Only the kitchen's share reaches paper. A drinks-only order stamps its lines, deducts
+        // its stock, and prints nothing at all — which is correct, and is why this returns
+        // CounterOnly rather than a failed print.
+        var forKitchen = pending.Where(l => l.SendsToKitchen).ToList();
+
+        if (forKitchen.Count == 0)
+        {
+            return new KotOutcome(true, batchNo, pending.Count, 0, PrintResult.Ok());
         }
 
         var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
-        var model = BuildKot(order, pending, batchNo, takenBy, isCancellation: false, isReprint: false);
+        var model = BuildKot(order, forKitchen, batchNo, takenBy, isCancellation: false, isReprint: false);
 
         var print = await PrintAsync(model, ct);
 
-        return new KotOutcome(true, batchNo, pending.Count, print);
+        return new KotOutcome(true, batchNo, pending.Count, forKitchen.Count, print);
     }
 
     /// <summary>
     /// Reprints an earlier batch verbatim. Marked as a reprint on the paper so nobody cooks it
-    /// twice. Pure read — no stamping, no state change, and no deduction: the stock for that
-    /// batch came out the first time.
+    /// twice. Pure read — no stamping, no state change.
     /// </summary>
     public async Task<PrintResult> ReprintKotAsync(
         int orderId, int batchNo, CancellationToken ct = default)
@@ -123,11 +144,11 @@ public sealed class OrderPrintService(
         if (order is null) return PrintResult.Fail("That order no longer exists.");
 
         var lines = order.Items
-            .Where(l => l.KotBatchNo == batchNo && !l.IsVoided)
+            .Where(l => l.KotBatchNo == batchNo && !l.IsVoided && l.SendsToKitchen)
             .OrderBy(l => l.LineNo)
             .ToList();
 
-        if (lines.Count == 0) return PrintResult.Fail("There's nothing in that batch to reprint.");
+        if (lines.Count == 0) return PrintResult.Fail("There's nothing in that batch for the kitchen.");
 
         var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
 
@@ -138,10 +159,6 @@ public sealed class OrderPrintService(
     /// <summary>
     /// The cancellation slip. This is the step people forget, and it is the difference between
     /// the software working and the food still arriving at a table that cancelled it.
-    ///
-    /// Deliberately does not put stock back. The ticket printed, so the food was made and the
-    /// ingredients are gone; if it was not made, the correct entry is a wastage or a count
-    /// correction on the inventory screen.
     /// </summary>
     public async Task<PrintResult> PrintCancellationAsync(
         int orderId, IReadOnlyCollection<int> orderItemIds, CancellationToken ct = default)
@@ -151,8 +168,12 @@ public sealed class OrderPrintService(
         var order = await LoadForPrintAsync(db, orderId, ct);
         if (order is null) return PrintResult.Fail("That order no longer exists.");
 
+        // Voiding a bottled drink prints nothing: the kitchen was never told about it, so there
+        // is nothing to tell them to stop.
         var lines = order.Items
-            .Where(l => orderItemIds.Contains(l.Id) && l.LineType != LineType.DealHeader)
+            .Where(l => orderItemIds.Contains(l.Id)
+                && l.LineType != LineType.DealHeader
+                && l.SendsToKitchen)
             .OrderBy(l => l.LineNo)
             .ToList();
 
@@ -169,7 +190,9 @@ public sealed class OrderPrintService(
         if (headerIds.Count > 0)
         {
             lines.AddRange(order.Items
-                .Where(l => l.ParentOrderItemId is not null && headerIds.Contains(l.ParentOrderItemId.Value))
+                .Where(l => l.ParentOrderItemId is not null
+                    && headerIds.Contains(l.ParentOrderItemId.Value)
+                    && l.SendsToKitchen)
                 .OrderBy(l => l.LineNo));
         }
 
@@ -189,7 +212,7 @@ public sealed class OrderPrintService(
         await using var db = await factory.CreateDbContextAsync(ct);
 
         var printed = await db.Set<OrderItem>().AsNoTracking()
-            .Where(l => l.OrderId == orderId && l.KotPrintedAtUtc != null)
+            .Where(l => l.OrderId == orderId && l.KotPrintedAtUtc != null && l.SendsToKitchen)
             .Select(l => l.Id)
             .ToListAsync(ct);
 
@@ -223,10 +246,32 @@ public sealed class OrderPrintService(
 
         var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
 
-        var lines = order.Items
-            .Where(l => l.LineType != LineType.DealComponent || ShowComponents)
+        // Components hang off their deal rather than sitting beside it as sibling rows, so the
+        // bundle's price can print underneath the things it bought — which is the order a
+        // customer reads it in, and the reason the old flat list could not produce it.
+        var components = ShowComponents
+            ? order.Items
+                .Where(l => l.LineType == LineType.DealComponent && l.ParentOrderItemId is not null)
+                .OrderBy(l => l.LineNo)
+                .GroupBy(l => l.ParentOrderItemId!.Value)
+                .ToDictionary(
+                    g => g.Key,
+                    g => (IReadOnlyList<BillPrintComponent>)g
+                        .Select(c => new BillPrintComponent
+                        {
+                            Quantity = c.Quantity,
+                            Name = c.ItemNameSnapshot ?? "",
+                            NameUr = c.ItemNameUrSnapshot,
+                            VariantName = c.VariantNameSnapshot,
+                            VariantNameUr = c.VariantNameUrSnapshot
+                        })
+                        .ToList())
+            : [];
+
+        var entries = order.Items
+            .Where(l => l.LineType != LineType.DealComponent)
             .OrderBy(l => l.LineNo)
-            .Select(l => new BillPrintLine
+            .Select(l => new BillPrintEntry
             {
                 Quantity = l.Quantity,
 
@@ -235,12 +280,16 @@ public sealed class OrderPrintService(
                 Name = l.LineType == LineType.DealHeader
                     ? l.DealNameSnapshot ?? ""
                     : l.ItemNameSnapshot ?? "",
-                NameUr = l.ItemNameUrSnapshot,
+                NameUr = l.LineType == LineType.DealHeader
+                    ? l.DealNameUrSnapshot
+                    : l.ItemNameUrSnapshot,
                 VariantName = l.LineType == LineType.DealHeader ? null : l.VariantNameSnapshot,
+                VariantNameUr = l.LineType == LineType.DealHeader ? null : l.VariantNameUrSnapshot,
                 UnitPricePaisa = l.UnitPricePaisa,
                 LineTotalPaisa = l.TotalPricePaisa,
-                IsDealHeader = l.LineType == LineType.DealHeader,
-                IsDealComponent = l.LineType == LineType.DealComponent,
+                Components = l.LineType == LineType.DealHeader
+                    ? components.GetValueOrDefault(l.Id, [])
+                    : [],
                 IsVoided = l.IsVoided,
                 VoidedQuantity = l.VoidedQuantity
             })
@@ -261,7 +310,7 @@ public sealed class OrderPrintService(
             AreaName = order.Area?.Name,
             TakenBy = takenBy,
             PrintedAtLocal = DateTime.Now,
-            Lines = lines,
+            Entries = entries,
             SubtotalPaisa = order.SubtotalPaisa,
             DiscountPaisa = order.DiscountPaisa,
             DiscountLabel = Label("Discount", order.DiscountType, order.DiscountRate),
@@ -319,7 +368,62 @@ public sealed class OrderPrintService(
     {
         var headers = order.Items
             .Where(l => l.LineType == LineType.DealHeader)
-            .ToDictionary(l => l.Id, l => l.DealNameSnapshot);
+            .ToDictionary(l => l.Id);
+
+        // Deal headers carry nothing cookable, so the kitchen sees the components — but grouped
+        // under one copy of the deal's name rather than with the name repeated on every
+        // component, which is what the flat list used to produce.
+        var plain = new List<(int LineNo, KotPrintEntry Entry)>();
+        var deals = new Dictionary<int, (int LineNo, OrderItem Header, List<KotPrintEntry> Components)>();
+
+        foreach (var line in lines
+            .Where(l => l.LineType != LineType.DealHeader)
+            .OrderBy(l => l.LineNo))
+        {
+            var entry = new KotPrintEntry
+            {
+                // On a cancellation slip this has to be what is being *taken off*, not what the
+                // line holds. A partial cancel says "one fewer roti"; a whole-line void and an
+                // order-level cancel both say the full quantity, which is what these two
+                // fallbacks give.
+                Quantity = isCancellation && !line.IsVoided && line.VoidedQuantity > 0
+                    ? line.VoidedQuantity
+                    : line.Quantity,
+                Name = line.ItemNameSnapshot ?? "",
+                NameUr = line.ItemNameUrSnapshot,
+                VariantName = line.VariantNameSnapshot,
+                VariantNameUr = line.VariantNameUrSnapshot,
+                Notes = line.Notes
+            };
+
+            if (line.ParentOrderItemId is { } parentId && headers.TryGetValue(parentId, out var header))
+            {
+                if (!deals.TryGetValue(parentId, out var group))
+                {
+                    group = (header.LineNo, header, []);
+                    deals[parentId] = group;
+                }
+
+                group.Components.Add(entry);
+                continue;
+            }
+
+            plain.Add((line.LineNo, entry));
+        }
+
+        // Back into the waiter's entry order, so a deal sits where it was added rather than
+        // being swept to the end of the ticket.
+        var entries = plain
+            .Concat(deals.Values.Select(d => (d.LineNo, Entry: new KotPrintEntry
+            {
+                Quantity = d.Header.Quantity,
+                Name = d.Header.DealNameSnapshot ?? "",
+                NameUr = d.Header.DealNameUrSnapshot,
+                Components = d.Components
+            })))
+            .OrderBy(x => x.LineNo)
+            .Select(x => x.Entry)
+            .ToList();
 
         return new KotPrintModel
         {
@@ -335,29 +439,7 @@ public sealed class OrderPrintService(
             OrderNotes = order.Notes,
             IsCancellation = isCancellation,
             IsReprint = isReprint,
-
-            // Deal headers carry nothing cookable, so the kitchen sees the components instead,
-            // grouped under the deal name.
-            Lines = lines
-                .Where(l => l.LineType != LineType.DealHeader)
-                .Select(l => new KotPrintLine
-                {
-                    // On a cancellation slip this has to be what is being *taken off*, not what
-                    // the line holds. A partial cancel says "one fewer roti"; a whole-line void
-                    // and an order-level cancel both say the full quantity, which is what these
-                    // two fallbacks give.
-                    Quantity = isCancellation && !l.IsVoided && l.VoidedQuantity > 0
-                        ? l.VoidedQuantity
-                        : l.Quantity,
-                    Name = l.ItemNameSnapshot ?? "",
-                    NameUr = l.ItemNameUrSnapshot,
-                    VariantName = l.VariantNameSnapshot,
-                    Notes = l.Notes,
-                    DealName = l.ParentOrderItemId is not null
-                        ? headers.GetValueOrDefault(l.ParentOrderItemId.Value)
-                        : null
-                })
-                .ToList()
+            Entries = entries
         };
     }
 
@@ -380,7 +462,20 @@ public sealed class OrderPrintService(
 
         try
         {
-            return File.Exists(path) ? await File.ReadAllBytesAsync(path, ct) : null;
+            var resolved = ResolveMediaPath(path);
+
+            if (!File.Exists(resolved))
+            {
+                // Said out loud. A logo that silently never prints looks like a printing bug
+                // and is almost always a path that did not resolve.
+                logger.LogWarning(
+                    "Logo is set to {Path} but there is no file at {Resolved}; "
+                    + "the bill will print without it", path, resolved);
+
+                return null;
+            }
+
+            return await File.ReadAllBytesAsync(resolved, ct);
         }
         catch (Exception ex)
         {
@@ -388,6 +483,32 @@ public sealed class OrderPrintService(
             logger.LogWarning(ex, "Couldn't read the logo at {Path}", path);
             return null;
         }
+    }
+
+    /// <summary>
+    /// Stored image paths are relative to the media root, not to the working directory, which is
+    /// what the raw value used to be tested against.
+    ///
+    /// Also accepts a value that is already absolute, and one carrying the public request prefix,
+    /// so a settings row written by hand or by an older build still resolves.
+    /// </summary>
+    private string ResolveMediaPath(string path)
+    {
+        if (Path.IsPathRooted(path)) return path;
+
+        var relative = path
+            .Replace('/', Path.DirectorySeparatorChar)
+            .TrimStart(Path.DirectorySeparatorChar);
+
+        var prefix = images.Value.RequestPath?.Trim('/', '\\');
+
+        if (!string.IsNullOrEmpty(prefix)
+            && relative.StartsWith(prefix + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            relative = relative[(prefix.Length + 1)..];
+        }
+
+        return Path.Combine(images.Value.RootPath, relative);
     }
 
     private static async Task<string> ResolveNameAsync(

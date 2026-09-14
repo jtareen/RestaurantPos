@@ -39,6 +39,7 @@ public sealed class MenuItemAdminService(
         VariantDraft firstVariant,
         string? imagePath = null,
         IReadOnlyList<RecipeLineDraft>? recipe = null,
+        bool sendsToKitchen = true,
         CancellationToken ct = default)
     {
         var name = (nameEng ?? "").Trim();
@@ -91,6 +92,7 @@ public sealed class MenuItemAdminService(
             ImagePath = image,
             IsActive = true,
             IsAvailable = true,
+            SendsToKitchen = sendsToKitchen,
             SortOrder = await NextSortOrderAsync(db, categoryId, ct),
             CreatedAtUtc = now,
             Variants =
@@ -128,6 +130,7 @@ public sealed class MenuItemAdminService(
     /// </summary>
     public async Task<OperationResult> UpdateAsync(
         int id, int categoryId, string nameEng, string? nameUr, string? imagePath = null,
+        bool sendsToKitchen = true,
         CancellationToken ct = default)
     {
         var name = (nameEng ?? "").Trim();
@@ -165,6 +168,10 @@ public sealed class MenuItemAdminService(
         // filesystem is not transactional with Postgres, and a delete beside a failed update
         // would leave a live item pointing at nothing.
         item.ImagePath = image;
+
+        // Changed freely, and only forwards: order lines carry their own snapshot of this, so
+        // moving a drink to the kitchen next month leaves last week's reprints alone.
+        item.SendsToKitchen = sendsToKitchen;
         item.UpdatedAtUtc = DateTime.UtcNow;
 
         // Landing in the middle of another category's ordering would be arbitrary; the end of

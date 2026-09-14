@@ -6,6 +6,7 @@
 @implements IDisposable
 @inject OrderQueryService OrderQuery
 @inject OrderStatusService Status
+@inject OrderStageService Stages
 @inject OrderPrintService Printing
 @inject OrderNotifier Notifier
 @inject NavigationManager Nav
@@ -28,7 +29,39 @@
         <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
                    StartIcon="@Icons.Material.Outlined.PointOfSale"
                    OnClick="@(() => Nav.NavigateTo("/pos"))">New order</MudButton>
+
     </Actions>
+
+    <Toolbar>
+        @* Three ways to read the same orders. The board answers "what is waiting on me"; the two
+           lists answer "where is table 7's food", which a column layout is bad at once there are
+           thirty cards spread across it. *@
+        <div class="lo-views" role="tablist">
+            @foreach (var view in AllViews)
+            {
+                var v = view;
+
+                <button type="button" role="tab" class="lo-view @(_view == v ? "is-on" : null)"
+                        aria-selected="@(_view == v)"
+                        @onclick="() => _view = v">
+                    @ViewName(v)
+
+                    @if (ViewCount(v) is > 0 and var n)
+                    {
+                        <span class="lo-view-count">@n</span>
+                    }
+                </button>
+            }
+        </div>
+
+        @* Only on the lists. The board is already grouped by the thing you would search for. *@
+        @if (_view != View.Board)
+        {
+            <div class="lo-search">
+                <SearchBox @bind-Value="_search" Placeholder="Table, order number or waiter" />
+            </div>
+        }
+    </Toolbar>
 
     <ChildContent>
         @if (_loading)
@@ -49,49 +82,95 @@
         }
         else
         {
-            <div class="lo-board">
-                @foreach (var column in Columns)
+            @if (_view != View.Board)
+            {
+                var rows = ListRows();
+
+                @if (rows.Count == 0)
                 {
-                    var rows = _orders.Where(o => o.Status == column.Status).ToList();
-
-                    <section class="lo-col" @key="column.Status">
-                        <header class="lo-col-head">
-                            <OrderStatusChip Status="column.Status" />
-                            <span class="lo-col-count">@rows.Count</span>
-                        </header>
-
-                        <p class="lo-col-hint">@column.Hint</p>
-
-                        <div class="lo-col-body">
-                            @if (rows.Count == 0)
-                            {
-                                <p class="lo-col-empty">Nothing here.</p>
-                            }
-                            else
-                            {
-                                @foreach (var order in rows)
-                                {
-                                    <LiveOrderCard @key="order.Id"
-                                                   Order="order"
-                                                   Expanded="@(_expandedId == order.Id)"
-                                                   Lines="@(_expandedId == order.Id ? _lines : [])"
-                                                   Disabled="@_busy"
-                                                   OnToggle="ToggleAsync"
-                                                   OnOpen="Open"
-                                                   OnMove="RequestMove"
-                                                   OnConfirm="ConfirmAsync"
-                                                   OnReady="MarkReadyAsync"
-                                                   OnServed="MarkServedAsync"
-                                                   OnPay="OpenPayment"
-                                                   OnCancel="RequestCancel"
-                                                   OnPrintBill="PrintBillAsync"
-                                                   OnPrintNewItems="PrintNewItemsAsync" />
-                                }
-                            }
-                        </div>
-                    </section>
+                    <EmptyState Icon="@Icons.Material.Outlined.SearchOff"
+                                Title="@(_search.Length > 0 ? "Nothing matches that" : "Nothing here")"
+                                Description="@(_search.Length > 0
+                                                        ? "Try a table code, an order number, or part of a waiter's name."
+                                                        : "Orders show up here as they come in.")" />
                 }
-            </div>
+                else
+                {
+                    <div class="lo-grid">
+                        @foreach (var order in rows)
+                        {
+                            <LiveOrderCard @key="order.Id"
+                                           Order="order"
+                                           NextStageName="@NextStageFor(order)"
+                                           StageIndex="@StageIndexFor(order)"
+                                           Expanded="@(_expandedId == order.Id)"
+                                           Lines="@(_expandedId == order.Id ? _lines : [])"
+                                           Disabled="@_busy"
+                                           OnToggle="ToggleAsync"
+                                           OnOpen="Open"
+                                           OnMove="RequestMove"
+                                           OnConfirm="ConfirmAsync"
+                                           OnAdvance="AdvanceAsync"
+                                           OnPay="OpenPayment"
+                                           OnCancel="RequestCancel"
+                                           OnPrintBill="PrintBillAsync"
+                                           OnPrintNewItems="PrintNewItemsAsync" />
+                        }
+                    </div>
+                }
+            }
+            else
+            {
+                <div class="lo-board" style="--lo-cols: @Columns.Count">
+                    @foreach (var column in Columns)
+                    {
+                        var rows = RowsFor(column);
+
+                        <section class="lo-col" @key="column.Key">
+                            <header class="lo-col-head">
+                                <OrderStatusChip Status="column.Status"
+                                                 StageName="@column.Name"
+                                                 StageIndex="@column.Index" />
+                                <span class="lo-col-count">@rows.Count</span>
+                            </header>
+
+                            @if (!string.IsNullOrWhiteSpace(column.Hint))
+                            {
+                                <p class="lo-col-hint">@column.Hint</p>
+                            }
+
+                            <div class="lo-col-body">
+                                @if (rows.Count == 0)
+                                {
+                                    <p class="lo-col-empty">Nothing here.</p>
+                                }
+                                else
+                                {
+                                    @foreach (var order in rows)
+                                    {
+                                        <LiveOrderCard @key="order.Id"
+                                                       Order="order"
+                                                       NextStageName="@NextStageName(column)"
+                                                       StageIndex="@column.Index"
+                                                       Expanded="@(_expandedId == order.Id)"
+                                                       Lines="@(_expandedId == order.Id ? _lines : [])"
+                                                       Disabled="@_busy"
+                                                       OnToggle="ToggleAsync"
+                                                       OnOpen="Open"
+                                                       OnMove="RequestMove"
+                                                       OnConfirm="ConfirmAsync"
+                                                       OnAdvance="AdvanceAsync"
+                                                       OnPay="OpenPayment"
+                                                       OnCancel="RequestCancel"
+                                                       OnPrintBill="PrintBillAsync"
+                                                       OnPrintNewItems="PrintNewItemsAsync" />
+                                    }
+                                }
+                            </div>
+                        </section>
+                    }
+                </div>
+            }
         }
     </ChildContent>
 </TablePanel>
@@ -118,7 +197,7 @@
         <MudText Typo="Typo.body2">
             Nothing is charged and the table is freed straight away. This order won't appear in
             any sales total.
-            @if (_cancelTarget.Status is OrderStatus.Preparing or OrderStatus.Ready)
+            @if (_cancelTarget.Status == OrderStatus.InProgress)
             {
                 <text>A cancellation slip prints in the kitchen.</text>
             }
@@ -129,15 +208,126 @@
 </AppDialog>
 
 @code {
-    private sealed record Column(OrderStatus Status, string Hint);
+    /// <summary>
+    /// One column. Pending is always first and is not a stage — it is the queue of orders that
+    /// have not entered the workflow yet, and it exists whatever the owner has configured.
+    /// </summary>
+    private sealed record Column(
+        OrderStatus Status, int? StageId, string Name, string? Hint, int Index)
+    {
+        public string Key => StageId is { } id ? $"s{id}" : "pending";
+    }
 
-    private static readonly Column[] Columns =
-    [
-        new(OrderStatus.Pending, "Waiting for you to send to the kitchen"),
-        new(OrderStatus.Preparing, "Being cooked"),
-        new(OrderStatus.Ready, "Waiting to go out"),
-        new(OrderStatus.Served, "On the table, not paid")
-    ];
+    private IReadOnlyList<OrderStage> _stages = [];
+
+    // ---- views ----
+
+    private enum View
+    {
+        Board,
+        Punched,
+        Pending
+    }
+
+    private static readonly View[] AllViews = [View.Board, View.Punched, View.Pending];
+
+    private View _view = View.Board;
+    private string _search = "";
+
+    private static string ViewName(View view) => view switch
+    {
+        View.Board => "Board",
+        View.Punched => "All punched",
+        _ => "All pending"
+    };
+
+    private int ViewCount(View view) => view switch
+    {
+        View.Board => 0,
+        View.Punched => _orders.Count(o => o.Status == OrderStatus.InProgress),
+        _ => _orders.Count(o => o.Status == OrderStatus.Pending)
+    };
+
+    /// <summary>
+    /// The rows for whichever list is showing, narrowed by the search.
+    ///
+    /// Matched against the three things anyone actually has in hand when they come asking: a
+    /// table code, a bill number, or the name of the waiter who took it.
+    /// </summary>
+    private List<LiveOrderRow> ListRows()
+    {
+        var rows = _orders.Where(o => _view == View.Punched
+            ? o.Status == OrderStatus.InProgress
+            : o.Status == OrderStatus.Pending);
+
+        var term = _search.Trim();
+
+        if (term.Length > 0)
+        {
+            rows = rows.Where(o =>
+                o.OrderNum.ToString().Contains(term, StringComparison.OrdinalIgnoreCase)
+                || (o.TableCode ?? "").Contains(term, StringComparison.OrdinalIgnoreCase)
+                || (o.AreaName ?? "").Contains(term, StringComparison.OrdinalIgnoreCase)
+                || o.TakenByName.Contains(term, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // Oldest first, same as the board. On a list the top of the page is where the eye lands,
+        // and the order that has been waiting longest is the one that wants it.
+        return rows.OrderBy(o => o.CreatedAtUtc).ToList();
+    }
+
+    /// <summary>
+    /// A card outside the board has no column to take its stage from, so it looks its own up.
+    /// </summary>
+    private string? NextStageFor(LiveOrderRow order)
+    {
+        if (order.OrderStageId is not { } id) return null;
+
+        return _stages.SkipWhile(s => s.Id != id).Skip(1).FirstOrDefault()?.Name;
+    }
+
+    private int StageIndexFor(LiveOrderRow order)
+    {
+        if (order.OrderStageId is not { } id) return 0;
+
+        var index = _stages.ToList().FindIndex(s => s.Id == id);
+
+        return index < 0 ? 0 : index;
+    }
+
+    private List<Column> Columns
+    {
+        get
+        {
+            var columns = new List<Column>
+            {
+                new(OrderStatus.Pending, null, "Pending", "Waiting for you to send to the kitchen", 0)
+            };
+
+            columns.AddRange(_stages.Select((s, i) =>
+                new Column(OrderStatus.InProgress, s.Id, s.Name, s.Hint, i)));
+
+            return columns;
+        }
+    }
+
+    private List<LiveOrderRow> RowsFor(Column column) =>
+        column.StageId is { } stageId
+            ? _orders.Where(o => o.OrderStageId == stageId).ToList()
+            : _orders.Where(o => o.Status == OrderStatus.Pending).ToList();
+
+    /// <summary>
+    /// The column after this one, which is what a card's button is labelled with. Null on the
+    /// last stage — and on Pending, whose button is Confirm rather than an advance.
+    /// </summary>
+    private string? NextStageName(Column column)
+    {
+        if (column.StageId is null) return null;
+
+        var next = _stages.SkipWhile(s => s.Id != column.StageId).Skip(1).FirstOrDefault();
+
+        return next?.Name;
+    }
 
     private IReadOnlyList<LiveOrderRow> _orders = [];
     private IReadOnlyList<OrderLineRow> _lines = [];
@@ -210,6 +400,8 @@
 
         try
         {
+            _stages = await Stages.ListActiveAsync();
+
             var rows = await OrderQuery.ListLiveAsync();
             _orders = await OrderQuery.WithNamesAsync(rows);
 
@@ -293,7 +485,7 @@
 
             if (!result.Succeeded) return result.FirstMessage("Couldn't confirm that order.");
 
-            Notify(order, OrderStatus.Preparing, $"Order #{order.OrderNum} is in the kitchen");
+            Notify(order, OrderStatus.InProgress, $"Order #{order.OrderNum} is in the kitchen");
 
             // The status is already committed. A silent printer is worth saying out loud but
             // must never undo the transition.
@@ -302,25 +494,21 @@
                 : $"Confirmed, but the KOT didn't print — {print.Error} Use Print new items to retry.";
         });
 
-    private async Task MarkReadyAsync(LiveOrderRow order) =>
+    /// <summary>
+    /// One verb for every column. What the waiter's phone says about it comes from the stage the
+    /// order landed in, so a restaurant that renames "Ready" to "At the pass" gets that wording
+    /// in the notification too, without a line of code changing.
+    /// </summary>
+    private async Task AdvanceAsync(LiveOrderRow order) =>
         await RunAsync(order, async () =>
         {
-            var result = await Status.MarkReadyAsync(order.Id);
+            var (result, stage) = await Status.AdvanceAsync(order.Id);
 
-            if (!result.Succeeded) return result.FirstMessage("Couldn't mark that ready.");
+            if (!result.Succeeded) return result.FirstMessage("Couldn't move that on.");
 
-            Notify(order, OrderStatus.Ready, $"Order #{order.OrderNum} is ready — {order.PlacementLabel}");
-            return null;
-        });
+            Notify(order, OrderStatus.InProgress,
+                $"Order #{order.OrderNum} — {stage!.Name} — {order.PlacementLabel}");
 
-    private async Task MarkServedAsync(LiveOrderRow order) =>
-        await RunAsync(order, async () =>
-        {
-            var result = await Status.MarkServedAsync(order.Id);
-
-            if (!result.Succeeded) return result.FirstMessage("Couldn't mark that served.");
-
-            Notify(order, OrderStatus.Served, $"Order #{order.OrderNum} served");
             return null;
         });
 
@@ -332,6 +520,10 @@
             if (!result.Succeeded) return result.FirstMessage("Couldn't send those to the kitchen.");
 
             if (kot.NothingToPrint) return "The kitchen already has everything on this order.";
+
+            // Something was dispatched, it just was not the kitchen's. Said plainly, or a
+            // silent printer is the only explanation left to reach for.
+            if (kot.CounterOnly) return "Confirmed. Nothing on it for the kitchen.";
 
             return kot.Print.Succeeded
                 ? null

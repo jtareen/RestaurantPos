@@ -1,10 +1,13 @@
 ﻿@page "/settings"
 @using System.Globalization
 @using RestaurantPos.Data.Enums
+@using RestaurantPos.Data.Entities
+@using RestaurantPos.Web.Services.Orders
 @rendermode InteractiveServer
 @attribute [Authorize(Roles = "Owner")]
 @inject SettingsQueryService SettingsQuery
 @inject SettingsAdminService SettingsAdmin
+@inject OrderStageService Stages
 @inject ISnackbar Snackbar
 @inject ILogger<Settings> Logger
 
@@ -188,11 +191,69 @@ else
                 </ChildContent>
             </TablePanel>
         </div>
+
+        @* ---------------- order workflow ---------------- *@
+
+        <div class="set-column">
+            <TablePanel Title="Order workflow" Subtitle="@WorkflowSubtitle">
+
+                <Actions>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.ViewKanban"
+                               OnClick="@(() => _workflowOpen = true)">Manage stages</MudButton>
+                </Actions>
+
+                <ChildContent>
+                    <div class="set-body">
+                        @* A button rather than a third form. Stages are an ordered list with
+                           per-row actions — reordering, turning off, deleting — which is a
+                           dialog's shape, not a panel's. The panel is here so the setting is
+                           discoverable beside the others; the work happens in the dialog. *@
+                        @if (_stages.Count == 0)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="set-note">
+                                No stages are set up. Orders can't be sent to the kitchen until
+                                there's at least one.
+                            </MudAlert>
+                        }
+                        else
+                        {
+                            <p class="set-group-title">Columns on the live orders board</p>
+
+                            <ol class="set-stages">
+                                @foreach (var stage in _stages)
+                                {
+                                    <li @key="stage.Id">
+                                        <span class="set-stage-name">@stage.Name</span>
+
+                                        @if (stage.WaitersMayAdvance)
+                                        {
+                                            <TagPill Text="Waiters" Tone="TagPill.PillTone.Info" />
+                                        }
+                                    </li>
+                                }
+                            </ol>
+                        }
+
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="set-note">
+                            A confirmed order lands in the first stage and moves down the list one
+                            step at a time. Payment is taken from the last one.
+                        </MudAlert>
+                    </div>
+                </ChildContent>
+            </TablePanel>
+        </div>
     </div>
 }
 
+<WorkflowStagesDialog Visible="@_workflowOpen"
+                      VisibleChanged="v => _workflowOpen = v"
+                      OnStagesChanged="LoadStagesAsync" />
+
 @code {
     private RestaurantSettingsRow? _settings;
+    private IReadOnlyList<OrderStage> _stages = [];
+    private bool _workflowOpen;
     private bool _loading = true;
     private bool _savingIdentity, _savingCharges;
 
@@ -210,6 +271,11 @@ else
     // ---- derived ----
 
     private string IdentitySubtitle => "Printed at the top of every receipt";
+
+    private string WorkflowSubtitle =>
+        _stages.Count == 0
+            ? "Not set up"
+            : $"{_stages.Count} {(_stages.Count == 1 ? "stage" : "stages")}";
 
     private string ChargesSubtitle =>
         _settings?.UpdatedAtUtc is { } updated
@@ -246,7 +312,28 @@ else
 
     // ---- load ----
 
-    protected override async Task OnInitializedAsync() => await LoadAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAsync();
+        await LoadStagesAsync();
+    }
+
+    /// <summary>
+    /// Also the dialog's OnStagesChanged callback, so the summary here follows an edit without
+    /// the dialog needing to be closed first.
+    /// </summary>
+    private async Task LoadStagesAsync()
+    {
+        try
+        {
+            _stages = await Stages.ListActiveAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load order stages");
+            _stages = [];
+        }
+    }
 
     private async Task LoadAsync()
     {
