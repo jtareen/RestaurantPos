@@ -1,11 +1,17 @@
-/* Two panels side by side on a desktop, stacked below. Both are short forms, so neither needs
-   the full width and reading them together is useful. */
+/* Three panels across when there is room, two when the drawer is expanded, one on a phone.
+
+   auto-fit measures this grid's own width rather than the viewport's, so collapsing the sidebar
+   is what moves it between two and three columns — no media query is involved, and none would
+   work here, since the same viewport gives two different amounts of room.
+
+   560px is the tuning knob: the narrowest a panel may get before a column is dropped. Raise it
+   for fewer, wider columns; lower it for more. No max-width, so a wide screen with the drawer
+   collapsed is actually used. */
 .set-layout {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(560px, 1fr));
     gap: 1rem;
     align-items: start;
-    max-width: 1100px;
 }
 
 .set-column {

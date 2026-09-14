@@ -178,6 +178,10 @@ else
                     </div>
                 </ChildContent>
             </TablePanel>
+
+            @* Last in this column, below everything constructive, and the only thing on the page
+               with a red button. *@
+            <DangerZonePanel OnReset="LoadAsync" />
         </div>
 
         @* ---------------- history ---------------- *@
@@ -231,10 +235,6 @@ else
                what exists. The callback refreshes the status card, which the restore has just
                changed by taking a safety backup. *@
             <RestorePanel OnRestored="LoadAsync" />
-
-            @* Last on the page, below everything constructive, and the only thing here with a
-               red button. *@
-            <DangerZonePanel OnReset="LoadAsync" />
         </div>
     </div>
 }
