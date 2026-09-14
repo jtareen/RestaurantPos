@@ -1,11 +1,14 @@
 /* Same two-column shape as the settings page: the device list on one side, the three short
-   forms stacked on the other. Both halves are readable together on a desktop and stack below. */
+   forms stacked on the other. Both halves are readable together on a desktop and stack below.
+
+   auto-fit measures this grid's own width rather than the viewport's, so collapsing the sidebar
+   is what moves it between one and two columns. 560px is the narrowest a panel may get before a
+   column is dropped — raise it for fewer, wider columns, lower it for more. */
 .prn-layout {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(560px, 1fr));
     gap: 1rem;
     align-items: start;
-    max-width: 1100px;
 }
 
 .prn-column {

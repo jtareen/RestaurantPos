@@ -480,3 +480,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# My own backup service dir
+!RestaurantPos.Web/Services/Backup/

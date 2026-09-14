@@ -65,6 +65,10 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
     // --- Printing ---
     public DbSet<PrintingSettingsRecord> PrintingSettings => Set<PrintingSettingsRecord>();
 
+    // --- Backup ---
+    public DbSet<BackupSettingsRecord> BackupSettings => Set<BackupSettingsRecord>();
+    public DbSet<BackupHistoryEntry> BackupHistory => Set<BackupHistoryEntry>();
+
     protected override void OnModelCreating(ModelBuilder b)
     {
         base.OnModelCreating(b);   // required - configures Identity tables

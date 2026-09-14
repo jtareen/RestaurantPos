@@ -1,0 +1,322 @@
+﻿@using Microsoft.Extensions.Options
+@inject RestoreService Restore
+@inject IAppRestarter Restarter
+@inject IOptions<BackupOptions> BackupConfig
+@inject ISnackbar Snackbar
+@inject ILogger<RestorePanel> Logger
+
+<TablePanel Title="Restore" Subtitle="Replaces everything with the contents of a backup">
+
+    <Actions>
+        @* Plain InputFile rather than MudFileUpload: its template slots have moved between
+           MudBlazor majors, and this needs no styling beyond the label. *@
+        <label class="rst-upload">
+            <InputFile OnChange="OnFileChosen" accept="@Extension" disabled="@_busy" />
+            <MudIcon Icon="@Icons.Material.Outlined.UploadFile" Size="Size.Small" />
+            <span>From a file</span>
+        </label>
+    </Actions>
+
+    <ChildContent>
+        @if (_busy)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+
+        <MudTable Items="@_available" Hover="true" Elevation="0"
+                  Breakpoint="Breakpoint.Sm" T="AvailableBackup">
+            <HeaderContent>
+                <MudTh>Backup</MudTh>
+                <MudTh>Found in</MudTh>
+                <MudTh></MudTh>
+            </HeaderContent>
+
+            <RowTemplate>
+                <MudTd DataLabel="Backup">
+                    <span class="rst-when">@Local(context.CreatedAtUtc)</span>
+                    <span class="rst-size">@Bytes(context.SizeBytes)</span>
+                </MudTd>
+
+                <MudTd DataLabel="Found in">@context.DestinationLabel</MudTd>
+
+                <MudTd>
+                    <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
+                               Disabled="@_busy"
+                               OnClick="@(() => PrepareAsync(context))">
+                        Restore
+                    </MudButton>
+                </MudTd>
+            </RowTemplate>
+
+            <NoRecordsContent>
+                No backups found in any destination. Take one first, or restore from a file.
+            </NoRecordsContent>
+        </MudTable>
+
+        <div class="rst-body">
+            <MudAlert Severity="Severity.Warning" Dense="true">
+                Restoring replaces the current data completely. A safety backup of what's here now
+                is taken first, so this can be undone.
+            </MudAlert>
+        </div>
+    </ChildContent>
+</TablePanel>
+
+@* ---------------- confirmation ---------------- *@
+
+<AppDialog Visible="@_confirming" VisibleChanged="@(v => _confirming = v)"
+           Title="Restore this backup?"
+           Subtitle="@_subtitle"
+           MaxWidth="MaxWidth.Small"
+           ConfirmText="Restore"
+           ConfirmColor="Color.Error"
+           BusyText="Restoring"
+           Busy="@_restoring"
+           OnConfirm="ConfirmAsync"
+           OnCancel="@(() => Cancel())">
+
+    @if (_preview is not null)
+    {
+        <div class="rst-preview">
+            @if (!_preview.ChecksumOk)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="rst-note">
+                    This file is damaged — the database inside doesn't match its checksum. Use
+                    another copy.
+                </MudAlert>
+            }
+            else if (!_preview.VersionOk)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true" Class="rst-note">
+                    @_preview.VersionProblem
+                </MudAlert>
+            }
+            else
+            {
+                <MudText Typo="Typo.body2">
+                    Everything on the till will be replaced with what this backup held on
+                    @Local(_preview.Manifest.CreatedAtUtc).
+                </MudText>
+
+                <div class="rst-counts">
+                    @foreach (var (label, count) in Counts(_preview.Manifest))
+                    {
+                        <div class="rst-count">
+                            <span class="rst-count-value">@count</span>
+                            <span class="rst-count-label">@label</span>
+                        </div>
+                    }
+                </div>
+
+                @if (_preview.NeedsMigration)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="rst-note">
+                        This backup is from an older version. The database will be brought up to
+                        date automatically after it's restored.
+                    </MudAlert>
+                }
+
+                @if (_preview.BlockingOrders.Count > 0)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="rst-note">
+                        @_preview.BlockingOrders.Count order(s) are still open:
+                        @string.Join(", ", _preview.BlockingOrders.Take(6).Select(o => o.PlacementLabel)).
+                        Restoring now loses them.
+                    </MudAlert>
+
+                    <MudCheckBox T="bool" Value="@_force" ValueChanged="@(v => _force = v)"
+                                 Color="Color.Error" Dense="true"
+                                 Label="Restore anyway and lose those orders" />
+                }
+
+                <MudAlert Severity="Severity.Info" Dense="true" Class="rst-note">
+                    @Restarter.Description
+                </MudAlert>
+            }
+        </div>
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public EventCallback OnRestored { get; set; }
+
+    private IReadOnlyList<AvailableBackup> _available = [];
+    private RestorePreview? _preview;
+    private string? _staged;
+    private string _subtitle = "";
+    private bool _busy;
+    private bool _confirming;
+    private bool _restoring;
+    private bool _force;
+
+    private string Extension => BackupConfig.Value.FileExtension;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Staged copies are as large as the database. Cleared on arrival rather than on leaving,
+        // because the page is as likely to be closed by a crash as by a click.
+        Restore.ClearStaging();
+
+        await ReloadAsync();
+    }
+
+    public async Task ReloadAsync()
+    {
+        try
+        {
+            _available = await Restore.AvailableAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Couldn't list available backups");
+            Snackbar.Add("Couldn't list backups.", Severity.Error);
+        }
+    }
+
+    // ---- choosing ----
+
+    private async Task PrepareAsync(AvailableBackup backup)
+    {
+        _busy = true;
+
+        try
+        {
+            _staged = await Restore.StageFromDestinationAsync(backup.DestinationId, backup.Name);
+            _subtitle = $"{backup.Name} — from {backup.DestinationLabel}";
+
+            await InspectAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Couldn't prepare {Name} for restore", backup.Name);
+            Snackbar.Add("Couldn't read that backup.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task OnFileChosen(InputFileChangeEventArgs e)
+    {
+        var file = e.File;
+
+        if (file is null) return;
+
+        _busy = true;
+
+        try
+        {
+            await using var stream = file.OpenReadStream(BackupConfig.Value.MaxUploadBytes);
+
+            _staged = await Restore.StageFromStreamAsync(stream, file.Name);
+            _subtitle = $"{file.Name} — uploaded";
+
+            await InspectAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Couldn't read the uploaded backup {Name}", file.Name);
+            Snackbar.Add("Couldn't read that file.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task InspectAsync()
+    {
+        if (_staged is null) return;
+
+        _force = false;
+        _preview = await Restore.InspectAsync(_staged);
+        _confirming = true;
+    }
+
+    private void Cancel()
+    {
+        _confirming = false;
+        _preview = null;
+        _staged = null;
+
+        Restore.ClearStaging();
+    }
+
+    // ---- doing it ----
+
+    private async Task ConfirmAsync()
+    {
+        if (_staged is null || _preview is null) return;
+
+        if (!_preview.CanProceed)
+        {
+            Cancel();
+            return;
+        }
+
+        if (_preview.BlockingOrders.Count > 0 && !_force)
+        {
+            Snackbar.Add("Tick the box to confirm losing the open orders.", Severity.Warning);
+            return;
+        }
+
+        _restoring = true;
+
+        try
+        {
+            var outcome = await Restore.RestoreAsync(_staged, _force);
+
+            if (!outcome.Succeeded)
+            {
+                Snackbar.Add(outcome.Error ?? "The restore didn't complete.", Severity.Error);
+
+                _confirming = false;
+                return;
+            }
+
+            // On success the overlay is already up and the app is either restarting or waiting
+            // to be restarted. Nothing further to show here.
+            await OnRestored.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Restore failed from the settings page");
+            Snackbar.Add("The restore didn't complete.", Severity.Error);
+        }
+        finally
+        {
+            _restoring = false;
+            _staged = null;
+        }
+    }
+
+    // ---- display ----
+
+    private static IEnumerable<(string Label, long Count)> Counts(BackupManifest manifest)
+    {
+        var labels = new Dictionary<string, string>
+        {
+            ["orders"] = "orders",
+            ["menu_items"] = "menu items",
+            ["purchases"] = "purchases",
+            ["expenses"] = "expenses",
+            ["inventory_items"] = "stock items"
+        };
+
+        foreach (var (key, label) in labels)
+        {
+            if (manifest.RowCounts.TryGetValue(key, out var count)) yield return (label, count);
+        }
+    }
+
+    private static string Local(DateTime utc) => utc.ToLocalTime().ToString("dd MMM yyyy, h:mm tt");
+
+    private static string Bytes(long bytes) => bytes switch
+    {
+        <= 0 => "—",
+        < 1024 * 1024 => $"{bytes / 1024d:0} KB",
+        < 1024L * 1024 * 1024 => $"{bytes / 1024d / 1024:0.0} MB",
+        _ => $"{bytes / 1024d / 1024 / 1024:0.00} GB"
+    };
+}

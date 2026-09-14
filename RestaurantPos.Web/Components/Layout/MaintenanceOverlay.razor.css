@@ -1,0 +1,56 @@
+/* Above MudBlazor's dialog and drawer layers, because it has to cover a dialog that was open
+   when the restore started. */
+.mnt-veil {
+    position: fixed;
+    inset: 0;
+    z-index: 3000;
+    display: grid;
+    place-items: center;
+    padding: 1.5rem;
+    background: rgba(30, 37, 46, .72);
+    backdrop-filter: blur(2px);
+}
+
+.mnt-card {
+    width: 100%;
+    max-width: 24rem;
+    padding: 2rem 1.75rem;
+    border-radius: .75rem;
+    background: #fff;
+    text-align: center;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, .24);
+}
+
+    .mnt-card ::deep .mnt-icon {
+        color: var(--brand-600);
+    }
+
+.mnt-title {
+    margin: .75rem 0 .5rem;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.mnt-message {
+    margin: 0;
+    font-size: .9rem;
+    color: var(--muted);
+}
+
+.mnt-card ::deep .mnt-bar {
+    margin: 1.25rem 0 .75rem;
+}
+
+.mnt-hint {
+    margin: 0;
+    font-size: .75rem;
+    color: var(--muted);
+}
+
+/* No animation for anyone who has asked not to have any — this sits on screen for minutes. */
+@media (prefers-reduced-motion: reduce) {
+    .mnt-veil {
+        backdrop-filter: none;
+    }
+}

@@ -1,0 +1,147 @@
+/* Same shape as the other settings pages: what you do on one side, what has already happened on
+   the other.
+
+   auto-fit measures this grid's own width rather than the viewport's, so collapsing the sidebar
+   is what moves it between one and two columns. 560px is the narrowest a panel may get before a
+   column is dropped — raise it for fewer, wider columns, lower it for more. */
+.bak-layout {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(560px, 1fr));
+    gap: 1rem;
+    align-items: start;
+}
+
+.bak-column {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    min-width: 0;
+}
+
+/* TablePanel is built around tables that run edge to edge; a form inside one needs its own
+   padding. */
+.bak-body {
+    padding: 1rem;
+}
+
+.bak-group-title {
+    margin: 1.25rem 0 0.5rem;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--mud-palette-text-secondary);
+}
+
+/* ::deep, and anchored on .bak-body: MudAlert renders its own root element, so the scope
+   attribute never lands on it. */
+.bak-body ::deep .bak-note {
+    margin-top: 1.25rem;
+}
+
+.bak-progress {
+    margin: 0;
+    font-size: 0.875rem;
+    color: var(--muted);
+}
+
+.bak-inline {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-top: 0.5rem;
+}
+
+.bak-add {
+    margin-top: 1rem;
+}
+
+.bak-hint {
+    font-size: 0.72rem;
+    color: var(--muted);
+}
+
+.bak-body ::deep .bak-narrow {
+    max-width: 9rem;
+}
+
+/* ---- destinations ---- */
+
+.bak-dest {
+    padding: 0.75rem 0;
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+    .bak-dest:last-of-type {
+        border-bottom: 0;
+    }
+
+.bak-dest-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.25rem;
+}
+
+.bak-dest-label {
+    font-weight: 600;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.bak-tag {
+    display: inline-block;
+    padding: 0.0625rem 0.375rem;
+    border-radius: 0.25rem;
+    background: var(--brand-50);
+    font-size: 0.68rem;
+    font-weight: 650;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    color: var(--ink);
+}
+
+/* ---- history rows ---- */
+
+.bak-when {
+    display: block;
+    font-variant-numeric: tabular-nums;
+}
+
+.bak-trigger {
+    display: block;
+    font-size: 0.68rem;
+    color: var(--muted);
+}
+
+.bak-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+}
+
+.bak-dot {
+    width: 0.4375rem;
+    height: 0.4375rem;
+    border-radius: 50%;
+    flex: none;
+    background: var(--mud-palette-text-disabled);
+}
+
+.is-ok .bak-dot {
+    background: var(--mud-palette-success);
+}
+
+.is-warn .bak-dot {
+    background: var(--mud-palette-warning);
+}
+
+.is-bad .bak-dot {
+    background: var(--mud-palette-error);
+}
+
+.is-warn,
+.is-bad {
+    color: var(--muted);
+}

@@ -1,0 +1,529 @@
+﻿@page "/settings/backup"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject BackupService Backups
+@inject BackupSettingsStore SettingsStore
+@inject ISnackbar Snackbar
+@inject ILogger<BackupRestore> Logger
+@implements IDisposable
+
+@if (_loading)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <div class="bak-layout">
+
+        @* ---------------- take a backup ---------------- *@
+
+        <div class="bak-column">
+            <TablePanel Title="Backup" Subtitle="@LastBackupSubtitle">
+
+                <Actions>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.Backup"
+                               Disabled="@(_running || !_settings.Destinations.Any(d => d.Enabled))"
+                               OnClick="BackupNowAsync">
+                        @(_running ? "Backing up" : "Back up now")
+                    </MudButton>
+                </Actions>
+
+                <ChildContent>
+                    @if (_running)
+                    {
+                        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                    }
+
+                    <div class="bak-body">
+                        @if (_running)
+                        {
+                            <p class="bak-progress">@(Backups.Status ?? "Working")</p>
+                        }
+                        else if (_last is null)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true">
+                                No backup has been taken yet. Take one now, then check the file
+                                appears in the folder below.
+                            </MudAlert>
+                        }
+                        else if (IsStale)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true">
+                                The newest backup is @Age(_last.CreatedAtUtc) old.
+                            </MudAlert>
+                        }
+                        else
+                        {
+                            <MudAlert Severity="Severity.Success" Dense="true">
+                                Last backup @Age(_last.CreatedAtUtc) ago, @Bytes(_last.SizeBytes).
+                            </MudAlert>
+                        }
+
+                        <p class="bak-group-title">Also copy to</p>
+
+                        @* A drive chosen here is written once and never pruned. Configure it as a
+                           destination below to have every backup go there. *@
+                        <MudSelect T="string" Label="A drive or folder, just this once"
+                                   Value="@_adHocFolder" ValueChanged="@(v => _adHocFolder = v)"
+                                   Variant="Variant.Outlined" Margin="Margin.Dense"
+                                   Clearable="true" Disabled="@_running">
+                            @foreach (var drive in _drives)
+                            {
+                                <MudSelectItem T="string" Value="@drive.RootPath">
+                                    @drive.Display
+                                </MudSelectItem>
+                            }
+                        </MudSelect>
+
+                        <div class="bak-inline">
+                            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
+                                       StartIcon="@Icons.Material.Outlined.Refresh"
+                                       Disabled="@_running"
+                                       OnClick="ScanDrives">
+                                Look for drives
+                            </MudButton>
+
+                            <span class="bak-hint">
+                                @(_drives.Count == 0
+                                    ? "No USB drive plugged into this computer."
+                                    : $"{_drives.Count} drive(s) found.")
+                            </span>
+                        </div>
+                    </div>
+                </ChildContent>
+            </TablePanel>
+
+            @* ---------------- destinations ---------------- *@
+
+            <TablePanel Title="Where backups go" Subtitle="Every backup is written to each of these">
+
+                <Actions>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.Save"
+                               Disabled="@_saving"
+                               OnClick="SaveSettingsAsync">
+                        @(_saving ? "Saving" : "Save destinations")
+                    </MudButton>
+                </Actions>
+
+                <ChildContent>
+                    <div class="bak-body">
+                        @foreach (var destination in _settings.Destinations)
+                        {
+                            <div class="bak-dest" @key="destination.Id">
+                                <div class="bak-dest-head">
+                                    <MudSwitch T="bool" Color="Color.Primary" Size="Size.Small"
+                                               Value="@destination.Enabled"
+                                               ValueChanged="@(on => destination.Enabled = on)" />
+
+                                    <span class="bak-dest-label">
+                                        @(destination.Label.Length > 0 ? destination.Label : "Unnamed")
+                                    </span>
+
+                                    @if (destination.Kind == BackupDestinationKind.RemovableDrive)
+                                    {
+                                        <span class="bak-tag">USB</span>
+                                    }
+
+                                    <MudIconButton Icon="@Icons.Material.Outlined.DeleteOutline"
+                                                   Size="Size.Small" Color="Color.Default"
+                                                   OnClick="@(() => Remove(destination))" />
+                                </div>
+
+                                <MudTextField T="string" Label="@PathLabel(destination)"
+                                              Value="@destination.Path"
+                                              ValueChanged="@(v => destination.Path = v ?? "")"
+                                              Variant="Variant.Outlined" Margin="Margin.Dense"
+                                              Immediate="true" />
+
+                                <div class="bak-inline">
+                                    <MudTextField T="int" Label="Copies to keep"
+                                                  Value="@destination.KeepCopies"
+                                                  ValueChanged="@(v => destination.KeepCopies = v)"
+                                                  Variant="Variant.Outlined" Margin="Margin.Dense"
+                                                  Class="bak-narrow" />
+
+                                    <MudButton Variant="Variant.Outlined" Color="Color.Primary"
+                                               Size="Size.Small"
+                                               StartIcon="@Icons.Material.Outlined.FactCheck"
+                                               OnClick="@(() => TestAsync(destination))">
+                                        Test
+                                    </MudButton>
+                                </div>
+                            </div>
+                        }
+
+                        <div class="bak-inline bak-add">
+                            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
+                                       StartIcon="@Icons.Material.Outlined.CreateNewFolder"
+                                       OnClick="AddFolder">
+                                Add a folder
+                            </MudButton>
+
+                            @foreach (var drive in _drives)
+                            {
+                                <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
+                                           StartIcon="@Icons.Material.Outlined.Usb"
+                                           OnClick="@(() => AddDrive(drive))">
+                                    Add @(drive.VolumeLabel.Length > 0 ? drive.VolumeLabel : drive.RootPath)
+                                </MudButton>
+                            }
+                        </div>
+
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="bak-note">
+                            A backup on the same disk as the database survives a mistake, not a dead
+                            drive. Keep a USB destination as well, and take one stick home.
+                        </MudAlert>
+                    </div>
+                </ChildContent>
+            </TablePanel>
+
+            @* Last in this column, below everything constructive, and the only thing on the page
+               with a red button. *@
+            <DangerZonePanel OnReset="LoadAsync" />
+        </div>
+
+        @* ---------------- history ---------------- *@
+
+        <div class="bak-column">
+            <TablePanel Title="Recent backups" Subtitle="Newest first">
+
+                <ChildContent>
+                    <MudTable Items="@_history" Hover="true" Elevation="0"
+                              Breakpoint="Breakpoint.Sm" T="BackupHistoryEntry">
+                        <HeaderContent>
+                            <MudTh>When</MudTh>
+                            <MudTh>Size</MudTh>
+                            <MudTh>Where it went</MudTh>
+                            <MudTh></MudTh>
+                        </HeaderContent>
+
+                        <RowTemplate>
+                            <MudTd DataLabel="When">
+                                <span class="bak-when">@Local(context.CreatedAtUtc)</span>
+                                <span class="bak-trigger">@TriggerLabel(context.Trigger)</span>
+                            </MudTd>
+
+                            <MudTd DataLabel="Size">@Bytes(context.SizeBytes)</MudTd>
+
+                            <MudTd DataLabel="Where it went">
+                                <span class="bak-status @StatusClass(context)">
+                                    <span class="bak-dot"></span>@Outcome(context)
+                                </span>
+                            </MudTd>
+
+                            <MudTd>
+                                @if (context.Succeeded)
+                                {
+                                    <MudLink Href="@($"/settings/backup/download/{context.FileName}")"
+                                             Target="_blank" Underline="Underline.None">
+                                        Download
+                                    </MudLink>
+                                }
+                            </MudTd>
+                        </RowTemplate>
+
+                        <NoRecordsContent>
+                            Backups taken here will be listed with a link to download each one.
+                        </NoRecordsContent>
+                    </MudTable>
+                </ChildContent>
+            </TablePanel>
+
+            @* Sits under the history: you pick what to restore from the same column that shows
+               what exists. The callback refreshes the status card, which the restore has just
+               changed by taking a safety backup. *@
+            <RestorePanel OnRestored="LoadAsync" />
+        </div>
+    </div>
+}
+
+@code {
+    private bool _loading = true;
+    private bool _running;
+    private bool _saving;
+
+    private BackupSettings _settings = BackupSettings.Default();
+    private IReadOnlyList<BackupHistoryEntry> _history = [];
+    private BackupHistoryEntry? _last;
+    private IReadOnlyList<RemovableDrive> _drives = [];
+    private string? _adHocFolder;
+
+    // Drives the progress line while a backup runs. The work happens off the circuit, so the
+    // page has to ask rather than be told.
+    private Timer? _ticker;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ScanDrives();
+
+        await LoadAsync();
+
+        _loading = false;
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _settings = BackupSettingsStore.Clone(SettingsStore.Current);
+            _history = await Backups.RecentAsync();
+            _last = await Backups.LastSuccessfulAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Couldn't load the backup page");
+            Snackbar.Add("Couldn't load backup settings.", Severity.Error);
+        }
+    }
+
+    private void ScanDrives() => _drives = RemovableDrives.All();
+
+    // ---- backup ----
+
+    private async Task BackupNowAsync()
+    {
+        if (_running) return;
+
+        _running = true;
+
+        _ticker = new Timer(
+            _ => InvokeAsync(StateHasChanged), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+
+        try
+        {
+            var result = await Backups.CreateAsync(new BackupRequest
+            {
+                Trigger = BackupTrigger.Manual,
+                AdHocFolder = string.IsNullOrWhiteSpace(_adHocFolder) ? null : _adHocFolder
+            });
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.Error ?? "The backup didn't complete.", Severity.Error);
+            }
+            else if (result.Partial)
+            {
+                var missed = result.Destinations.Where(d => !d.Written).Select(d => d.Label);
+
+                Snackbar.Add($"Backed up, but not to {string.Join(", ", missed)}.", Severity.Warning);
+            }
+            else
+            {
+                Snackbar.Add($"Backed up to {result.WrittenCount} place(s).", Severity.Success);
+            }
+
+            _adHocFolder = null;
+
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Backup failed from the settings page");
+            Snackbar.Add("The backup didn't complete.", Severity.Error);
+        }
+        finally
+        {
+            await DisposeTickerAsync();
+            _running = false;
+        }
+    }
+
+    // ---- destinations ----
+
+    private void AddFolder() => _settings.Destinations.Add(new BackupDestination
+    {
+        Label = "Folder",
+        Kind = BackupDestinationKind.LocalFolder,
+        Path = @"C:\RestaurantPos\backups",
+        KeepCopies = 14
+    });
+
+    private void AddDrive(RemovableDrive drive)
+    {
+        var label = drive.VolumeLabel.Length > 0 ? drive.VolumeLabel : "Backup drive";
+
+        if (_settings.Destinations.Any(d =>
+            d.Kind == BackupDestinationKind.RemovableDrive
+            && string.Equals(d.VolumeLabel, drive.VolumeLabel, StringComparison.OrdinalIgnoreCase)))
+        {
+            Snackbar.Add($"{label} is already a destination.", Severity.Info);
+            return;
+        }
+
+        _settings.Destinations.Add(new BackupDestination
+        {
+            Label = label,
+            Kind = BackupDestinationKind.RemovableDrive,
+            VolumeLabel = drive.VolumeLabel,
+            Path = "RestaurantPos",
+            KeepCopies = 60
+        });
+    }
+
+    private void Remove(BackupDestination destination) => _settings.Destinations.Remove(destination);
+
+    private async Task SaveSettingsAsync()
+    {
+        if (_saving) return;
+
+        if (_settings.Destinations.Any(d => d.Enabled && string.IsNullOrWhiteSpace(d.Path)))
+        {
+            Snackbar.Add("Every enabled destination needs a folder.", Severity.Warning);
+            return;
+        }
+
+        _saving = true;
+
+        try
+        {
+            await SettingsStore.SaveAsync(_settings);
+
+            Snackbar.Add("Destinations saved.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Couldn't save backup settings");
+            Snackbar.Add("Couldn't save destinations.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    /// <summary>
+    /// Writes and deletes a probe file. The point is to find out on setup day that the folder is
+    /// unwritable, rather than on the night it was needed.
+    /// </summary>
+    private async Task TestAsync(BackupDestination destination)
+    {
+        try
+        {
+            var probe = Path.Combine(Path.GetTempPath(), $"pos-probe-{Guid.NewGuid():N}.tmp");
+
+            await File.WriteAllTextAsync(probe, "probe");
+
+            try
+            {
+                var store = new LocalFolderStore(destination, ".rpbak");
+
+                if (!await store.IsAvailableAsync())
+                {
+                    Snackbar.Add($"{destination.Label} isn't reachable.", Severity.Warning);
+                    return;
+                }
+
+                var name = $"probe-{Guid.NewGuid():N}.rpbak";
+
+                await store.SaveAsync(name, probe);
+                await store.DeleteAsync(name);
+
+                Snackbar.Add($"{destination.Label} is writable.", Severity.Success);
+            }
+            finally
+            {
+                if (File.Exists(probe)) File.Delete(probe);
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Destination test failed for {Label}", destination.Label);
+            Snackbar.Add($"Couldn't write to {destination.Label}.", Severity.Error);
+        }
+    }
+
+    // ---- display ----
+
+    private bool IsStale =>
+        _last is not null
+        && DateTime.UtcNow - _last.CreatedAtUtc > TimeSpan.FromHours(_settings.StaleAfterHours);
+
+    private string LastBackupSubtitle => _last is null
+        ? "Nothing backed up yet"
+        : $"Last backup {Age(_last.CreatedAtUtc)} ago";
+
+    private static string PathLabel(BackupDestination destination) =>
+        destination.Kind == BackupDestinationKind.RemovableDrive
+            ? "Folder on the drive"
+            : "Folder on this computer";
+
+    private static string Local(DateTime utc) =>
+        utc.ToLocalTime().ToString("dd MMM yyyy, h:mm tt");
+
+    private static string Age(DateTime utc)
+    {
+        var span = DateTime.UtcNow - utc;
+
+        if (span < TimeSpan.FromMinutes(1)) return "moments";
+        if (span < TimeSpan.FromHours(1)) return $"{(int)span.TotalMinutes} min";
+        if (span < TimeSpan.FromDays(1)) return $"{(int)span.TotalHours} hr";
+
+        return $"{(int)span.TotalDays} day(s)";
+    }
+
+    private static string Bytes(long bytes) => bytes switch
+    {
+        <= 0 => "—",
+        < 1024 * 1024 => $"{bytes / 1024d:0} KB",
+        < 1024L * 1024 * 1024 => $"{bytes / 1024d / 1024:0.0} MB",
+        _ => $"{bytes / 1024d / 1024 / 1024:0.00} GB"
+    };
+
+    private static string TriggerLabel(string trigger) => trigger switch
+    {
+        BackupTrigger.DayClose => "on day close",
+        BackupTrigger.Scheduled => "nightly",
+        BackupTrigger.PreRestore => "before a restore",
+        BackupTrigger.PreReset => "before a reset",
+        _ => "manual"
+    };
+
+    private static string Outcome(BackupHistoryEntry entry)
+    {
+        if (!entry.Succeeded) return entry.Error ?? "Failed";
+
+        var outcomes = Outcomes(entry);
+        var written = outcomes.Where(o => o.Written).Select(o => o.Label).ToList();
+        var missed = outcomes.Where(o => !o.Written).ToList();
+
+        var text = written.Count > 0 ? string.Join(", ", written) : "Saved";
+
+        return missed.Count > 0 ? $"{text} — not {string.Join(", ", missed.Select(m => m.Label))}" : text;
+    }
+
+    private static string StatusClass(BackupHistoryEntry entry)
+    {
+        if (!entry.Succeeded) return "is-bad";
+
+        return Outcomes(entry).Any(o => !o.Written) ? "is-warn" : "is-ok";
+    }
+
+    private static IReadOnlyList<DestinationOutcome> Outcomes(BackupHistoryEntry entry)
+    {
+        try
+        {
+            return System.Text.Json.JsonSerializer
+                .Deserialize<List<DestinationOutcome>>(
+                    entry.DestinationsJson,
+                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                ?? [];
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return [];
+        }
+    }
+
+    private async Task DisposeTickerAsync()
+    {
+        if (_ticker is null) return;
+
+        await _ticker.DisposeAsync();
+
+        _ticker = null;
+    }
+
+    public void Dispose() => _ticker?.Dispose();
+}

@@ -8,6 +8,7 @@ using MudBlazor.Services;
 using RestaurantPos.Data;
 using RestaurantPos.Data.Identity;
 using RestaurantPos.Data.Seeding;
+using RestaurantPos.Web.Endpoints;
 using RestaurantPos.Web.Components;
 using RestaurantPos.Web.Components.Account;
 using RestaurantPos.Web.Services;
@@ -26,6 +27,8 @@ using RestaurantPos.Web.Services.Purchasing;
 using RestaurantPos.Web.Services.Settings;
 using RestaurantPos.Web.Services.Tables;
 using RestaurantPos.Web.Services.Users;
+using RestaurantPos.Web.Services.Backup;
+
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -129,6 +132,29 @@ builder.Services.AddSingleton<PrintPreviewRenderer>();
 builder.Services.AddSingleton<IPrinterTransport, NetworkPrinterTransport>();
 builder.Services.AddSingleton<IPrinterTransport, FilePrinterTransport>();
 
+// Backup Module
+builder.Services.Configure<BackupOptions>(
+builder.Configuration.GetSection(BackupOptions.SectionName));
+
+builder.Services.AddSingleton<PgToolRunner>();
+builder.Services.AddSingleton<BackupSettingsStore>();
+builder.Services.AddSingleton<BackupStoreFactory>();
+builder.Services.AddSingleton<BackupService>();
+
+builder.Services.AddSingleton<MaintenanceState>();
+builder.Services.AddSingleton<IAppRestarter, AppRestarter>();
+builder.Services.AddSingleton<CacheFlusher>();
+
+builder.Services.AddScoped<ResetService>();
+
+// Lets the backup namespace reload printing settings without depending on it.
+builder.Services.AddSingleton(sp => new PrintingSettingsStoreReloader(
+    ct => sp.GetRequiredService<PrintingSettingsStore>().ReloadAsync(ct)));
+
+// Scoped, not singleton: it needs BusinessDayService, which needs the circuit's user.
+// The one-restore-at-a-time gate inside it is static, so this is safe.
+builder.Services.AddScoped<RestoreService>();
+
 if (OperatingSystem.IsWindows())
 {
     builder.Services.AddSingleton<IPrinterTransport, WindowsUsbPrinterTransport>();
@@ -211,6 +237,16 @@ catch (Exception ex)
         .LogError(ex, "Couldn't load printing settings; falling back to appsettings");
 }
 
+try
+{
+    await app.Services.GetRequiredService<BackupSettingsStore>().ReloadAsync();
+}
+catch (Exception ex)
+{
+    app.Services.GetRequiredService<ILogger<Program>>()
+        .LogError(ex, "Couldn't load backup settings");
+}
+
 // Startup work, not middleware: create the media folders before anything can upload into them.
 var images = app.Services.GetRequiredService<IOptions<ImageOptions>>().Value;
 app.Services.GetRequiredService<ImageStorageService>().EnsureFolders();
@@ -240,6 +276,8 @@ app.UseStaticFiles(new StaticFileOptions
         ctx.Context.Response.Headers.CacheControl = "public,max-age=31536000,immutable"
 });
 
+app.UseMiddleware<MaintenanceMiddleware>();
+
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -255,5 +293,6 @@ app.MapRazorComponents<App>()
 
 app.MapLogoutEndpoint();
 app.MapAccountEndpoints();
+app.MapBackupEndpoints();
 
 app.Run();
