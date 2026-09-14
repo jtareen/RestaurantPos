@@ -1,0 +1,164 @@
+﻿@inject ResetService Reset
+@inject IAppRestarter Restarter
+@inject ISnackbar Snackbar
+@inject ILogger<DangerZonePanel> Logger
+
+<TablePanel Title="Start fresh" Subtitle="Both of these take a backup first">
+
+    <ChildContent>
+        <div class="dgr-body">
+
+            <div class="dgr-option">
+                <div class="dgr-option-text">
+                    <h3 class="dgr-option-title">Clear trading history</h3>
+                    <p class="dgr-option-desc">
+                        Deletes every order, bill, payment, expense, purchase and stock movement,
+                        and puts order numbers back to 1. The menu, tables, staff, suppliers and
+                        settings all stay. This is what to use after training staff, before the
+                        restaurant opens for real.
+                    </p>
+                </div>
+
+                <MudButton Variant="Variant.Outlined" Color="Color.Error" Size="Size.Small"
+                           Disabled="@_busy"
+                           OnClick="@(() => Open(ResetKind.ClearTrading))">
+                    Clear
+                </MudButton>
+            </div>
+
+            <div class="dgr-option">
+                <div class="dgr-option-text">
+                    <h3 class="dgr-option-title">Reset to a fresh installation</h3>
+                    <p class="dgr-option-desc">
+                        Deletes everything — the menu, staff accounts, suppliers, photos and all
+                        settings — and puts the till back to how it arrived. Only the owner
+                        account is recreated.
+                    </p>
+                </div>
+
+                <MudButton Variant="Variant.Filled" Color="Color.Error" Size="Size.Small"
+                           Disabled="@_busy"
+                           OnClick="@(() => Open(ResetKind.Factory))">
+                    Reset
+                </MudButton>
+            </div>
+        </div>
+    </ChildContent>
+</TablePanel>
+
+<AppDialog Visible="@_confirming" VisibleChanged="@(v => _confirming = v)"
+           Title="@Title"
+           Subtitle="This cannot be undone except by restoring the backup"
+           MaxWidth="MaxWidth.Small"
+           ConfirmText="@ConfirmText"
+           ConfirmColor="Color.Error"
+           BusyText="Working"
+           Busy="@_busy"
+           OnConfirm="ConfirmAsync"
+           OnCancel="Close">
+
+    <div class="dgr-confirm">
+        <MudAlert Severity="Severity.Error" Dense="true">@Warning</MudAlert>
+
+        <MudText Typo="Typo.body2" Class="dgr-step">
+            A backup is taken first, so this can be reversed from the Restore panel above.
+        </MudText>
+
+        <MudTextField T="string" Label="@($"Type {Word} to confirm")"
+                      Value="@_typed" ValueChanged="@(v => _typed = v ?? "")"
+                      Variant="Variant.Outlined" Margin="Margin.Dense"
+                      Immediate="true" Disabled="@_busy" />
+
+        <MudTextField T="string" Label="Your password"
+                      Value="@_password" ValueChanged="@(v => _password = v ?? "")"
+                      InputType="InputType.Password"
+                      Variant="Variant.Outlined" Margin="Margin.Dense"
+                      Disabled="@_busy" />
+
+        <MudText Typo="Typo.caption" Class="dgr-step">@Restarter.Description</MudText>
+    </div>
+</AppDialog>
+
+@code {
+    [Parameter] public EventCallback OnReset { get; set; }
+
+    private ResetKind _kind = ResetKind.ClearTrading;
+    private bool _confirming;
+    private bool _busy;
+    private string _typed = "";
+    private string _password = "";
+
+    private string Word => ResetService.ConfirmationWord(_kind);
+
+    private string Title => _kind == ResetKind.Factory
+        ? "Reset to a fresh installation?"
+        : "Clear all trading history?";
+
+    private string ConfirmText => _kind == ResetKind.Factory ? "Erase everything" : "Clear history";
+
+    private string Warning => _kind == ResetKind.Factory
+        ? "Every menu item, staff account, supplier, photo and setting will be deleted."
+        : "Every order, bill, payment, expense and purchase will be deleted. Stock goes to zero.";
+
+    private void Open(ResetKind kind)
+    {
+        _kind = kind;
+        _typed = "";
+        _password = "";
+        _confirming = true;
+    }
+
+    private void Close()
+    {
+        _confirming = false;
+        _typed = "";
+        _password = "";
+    }
+
+    private async Task ConfirmAsync()
+    {
+        if (_busy) return;
+
+        // Checked again in the service. Here only so the owner gets told immediately rather than
+        // after a full backup has run.
+        if (_typed.Trim() != Word)
+        {
+            Snackbar.Add($"Type {Word} exactly to confirm.", Severity.Warning);
+            return;
+        }
+
+        if (_password.Length == 0)
+        {
+            Snackbar.Add("Enter your password to confirm.", Severity.Warning);
+            return;
+        }
+
+        _busy = true;
+
+        try
+        {
+            var outcome = await Reset.ResetAsync(_kind, _typed, _password);
+
+            if (!outcome.Succeeded)
+            {
+                Snackbar.Add(outcome.Error ?? "That didn't complete.", Severity.Error);
+                return;
+            }
+
+            // The overlay is up by now and the app is restarting or waiting to be restarted.
+            _confirming = false;
+
+            await OnReset.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Reset failed from the settings page");
+            Snackbar.Add("That didn't complete.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+            _password = "";
+        }
+    }
+}

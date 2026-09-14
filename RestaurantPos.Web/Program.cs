@@ -141,6 +141,20 @@ builder.Services.AddSingleton<BackupSettingsStore>();
 builder.Services.AddSingleton<BackupStoreFactory>();
 builder.Services.AddSingleton<BackupService>();
 
+builder.Services.AddSingleton<MaintenanceState>();
+builder.Services.AddSingleton<IAppRestarter, AppRestarter>();
+builder.Services.AddSingleton<CacheFlusher>();
+
+builder.Services.AddScoped<ResetService>();
+
+// Lets the backup namespace reload printing settings without depending on it.
+builder.Services.AddSingleton(sp => new PrintingSettingsStoreReloader(
+    ct => sp.GetRequiredService<PrintingSettingsStore>().ReloadAsync(ct)));
+
+// Scoped, not singleton: it needs BusinessDayService, which needs the circuit's user.
+// The one-restore-at-a-time gate inside it is static, so this is safe.
+builder.Services.AddScoped<RestoreService>();
+
 if (OperatingSystem.IsWindows())
 {
     builder.Services.AddSingleton<IPrinterTransport, WindowsUsbPrinterTransport>();
@@ -261,6 +275,8 @@ app.UseStaticFiles(new StaticFileOptions
     OnPrepareResponse = ctx =>
         ctx.Context.Response.Headers.CacheControl = "public,max-age=31536000,immutable"
 });
+
+app.UseMiddleware<MaintenanceMiddleware>();
 
 app.UseAuthentication();
 app.UseAuthorization();

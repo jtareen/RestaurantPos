@@ -32,4 +32,14 @@ public sealed class BackupOptions
 
     /// <summary>Extension for the artifact. It is a zip; the extension keeps owners out of it.</summary>
     public string FileExtension { get; set; } = ".rpbak";
+
+    /// <summary>
+    /// How the app comes back after a restore. Manual until the installer sets it up as a
+    /// Windows Service, at which point this becomes Service.
+    /// </summary>
+    public RestartMode RestartMode { get; set; } = RestartMode.Manual;
+
+    /// <summary>Ceiling on an uploaded artifact, for the restore-from-file path.</summary>
+    public long MaxUploadBytes { get; set; } = 4L * 1024 * 1024 * 1024;
+
 }

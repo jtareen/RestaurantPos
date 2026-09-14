@@ -1,6 +1,4 @@
 ﻿@page "/settings/backup"
-@using RestaurantPos.Data.Entities
-@using RestaurantPos.Web.Services.Backup
 @rendermode InteractiveServer
 @attribute [Authorize(Roles = "Owner")]
 @inject BackupService Backups
@@ -228,6 +226,15 @@ else
                     </MudTable>
                 </ChildContent>
             </TablePanel>
+
+            @* Sits under the history: you pick what to restore from the same column that shows
+               what exists. The callback refreshes the status card, which the restore has just
+               changed by taking a safety backup. *@
+            <RestorePanel OnRestored="LoadAsync" />
+
+            @* Last on the page, below everything constructive, and the only thing here with a
+               red button. *@
+            <DangerZonePanel OnReset="LoadAsync" />
         </div>
     </div>
 }

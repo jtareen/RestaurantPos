@@ -1,0 +1,41 @@
+﻿@* Covers the whole app while a restore runs. Rendered from MainLayout so it reaches every
+   connected circuit at once — a waiter mid-order sees this rather than a dead screen or, worse,
+   a working-looking screen backed by a database being replaced underneath it.
+
+   MaintenanceMiddleware handles anyone who is not already connected. *@
+
+@implements IDisposable
+@inject MaintenanceState Maintenance
+
+@if (Maintenance.IsActive)
+{
+    <div class="mnt-veil" role="alertdialog" aria-live="assertive">
+        <div class="mnt-card">
+            <MudIcon Icon="@(Maintenance.RestartRequired
+                                            ? Icons.Material.Outlined.RestartAlt
+                                        : Icons.Material.Outlined.Settings)"
+                     Size="Size.Large" Class="mnt-icon" />
+
+            <h2 class="mnt-title">
+                @(Maintenance.RestartRequired ? "Almost done" : "The till is being worked on")
+            </h2>
+
+            <p class="mnt-message">@Maintenance.Message</p>
+
+            @if (!Maintenance.RestartRequired)
+            {
+                <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mnt-bar" />
+
+                <p class="mnt-hint">Don't switch the computer off.</p>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    protected override void OnInitialized() => Maintenance.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Maintenance.Changed -= OnChanged;
+}

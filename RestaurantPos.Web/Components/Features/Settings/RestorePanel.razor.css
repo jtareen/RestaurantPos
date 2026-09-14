@@ -1,0 +1,87 @@
+.rst-body {
+    padding: 1rem;
+}
+
+.rst-when {
+    display: block;
+    font-variant-numeric: tabular-nums;
+}
+
+.rst-size {
+    display: block;
+    font-size: 0.68rem;
+    color: var(--muted);
+}
+
+/* ---- confirmation ---- */
+
+.rst-preview ::deep .rst-note {
+    margin-top: 1rem;
+}
+
+/* What the backup actually held. A date alone doesn't tell you whether this is the copy from
+   before the mistake — the counts do. */
+.rst-counts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr));
+    gap: 0.5rem;
+    margin-top: 1rem;
+    padding: 0.875rem;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.625rem;
+    background: var(--mud-palette-background-gray);
+}
+
+.rst-count {
+    min-width: 0;
+    text-align: center;
+}
+
+.rst-count-value {
+    display: block;
+    font-size: 1.05rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+}
+
+.rst-count-label {
+    display: block;
+    font-size: 0.68rem;
+    color: var(--muted);
+}
+
+/* ---- upload ---- */
+
+/* The real input sits hidden behind the label, which is what gets styled. Keeps the file picker
+   keyboard-reachable, which a div with a click handler would not be. */
+.rst-upload {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.3125rem 0.75rem;
+    border: 1px solid var(--brand-400);
+    border-radius: 0.375rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--brand-600);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+    .rst-upload:hover {
+        background: var(--brand-50);
+    }
+
+    .rst-upload:focus-within {
+        outline: 2px solid var(--brand-300);
+        outline-offset: 2px;
+    }
+
+    .rst-upload input[type="file"] {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+        pointer-events: none;
+    }

@@ -1,0 +1,64 @@
+.dgr-body {
+    padding: 1rem;
+}
+
+.dgr-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 1rem;
+    padding: 0.875rem 0;
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+    .dgr-option:last-child {
+        border-bottom: 0;
+        padding-bottom: 0;
+    }
+
+    .dgr-option:first-child {
+        padding-top: 0;
+    }
+
+.dgr-option-text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.dgr-option-title {
+    margin: 0 0 0.25rem;
+    font-size: 0.9rem;
+    font-weight: 650;
+    color: var(--ink);
+}
+
+/* Under 80 characters a line: these two paragraphs are the only thing standing between a tired
+   owner and the wrong button, so they have to actually get read. */
+.dgr-option-desc {
+    margin: 0;
+    max-width: 54ch;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--muted);
+}
+
+/* ---- confirmation ---- */
+
+.dgr-confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.dgr-step {
+    color: var(--muted);
+}
+
+/* The two buttons stack on a phone, where a row would squeeze the destructive one against the
+   text and make a mis-tap likelier. */
+@media (max-width: 600px) {
+    .dgr-option {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0.625rem;
+    }
+}
