@@ -136,13 +136,33 @@ public sealed class StockService(
             }
         }
 
+        // Only the three costed types move the weighted average. A sale is priced against that
+        // average and must never feed back into it, so it does not need the total either — which
+        // matters, because this runs once per ingredient on every kitchen ticket.
+        var movesAverage = change.MovementType is MovementType.Opening
+            or MovementType.Purchase or MovementType.PurchaseReturn;
+
         // Read before mutating: the weighted average is computed against the total on hand as
         // it stood before this movement.
-        var totalBefore = change.TotalCostPaisa is null
+        var totalBefore = !movesAverage || change.TotalCostPaisa is null
             ? 0m
             : await db.Set<InventoryStock>()
                 .Where(s => s.InventoryItemId == change.InventoryItemId)
                 .SumAsync(s => s.QuantityBase, ct);
+
+        // What this food cost, stamped here rather than by the caller so every sale path picks it
+        // up — the kitchen deduction, the re-deduction after a partial void, and each batch a
+        // FEFO split writes. A reversal already carries the original's cost and is left alone:
+        // recomputing at today's average would undo a sale for a different figure than the one it
+        // was recorded at, and the two would never net to zero.
+        var totalCost = change.TotalCostPaisa;
+
+        if (totalCost is null
+            && change.MovementType == MovementType.Sale
+            && change.ReversesMovementId is null)
+        {
+            totalCost = await SaleCostAsync(db, change, ct);
+        }
 
         var now = DateTime.UtcNow;
 
@@ -156,10 +176,10 @@ public sealed class StockService(
             EnteredUnitSnapshot = change.EnteredUnitSnapshot,
             UnitsPerPurchaseSnapshot = change.UnitsPerPurchaseSnapshot,
             BalanceAfterBase = newBalance,
-            TotalCostPaisa = change.TotalCostPaisa,
-            UnitCostPaisa = change.TotalCostPaisa is null
+            TotalCostPaisa = totalCost,
+            UnitCostPaisa = totalCost is null
                 ? null
-                : change.TotalCostPaisa.Value / Math.Abs(change.QuantityBase),
+                : totalCost.Value / Math.Abs(change.QuantityBase),
             StockBatchId = change.StockBatchId,
             StockTransferId = change.StockTransferId,
             OrderItemId = change.OrderItemId,
@@ -177,7 +197,9 @@ public sealed class StockService(
         stock.QuantityBase = newBalance;
         stock.UpdatedAtUtc = now;
 
-        if (change.TotalCostPaisa is not null)
+        // Gated on the type, not merely on the presence of a cost. A sale now carries one, and
+        // feeding it back would have the average chase itself every time food left the kitchen.
+        if (movesAverage && change.TotalCostPaisa is not null)
         {
             await ApplyCostAsync(db, change, totalBefore, ct);
         }
@@ -854,6 +876,36 @@ public sealed class StockService(
     /// The average is per item, never per location: a transfer must not change the value of the
     /// business.
     /// </summary>
+    /// <summary>
+    /// What the food leaving on this movement cost, at the item's moving average.
+    ///
+    /// The average is the right basis rather than the batch's own rate: it is the number the
+    /// purchase path already maintains as the value of what is on the shelf, so cost of sales
+    /// computed from it reconciles with the stock valuation instead of drifting from it. Only
+    /// some items track batches, and a margin whose basis changes per ingredient is worse than
+    /// one that is consistently the average.
+    ///
+    /// Null when the item has never been costed — nothing has ever been bought, so there is no
+    /// basis to quote. Recording zero there would report a hundred percent margin on food that
+    /// was not free.
+    /// </summary>
+    private static async Task<int?> SaleCostAsync(
+        AppDbContext db, StockChange change, CancellationToken ct)
+    {
+        var average = await db.Set<InventoryItem>().AsNoTracking()
+            .Where(i => i.Id == change.InventoryItemId)
+            .Select(i => i.AvgCostPerBasePaisa)
+            .FirstOrDefaultAsync(ct);
+
+        if (average <= 0) return null;
+
+        // Positive, because ck_movement_cost_non_negative requires it. The negative quantity
+        // beside it is what says the stock left, and readers take the sign from there.
+        var cost = decimal.Round(average * Math.Abs(change.QuantityBase), 0);
+
+        return cost >= int.MaxValue ? int.MaxValue : (int)cost;
+    }
+
     private static async Task ApplyCostAsync(
         AppDbContext db, StockChange change, decimal totalBefore, CancellationToken ct)
     {
@@ -904,7 +956,11 @@ public sealed class StockService(
             return OperationResult.Fail("MissingCost", $"A {Label(change.MovementType)} needs a value.");
         }
 
-        if (!costed && change.TotalCostPaisa is not null)
+        // A sale may carry a cost, and normally does — ApplyAsync stamps it from the item's
+        // moving average so gross margin is answerable at all. Optional rather than required,
+        // because a sale of something never purchased has no basis to quote, and because every
+        // sale taken before this existed has none recorded.
+        if (!costed && change.MovementType != MovementType.Sale && change.TotalCostPaisa is not null)
         {
             return OperationResult.Fail("UnexpectedCost", $"A {Label(change.MovementType)} doesn't carry a cost.");
         }

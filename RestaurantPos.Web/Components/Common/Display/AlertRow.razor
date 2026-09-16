@@ -1,0 +1,27 @@
+﻿@* One thing that wants dealing with.
+
+   A link rather than a table row, because every one of these has exactly one useful response and
+   it is "go to the page where I can fix it". A MudTable here would give sortable columns nobody
+   sorts and take the click target away from the whole row. *@
+
+<a class="alert-row @LevelClass" href="@Item.Href">
+    <MudIcon Icon="@Item.Icon" Size="Size.Small" Class="alert-icon" />
+
+    <span class="alert-text">
+        <span class="alert-title">@Item.Title</span>
+        <span class="alert-detail">@Item.Detail</span>
+    </span>
+
+    <MudIcon Icon="@Icons.Material.Outlined.ChevronRight" Size="Size.Small" Class="alert-chevron" />
+</a>
+
+@code {
+    [Parameter, EditorRequired] public AttentionItem Item { get; set; } = default!;
+
+    private string LevelClass => Item.Level switch
+    {
+        AttentionLevel.Critical => "is-critical",
+        AttentionLevel.Warning => "is-warning",
+        _ => "is-info"
+    };
+}

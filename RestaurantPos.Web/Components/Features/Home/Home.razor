@@ -1,11 +1,619 @@
 ﻿@page "/"
 
 @using Microsoft.AspNetCore.Authorization
+@using RestaurantPos.Web.Components.Common
+@using RestaurantPos.Web.Components.Common.Display
+@using RestaurantPos.Web.Services.Dashboard
+@using RestaurantPos.Web.Services.Inventory
+@using RestaurantPos.Web.Services.Orders
+@using RestaurantPos.Web.Services.BusinessDays
 
 @attribute [Authorize(Roles = "Owner,Waiter")]
+@rendermode InteractiveServer
 
-<PageTitle>Home</PageTitle>
+@inject DashboardService Dashboard
+@inject OrderHistoryService Sales
+@inject InventoryQueryService Inventory
+@inject BusinessDayService BusinessDays
+@inject NavigationManager Nav
+@inject ILogger<Home> Logger
 
-<h1>Hello, world!</h1>
+<PageTitle>Dashboard</PageTitle>
 
-Welcome to your new app.
+@* Routes.razor focuses h1 on navigation, and a screen reader needs the page named. Nothing
+   visible, because the breadcrumb above already says where you are. *@
+<h1 class="sr-only">Dashboard</h1>
+
+<AuthorizeView Roles="Owner">
+    <Authorized>
+
+        @* ---------------- the range ----------------
+
+           Presets first, calendar second. An owner asks "how was last month", not "how was the
+           1st to the 31st", and five chips answer that in one tap. The range lives in the query
+           string so a refresh keeps it and "last month" can be bookmarked. *@
+
+        <div class="dash-range">
+            @foreach (var preset in Presets)
+            {
+                <MudButton Size="Size.Small"
+                           Variant="@(_preset == preset ? Variant.Filled : Variant.Outlined)"
+                           Color="Color.Primary"
+                           OnClick="@(() => Apply(Ranges.For(preset, _businessDate)))">
+                    @Label(preset)
+                </MudButton>
+            }
+
+            <div class="dash-range-custom">
+                <DateRangeFilter Value="@_period" ValueChanged="Apply"
+                                 Placeholder="Pick dates" />
+            </div>
+        </div>
+
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            @* ---------------- row one: the period ----------------
+
+               Everything here is a flow — it happened over the selected range. Each note compares
+               against the same length of time immediately before, which is the only comparison
+               that survives an arbitrary range. *@
+
+            <div class="dash-stats">
+                <div class="kpi is-takings">
+                    <StatCard Label="Takings"
+                              Value="@Money.Format(_period_sales.NetPaisa)"
+                              Note="@TakingsNote"
+                              Muted="@(_period_sales.OrderCount == 0)" />
+                </div>
+
+                <div class="kpi is-orders">
+                    <StatCard Label="Orders"
+                              Value="@_period_sales.OrderCount.ToString()"
+                              Note="@OrdersNote"
+                              Muted="@(_period_sales.OrderCount == 0)" />
+                </div>
+
+                <div class="kpi is-average">
+                    <StatCard Label="Average bill"
+                              Value="@Money.Format(_period_sales.AverageOrderPaisa)"
+                              Note="@AverageNote"
+                              Muted="@(_period_sales.OrderCount == 0)" />
+                </div>
+
+                @* Deliberately not called profit. Rent, wages and anything he has not entered as
+                   an expense are missing from it, and a card that says profit will be believed
+                   as one. *@
+                <div class="kpi is-left">
+                    <StatCard Label="Left over"
+                              Value="@Money.Format(LeftOver)"
+                              Note="@LeftOverNote"
+                              Tone="@(LeftOver < 0 ? StatCard.CardTone.Warning : StatCard.CardTone.Default)"
+                              Muted="@(_period_sales.OrderCount == 0 && _money.CommittedPaisa == 0)" />
+                </div>
+            </div>
+
+            @* ---------------- row two: right now ----------------
+
+               Positions, not flows. These ignore the range entirely, which is why they sit on
+               their own row with their own note wording — an owner who picks "last month" must
+               not read "Stock on hand" as a historical figure. *@
+
+            <div class="dash-stats is-now">
+                <div class="kpi is-live">
+                    <StatCard Label="Live now"
+                              Value="@_live.LiveCount.ToString()"
+                              Note="@LiveNote"
+                              Tone="@(_live.HasStaleOrder ? StatCard.CardTone.Warning : StatCard.CardTone.Default)"
+                              Muted="@_live.IsQuiet" />
+                </div>
+
+                <div class="kpi is-owed">
+                    <StatCard Label="Owed to suppliers"
+                              Value="@_money.PayablesText"
+                              Note="@PayablesNote"
+                              Tone="@(_money.OverdueCount > 0 ? StatCard.CardTone.Warning : StatCard.CardTone.Default)"
+                              Muted="@(_money.PayablesPaisa == 0)" />
+                </div>
+
+                <div class="kpi is-stock">
+                    <StatCard Label="Stock on hand"
+                              Value="@_stock.StockValueText"
+                              Note="@StockNote"
+                              Tone="@(_stock.OutOfStockCount > 0 ? StatCard.CardTone.Warning : StatCard.CardTone.Default)" />
+                </div>
+            </div>
+
+            @* ---------------- trend, and what to do about it ---------------- *@
+
+            <div class="dash-layout">
+
+                <TablePanel Title="Takings over time" Subtitle="@TrendSubtitle">
+                    <Actions>
+                        <MudToggleGroup T="TrendStyle" Value="@_trendStyle"
+                                        ValueChanged="@(s => _trendStyle = s)"
+                                        Size="Size.Small" Dense="true"
+                                        SelectionMode="SelectionMode.SingleSelection"
+                                        CheckMark="false">
+                            <MudToggleItem Value="@TrendStyle.Bar" Text="Bars" />
+                            <MudToggleItem Value="@TrendStyle.Line" Text="Line" />
+                        </MudToggleGroup>
+                    </Actions>
+
+                    <ChildContent>
+                        <TrendChart Bars="@_trend" Style="@_trendStyle"
+                                    EmptyText="No trading days recorded yet." />
+                    </ChildContent>
+                </TablePanel>
+
+                <TablePanel Title="Needs attention" Subtitle="@AttentionSubtitle">
+                    <ChildContent>
+                        @if (_attention.Count == 0)
+                        {
+                            <EmptyState Icon="@Icons.Material.Outlined.TaskAlt"
+                                        Title="Nothing needs you right now"
+                                        Description="Stock is above its levels, no bills are overdue, and the backup is current." />
+                        }
+                        else
+                        {
+                            @foreach (var item in _attention)
+                            {
+                                <AlertRow Item="@item" />
+                            }
+                        }
+                    </ChildContent>
+                </TablePanel>
+            </div>
+
+            @* ---------------- who and what ---------------- *@
+
+            <div class="dash-layout">
+
+                <TablePanel Title="Orders by waiter" Subtitle="@ShareSubtitle(_waiters, "order")">
+                    <ChildContent>
+                        <PieChart Slices="@_waiters"
+                                  EmptyText="Nobody closed an order in this period." />
+                    </ChildContent>
+                </TablePanel>
+
+                <TablePanel Title="What's selling" Subtitle="@ShareSubtitle(_items, "plate")">
+                    <ChildContent>
+                        <PieChart Slices="@_items"
+                                  EmptyText="Nothing sold in this period." />
+                    </ChildContent>
+                </TablePanel>
+            </div>
+
+            @* ---------------- the rest ---------------- *@
+
+            <div class="dash-layout">
+
+                <div class="dash-column">
+
+                    <TablePanel Title="On the floor" Subtitle="@FloorSubtitle">
+                        <Actions>
+                            <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
+                                       StartIcon="@Icons.Material.Outlined.ViewKanban"
+                                       Href="/orders">
+                                Live orders
+                            </MudButton>
+                        </Actions>
+
+                        <ChildContent>
+                            @if (_live.IsQuiet)
+                            {
+                                <EmptyState Icon="@Icons.Material.Outlined.Coffee"
+                                            Title="Nothing on the go"
+                                            Description="No orders are open. Every table is either clear or paid up." />
+                            }
+                            else
+                            {
+                                <div class="dash-body">
+                                    <div class="dash-stages">
+                                        @if (_live.PendingCount > 0)
+                                        {
+                                            <div class="dash-stage">
+                                                <span class="dash-stage-count">@_live.PendingCount</span>
+                                                <span class="dash-stage-name">Pending</span>
+                                            </div>
+                                        }
+
+                                        @foreach (var stage in _live.Stages)
+                                        {
+                                            <div class="dash-stage @(stage.Count == 0 ? "is-empty" : null)">
+                                                <span class="dash-stage-count">@stage.Count</span>
+                                                <span class="dash-stage-name">@stage.Name</span>
+                                            </div>
+                                        }
+                                    </div>
+
+                                    @if (_live.HasStaleOrder)
+                                    {
+                                        <MudAlert Severity="Severity.Warning" Dense="true" Class="dash-note">
+                                            @_live.OldestLabel has been in the same step for @_live.OldestText.
+                                        </MudAlert>
+                                    }
+                                </div>
+                            }
+                        </ChildContent>
+                    </TablePanel>
+
+                    <TablePanel Title="Money in and out" Subtitle="@RangeLabel">
+                        <ChildContent>
+                            <div class="dash-body">
+
+                                @* Two answers to "what did we spend", because the app holds two
+                                   and they are different numbers on credit terms. Committed is
+                                   what the period took on; cash out is what actually left. *@
+
+                                <p class="dash-group-title">Committed</p>
+
+                                <div class="dash-rows">
+                                    <div class="dash-row">
+                                        <span>Takings</span>
+                                        <span class="dash-figure is-in">@Money.Format(_period_sales.NetPaisa)</span>
+                                    </div>
+                                    <div class="dash-row">
+                                        <span>Bills received</span>
+                                        <span class="dash-figure">@Money.Format(_money.PurchasesInRangePaisa)</span>
+                                    </div>
+                                    <div class="dash-row">
+                                        <span>Expenses entered</span>
+                                        <span class="dash-figure">@Money.Format(_money.ExpensesInRangePaisa)</span>
+                                    </div>
+                                    <div class="dash-row is-total">
+                                        <span>Left over</span>
+                                        <span class="dash-figure @(LeftOver < 0 ? "is-negative" : null)">
+                                            @Money.Format(LeftOver)
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <p class="dash-group-title">Cash that actually moved</p>
+
+                                <div class="dash-rows">
+                                    <div class="dash-row">
+                                        <span>Paid to suppliers</span>
+                                        <span class="dash-figure">@Money.Format(_money.SupplierCashOutPaisa)</span>
+                                    </div>
+                                    <div class="dash-row">
+                                        <span>Expenses paid</span>
+                                        <span class="dash-figure">@Money.Format(_money.ExpensesPaidInRangePaisa)</span>
+                                    </div>
+                                    <div class="dash-row is-total">
+                                        <span>Out of the till</span>
+                                        <span class="dash-figure">@_money.CashOutText</span>
+                                    </div>
+                                </div>
+
+                                @if (_money.HasFoodCost)
+                                {
+                                    <MudAlert Severity="Severity.Info" Dense="true" Class="dash-note">
+                                        Food used cost @_money.FoodCostText. Buying and cooking
+                                        happen in different weeks, so that is the figure on the
+                                        chart rather than the bills above.
+                                    </MudAlert>
+                                }
+                                else if (_money.CostTrackedFrom is null)
+                                {
+                                    <MudAlert Severity="Severity.Info" Dense="true" Class="dash-note">
+                                        Food cost isn't being recorded yet, so the chart shows
+                                        takings only.
+                                    </MudAlert>
+                                }
+
+                                @if (_stock.WastageThisMonthPaisa > 0)
+                                {
+                                    @* Always this calendar month — it comes from InventorySummary,
+                                       which the stock pages share. Labelled so it cannot be read
+                                       as belonging to the range above it. *@
+                                    <MudAlert Severity="Severity.Info" Dense="true" Class="dash-note">
+                                        @_stock.WastageText thrown away this month.
+                                    </MudAlert>
+                                }
+                            </div>
+                        </ChildContent>
+                    </TablePanel>
+                </div>
+
+                <TablePanel Title="Top earners" Subtitle="@SellersSubtitle">
+                    <Actions>
+                        <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Outlined.History"
+                                   Href="/orders/history">
+                            History
+                        </MudButton>
+                    </Actions>
+
+                    <ChildContent>
+                        @if (_sellers.Count == 0)
+                        {
+                            <EmptyState Icon="@Icons.Material.Outlined.RestaurantMenu"
+                                        Title="Nothing sold in this period"
+                                        Description="Pick a wider range, or come back once the till has run." />
+                        }
+                        else
+                        {
+                            <MudTable Items="@_sellers" Hover="true" Elevation="0"
+                                      Breakpoint="Breakpoint.None" T="TopSeller">
+                                <HeaderContent>
+                                    <MudTh>Item</MudTh>
+                                    <MudTh Style="text-align:right">Sold</MudTh>
+                                    <MudTh Style="text-align:right">Takings</MudTh>
+                                </HeaderContent>
+
+                                @* Named, because AuthorizeView above already binds 'context'
+                                   and the two would collide. *@
+                                <RowTemplate Context="seller">
+                                    <MudTd>@seller.Name</MudTd>
+                                    <MudTd Style="text-align:right">@seller.Quantity</MudTd>
+                                    <MudTd Style="text-align:right">
+                                        <span class="dash-figure">@seller.RevenueText</span>
+                                    </MudTd>
+                                </RowTemplate>
+                            </MudTable>
+                        }
+                    </ChildContent>
+                </TablePanel>
+            </div>
+        }
+    </Authorized>
+</AuthorizeView>
+
+<AuthorizeView Roles="Waiter">
+    <Authorized>
+        @* Waiters have no use for takings or payables, and their shift starts at the order pad. *@
+        <EmptyState Icon="@Icons.Material.Outlined.AddShoppingCart"
+                    Title="Ready when you are"
+                    Description="Take an order, or check what you already have running.">
+            <Action>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="/order">
+                    Take an order
+                </MudButton>
+            </Action>
+        </EmptyState>
+    </Authorized>
+</AuthorizeView>
+
+@code {
+    [SupplyParameterFromQuery(Name = "from")] private string? FromQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "to")] private string? ToQuery { get; set; }
+
+    private static readonly RangePreset[] Presets =
+    [
+        RangePreset.Today, RangePreset.Yesterday,
+        RangePreset.ThisWeek, RangePreset.ThisMonth, RangePreset.LastMonth
+    ];
+
+    private bool _loading = true;
+    private TrendStyle _trendStyle = TrendStyle.Bar;
+
+    /// <summary>
+    /// The open session's date, not <c>DateTime.Today</c>. At 1am those disagree, and 1am is when
+    /// a restaurant owner actually looks at this page.
+    /// </summary>
+    private DateOnly _businessDate = DateOnly.FromDateTime(DateTime.Now);
+
+    private DatePeriod _period;
+    private DatePeriod _loaded;
+    private RangePreset _preset = RangePreset.Today;
+
+    private SalesSummary _period_sales = new(0, 0, 0, 0, 0);
+    private SalesSummary _previous_sales = new(0, 0, 0, 0, 0);
+    private LiveService _live = new(0, 0, [], null, null, 0, 0);
+    private MoneyOut _money = MoneyOut.Empty;
+    private InventorySummary _stock = new(0, 0, 0, 0, 0, 0, 0);
+    private IReadOnlyList<SalesBar> _trend = [];
+    private IReadOnlyList<TopSeller> _sellers = [];
+    private IReadOnlyList<Slice> _waiters = [];
+    private IReadOnlyList<Slice> _items = [];
+    private IReadOnlyList<AttentionItem> _attention = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var day = await BusinessDays.GetOpenDayAsync();
+
+        if (day is not null) _businessDate = day.BusinessDate;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _period = ParseRange() ?? Ranges.For(RangePreset.Today, _businessDate);
+        _preset = Ranges.Detect(_period, _businessDate);
+
+        // Blazor sets parameters on every navigation, including ones that left the range alone.
+        if (_period == _loaded && !_loading) return;
+
+        await LoadAsync();
+    }
+
+    private DatePeriod? ParseRange()
+    {
+        var from = DateOnly.TryParse(FromQuery, out var f) ? f : (DateOnly?)null;
+        var to = DateOnly.TryParse(ToQuery, out var t) ? t : (DateOnly?)null;
+
+        return from is null && to is null ? null : new DatePeriod(from, to);
+    }
+
+    /// <summary>
+    /// Pushes the range into the URL rather than into a field. The reload happens in
+    /// OnParametersSetAsync, so a bookmarked link and a tapped chip take exactly the same path.
+    /// </summary>
+    private void Apply(DatePeriod period) =>
+        Nav.NavigateTo(
+            Nav.GetUriWithQueryParameters(new Dictionary<string, object?>
+            {
+                ["from"] = period.From?.ToString("yyyy-MM-dd"),
+                ["to"] = period.To?.ToString("yyyy-MM-dd")
+            }),
+            replace: true);
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+
+        try
+        {
+            var previous = Ranges.Previous(_period);
+
+            // Sequential rather than Task.WhenAll: every one of these takes a context from the
+            // same factory, and parallel calls on one scope would race for it.
+            _period_sales = await Sales.SummariseAsync(ToFilter(_period));
+            _previous_sales = await Sales.SummariseAsync(ToFilter(previous));
+
+            _trend = await Dashboard.TrendAsync(_period);
+            _sellers = await Dashboard.TopSellersAsync(_period);
+            _waiters = await Dashboard.WaiterSharesAsync(_period);
+            _items = await Dashboard.ItemSharesAsync(_period);
+            _money = await Dashboard.MoneyAsync(_period);
+
+            // Positions. Untouched by the range, on purpose.
+            _live = await Dashboard.LiveAsync();
+            _stock = await Inventory.SummaryAsync();
+            _attention = await Dashboard.AttentionAsync();
+
+            _loaded = _period;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Couldn't load the dashboard");
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private static OrderHistoryFilter ToFilter(DatePeriod period) =>
+        new(From: period.From, To: period.To);
+
+    // ---- comparison notes ----
+    //
+    // Against the same length of time immediately before, which is the only comparison that holds
+    // up across an arbitrary range: today against yesterday, March against February.
+
+    private string TakingsNote => Change(_period_sales.NetPaisa, _previous_sales.NetPaisa)
+        ?? (_period_sales.VoidedCount > 0
+            ? $"{Money.Format(_period_sales.VoidedPaisa)} reversed"
+            : "Nothing to compare against");
+
+    private string OrdersNote => Change(_period_sales.OrderCount, _previous_sales.OrderCount)
+        ?? $"{_previous_sales.OrderCount} in {Ranges.PreviousLabel(_period)}";
+
+    private string AverageNote =>
+        Change(_period_sales.AverageOrderPaisa, _previous_sales.AverageOrderPaisa)
+        ?? (_period_sales.DiscountPaisa > 0
+            ? $"{Money.Format(_period_sales.DiscountPaisa)} discounted"
+            : "Nothing to compare against");
+
+    /// <summary>
+    /// Null when the previous period was empty — "up 100%" from nothing is noise, and the card
+    /// falls back to saying something true instead.
+    /// </summary>
+    private string? Change(int now, int before)
+    {
+        if (before <= 0) return null;
+
+        var percent = (int)Math.Round((now - before) * 100d / before);
+
+        var direction = percent switch
+        {
+            > 0 => $"up {percent}%",
+            < 0 => $"down {Math.Abs(percent)}%",
+            _ => "level"
+        };
+
+        return $"{direction} on {Ranges.PreviousLabel(_period)}";
+    }
+
+    // ---- in and out ----
+
+    /// <summary>
+    /// Takings less what the period took on. Not profit: anything the owner has not entered as
+    /// an expense — rent, wages, gas — is simply not in it, so the figure is only as honest as
+    /// his expense recording.
+    /// </summary>
+    private int LeftOver => _period_sales.NetPaisa - _money.CommittedPaisa;
+
+    private string LeftOverNote
+    {
+        get
+        {
+            if (_period_sales.NetPaisa <= 0) return "No takings in this period";
+
+            var percent = (int)Math.Round(LeftOver * 100d / _period_sales.NetPaisa);
+
+            return $"{percent}% of takings, before rent and wages";
+        }
+    }
+
+    // ---- notes for the unfiltered cards ----
+
+    private string LiveNote => _live.IsQuiet
+        ? "Nothing open"
+        : _live.HasStaleOrder
+            ? $"Oldest waiting {_live.OldestText}"
+            : $"{_live.TablesOccupied} of {_live.TablesActive} tables busy";
+
+    private string PayablesNote => _money.OverdueCount > 0
+        ? $"{_money.OverdueText} overdue"
+        : _money.SupplierCount == 0
+            ? "Nothing outstanding"
+            : $"across {_money.SupplierCount} supplier{(_money.SupplierCount == 1 ? "" : "s")}";
+
+    private string StockNote => _stock.OutOfStockCount > 0
+        ? $"{_stock.OutOfStockCount} at zero"
+        : _stock.NeedsBuyingCount > 0
+            ? $"{_stock.NeedsBuyingCount} to reorder"
+            : "Everything above its level";
+
+    // ---- labels ----
+
+    private static string Label(RangePreset preset) => preset switch
+    {
+        RangePreset.Today => "Today",
+        RangePreset.Yesterday => "Yesterday",
+        RangePreset.ThisWeek => "This week",
+        RangePreset.ThisMonth => "This month",
+        RangePreset.LastMonth => "Last month",
+        _ => "Custom"
+    };
+
+    private string RangeLabel => _period.Label ?? "All time";
+
+    /// <summary>
+    /// Says so when the chart is showing more than was asked for. A single-day range would be a
+    /// single bar, so the chart reaches back — and the subtitle has to admit it.
+    /// </summary>
+    private string TrendSubtitle =>
+        _trend.Count > 0 && _period.From is { } from && _trend[0].Date < from
+            ? $"{RangeLabel}, with the run-up"
+            : RangeLabel;
+
+    private string AttentionSubtitle => _attention.Count switch
+    {
+        0 => "All clear",
+        1 => "One thing",
+        var n => $"{n} things"
+    };
+
+    private string FloorSubtitle => _live.IsQuiet
+        ? "Nothing open"
+        : $"{_live.LiveCount} order{(_live.LiveCount == 1 ? "" : "s")} open";
+
+    private string SellersSubtitle => _sellers.Count == 0
+        ? RangeLabel
+        : $"By takings, {RangeLabel.ToLowerInvariant()}";
+
+    private string ShareSubtitle(IReadOnlyList<Slice> slices, string unit)
+    {
+        var total = slices.Sum(s => s.Value);
+
+        return total == 0
+            ? RangeLabel
+            : $"{total} {unit}{(total == 1 ? "" : "s")}, {RangeLabel.ToLowerInvariant()}";
+    }
+}

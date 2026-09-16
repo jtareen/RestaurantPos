@@ -1,0 +1,148 @@
+/* Ring and legend side by side while there is room, stacked when there isn't. */
+.donut {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    padding: 1rem;
+    flex-wrap: wrap;
+}
+
+.donut-none {
+    padding: 2rem 1rem;
+    text-align: center;
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+
+.donut-svg {
+    flex: none;
+    width: 150px;
+    height: 150px;
+}
+
+.donut-track {
+    fill: none;
+    stroke: var(--mud-palette-lines-default, #EDF0F3);
+    stroke-width: 5;
+}
+
+.donut-slice {
+    fill: none;
+    stroke-width: 5;
+    transition: stroke-width .12s;
+}
+
+    .donut-slice:hover {
+        stroke-width: 6.5;
+    }
+
+/* ---- palette ----
+   Five hues that stay distinguishable printed in grey and to the red-green colour blind, ordered
+   so the two largest slices are never adjacent hues. The brand orange leads, because the biggest
+   share should read as the app's own colour rather than as an alert. */
+
+.c0 {
+    stroke: #EA580C;
+}
+
+.c1 {
+    stroke: #2563EB;
+}
+
+.c2 {
+    stroke: #0D9488;
+}
+
+.c3 {
+    stroke: #7C3AED;
+}
+
+.c4 {
+    stroke: #DB2777;
+}
+
+/* "Everyone else" is context for the named slices, not a competitor to them. */
+.is-other {
+    stroke: #C4CBD3;
+}
+
+.donut-total {
+    text-anchor: middle;
+    font-size: 5px;
+    font-weight: 700;
+    fill: var(--ink);
+}
+
+.donut-caption {
+    text-anchor: middle;
+    font-size: 2.6px;
+    fill: var(--muted);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+/* ---- legend ---- */
+
+.donut-legend {
+    flex: 1 1 180px;
+    min-width: 0;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.donut-item {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    padding: 0.25rem 0;
+    font-size: 0.8125rem;
+}
+
+.donut-swatch {
+    flex: none;
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 3px;
+    align-self: center;
+}
+
+    /* The palette above colours strokes; a swatch is a filled square, so it needs its own rule. */
+    .donut-swatch.c0 {
+        background: #EA580C;
+    }
+
+    .donut-swatch.c1 {
+        background: #2563EB;
+    }
+
+    .donut-swatch.c2 {
+        background: #0D9488;
+    }
+
+    .donut-swatch.c3 {
+        background: #7C3AED;
+    }
+
+    .donut-swatch.c4 {
+        background: #DB2777;
+    }
+
+    .donut-swatch.is-other {
+        background: #C4CBD3;
+    }
+
+.donut-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.donut-value {
+    flex: none;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+}
