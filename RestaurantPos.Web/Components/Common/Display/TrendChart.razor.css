@@ -1,0 +1,167 @@
+.trend {
+    padding: 1rem;
+}
+
+.trend-none {
+    margin: 0;
+    padding: 2rem 1rem;
+    text-align: center;
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+
+/* The real height lives here, not in the viewBox. preserveAspectRatio is none, so the drawing
+   stretches to fill whatever this says — which is what lets one geometry pass serve a wide
+   desktop panel and a narrow phone without recomputing anything. */
+.trend-svg {
+    display: block;
+    width: 100%;
+    height: 220px;
+    overflow: visible;
+}
+
+/* ---- bars ---- */
+
+.trend-bar {
+    fill: var(--brand-200, #FDBA8C);
+    transition: fill .12s;
+}
+
+    .trend-bar:hover {
+        fill: var(--brand-400, #F97316);
+    }
+
+    /* The most recent trading day — the one bar the owner is looking for. */
+    .trend-bar.is-latest {
+        fill: var(--brand-600, #EA580C);
+    }
+
+/* ---- line ---- */
+
+/* vector-effect keeps the stroke 2px even though the SVG is stretched horizontally; without it
+   a wide panel would draw a line thicker across than down. */
+.trend-line {
+    fill: none;
+    stroke: var(--brand-600, #EA580C);
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    vector-effect: non-scaling-stroke;
+}
+
+.trend-area {
+    fill: var(--brand-600, #EA580C);
+    opacity: 0.1;
+    stroke: none;
+}
+
+.trend-dot {
+    fill: var(--brand-600, #EA580C);
+    vector-effect: non-scaling-stroke;
+}
+
+    .trend-dot.is-latest {
+        stroke: #fff;
+        stroke-width: 2;
+    }
+
+/* ---- ticks and footer ---- */
+
+/* Outside the SVG: text inside a stretched viewBox would be stretched with it. */
+.trend-ticks {
+    display: flex;
+    margin-top: 4px;
+}
+
+.trend-tick {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: center;
+    font-size: 0.6rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.trend-foot {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-top: 0.625rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--mud-palette-lines-default);
+    font-size: 0.68rem;
+    color: var(--muted);
+}
+
+.trend-peak {
+    font-weight: 650;
+    color: var(--ink);
+}
+
+/* Fourteen date ticks will not fit on a phone, and the footer already says the range. */
+@media (max-width: 600px) {
+    .trend-ticks {
+        display: none;
+    }
+
+    .trend-svg {
+        height: 160px;
+    }
+}
+
+/* ---- the cost series ----
+
+   Slate against the brand orange: a second saturated hue would compete for attention, and the
+   takings bar is what the eye should land on first. Cost is the thing sitting inside it. */
+
+.trend-cost {
+    fill: #475569;
+    opacity: 0.85;
+}
+
+.trend-cost-line {
+    fill: none;
+    stroke: #475569;
+    stroke-width: 2;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+    stroke-dasharray: 4 3;
+    vector-effect: non-scaling-stroke;
+}
+
+.trend-key {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-top: 0.625rem;
+    font-size: 0.72rem;
+    color: var(--muted);
+}
+
+.trend-key-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+}
+
+.trend-swatch {
+    width: 0.625rem;
+    height: 0.625rem;
+    border-radius: 2px;
+}
+
+    .trend-swatch.is-takings {
+        background: var(--brand-600, #EA580C);
+    }
+
+    .trend-swatch.is-cost {
+        background: #475569;
+    }
+
+/* The one number the whole chart exists to produce. */
+.trend-margin {
+    margin-left: auto;
+    font-weight: 700;
+    color: var(--ink);
+}

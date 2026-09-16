@@ -1,0 +1,75 @@
+﻿@* A share-of-total pie with its legend beside it.
+
+   Drawn as one stroked circle per slice rather than as arc paths. The circle's radius is exactly
+   half the stroke width, so the stroke reaches from the centre to the rim and the ring closes up
+   into a solid disc — which takes trigonometry out of the component entirely and leaves one
+   number per slice to get right. *@
+
+@if (Slices.Count == 0)
+{
+    <div class="pie-none">@EmptyText</div>
+}
+else
+{
+    <div class="pie">
+        <svg class="pie-svg" viewBox="0 0 42 42" role="img" aria-label="@AriaLabel">
+            @{
+                // A quarter turn, so the first and largest slice starts at twelve o'clock where
+                // the eye lands rather than at three.
+                var offset = Circumference / 4;
+            }
+
+            @foreach (var (slice, index) in Slices.Select((s, i) => (s, i)))
+            {
+                var length = Total == 0 ? 0 : slice.Value / (double)Total * Circumference;
+
+                <circle class="pie-slice @(slice.IsOther ? "is-other" : $"c{index % 5}")"
+                        cx="21" cy="21" r="@F(Radius)"
+                        stroke-width="@F(Radius * 2)"
+                        stroke-dasharray="@($"{F(length)} {F(Circumference - length)}")"
+                        stroke-dashoffset="@F(offset)">
+                    <title>@slice.Label — @slice.ValueText (@($"{Percent(slice):0}%"))</title>
+                </circle>
+
+                offset -= length;
+            }
+        </svg>
+
+        <ul class="pie-legend">
+            @foreach (var (slice, index) in Slices.Select((s, i) => (s, i)))
+            {
+                <li class="pie-item">
+                    <span class="pie-swatch @(slice.IsOther ? "is-other" : $"c{index % 5}")"></span>
+                    <span class="pie-label">@slice.Label</span>
+                    <span class="pie-share">@($"{Percent(slice):0}%")</span>
+                    <span class="pie-value">@slice.ValueText</span>
+                </li>
+            }
+        </ul>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<Slice> Slices { get; set; } = [];
+
+    [Parameter] public string EmptyText { get; set; } = "Nothing to compare yet.";
+
+    /// <summary>
+    /// Half the stroke width, so the slices meet at the centre. 10 against a 42-unit viewBox
+    /// leaves a one-unit margin at the rim for the hover growth.
+    /// </summary>
+    private const double Radius = 10;
+
+    private const double Circumference = 2 * Math.PI * Radius;
+
+    private int Total => Slices.Sum(s => s.Value);
+
+    private double Percent(Slice slice) => Total == 0 ? 0 : slice.Value * 100d / Total;
+
+    /// <summary>Invariant culture: a comma decimal separator would break the SVG attribute.</summary>
+    private static string F(double value) =>
+        value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+
+    private string AriaLabel =>
+        string.Join(", ", Slices.Select(s => $"{s.Label} {s.ValueText}"));
+}

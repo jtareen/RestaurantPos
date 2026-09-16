@@ -1,0 +1,60 @@
+﻿@* A fortnight of takings, at a glance.
+
+   Deliberately not a charting library. The only questions this answers are "is the trend up or
+   down" and "was yesterday unusual", and both are answered by relative bar heights — axes,
+   gridlines and tooltips would add weight without adding an answer. The figures themselves live
+   in the cards above it. *@
+
+@if (Bars.Count == 0)
+{
+    <p class="spark-none">@EmptyText</p>
+}
+else
+{
+    <div class="spark" role="img" aria-label="@AriaLabel">
+        <div class="spark-bars">
+            @foreach (var bar in Bars)
+            {
+                var isLast = ReferenceEquals(bar, Bars[^1]);
+
+                <div class="spark-col @(isLast ? "is-latest" : null)" title="@Tooltip(bar)">
+                    @* Height is a percentage of the tallest bar, with a floor so a day that took
+                       almost nothing is still visibly a day rather than an empty slot. *@
+                    <div class="spark-bar" style="height: @(Height(bar))%"></div>
+                    <span class="spark-tick">@bar.ShortLabel</span>
+                </div>
+            }
+        </div>
+
+        <div class="spark-foot">
+            <span>@Bars[0].Label</span>
+            <span class="spark-peak">Best @Money.Format(Peak)</span>
+            <span>@Bars[^1].Label</span>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<SalesBar> Bars { get; set; } = [];
+
+    [Parameter] public string EmptyText { get; set; } = "No trading days yet.";
+
+    private int Peak => Bars.Count == 0 ? 0 : Bars.Max(b => b.NetPaisa);
+
+    private int Height(SalesBar bar)
+    {
+        if (Peak <= 0) return 2;
+
+        var share = (int)Math.Round(bar.NetPaisa * 100d / Peak);
+
+        // A zero day stays flat; anything that traded at all gets at least a visible stub.
+        return bar.NetPaisa == 0 ? 2 : Math.Max(share, 6);
+    }
+
+    private static string Tooltip(SalesBar bar) =>
+        $"{bar.Label} — {bar.NetText} from {bar.OrderCount} order{(bar.OrderCount == 1 ? "" : "s")}";
+
+    private string AriaLabel =>
+        $"Takings for the last {Bars.Count} trading days, from {Bars[0].NetText} on {Bars[0].Label} " +
+        $"to {Bars[^1].NetText} on {Bars[^1].Label}.";
+}

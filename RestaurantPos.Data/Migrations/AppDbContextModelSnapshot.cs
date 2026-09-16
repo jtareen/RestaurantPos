@@ -2413,7 +2413,7 @@ namespace RestaurantPos.Data.Migrations
                         {
                             t.HasCheckConstraint("ck_movement_cost_non_negative", "(total_cost_paisa IS NULL OR total_cost_paisa >= 0)\r\nAND (unit_cost_paisa IS NULL OR unit_cost_paisa >= 0)");
 
-                            t.HasCheckConstraint("ck_movement_cost_shape", "(movement_type IN ('opening', 'purchase', 'purchase_return')\r\n    AND total_cost_paisa IS NOT NULL AND unit_cost_paisa IS NOT NULL)\r\nOR (movement_type NOT IN ('opening', 'purchase', 'purchase_return')\r\n    AND total_cost_paisa IS NULL AND unit_cost_paisa IS NULL)");
+                            t.HasCheckConstraint("ck_movement_cost_shape", "(movement_type IN ('opening', 'purchase', 'purchase_return')\r\n    AND total_cost_paisa IS NOT NULL AND unit_cost_paisa IS NOT NULL)\r\nOR (movement_type = 'sale'\r\n    AND (total_cost_paisa IS NULL) = (unit_cost_paisa IS NULL))\r\nOR (movement_type NOT IN ('opening', 'purchase', 'purchase_return', 'sale')\r\n    AND total_cost_paisa IS NULL AND unit_cost_paisa IS NULL)");
 
                             t.HasCheckConstraint("ck_movement_purchase_link", "(movement_type = 'purchase' AND purchase_line_id IS NOT NULL)\r\nOR (movement_type <> 'purchase' AND purchase_line_id IS NULL)");
 

@@ -1,0 +1,81 @@
+.alert-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid #F1F4F7;
+    color: var(--ink);
+    text-decoration: none;
+    transition: background .12s;
+}
+
+    .alert-row:last-child {
+        border-bottom: 0;
+    }
+
+    .alert-row:hover {
+        background: #FAFBFC;
+    }
+
+    .alert-row:focus-visible {
+        outline: 2px solid var(--brand-300);
+        outline-offset: -2px;
+    }
+
+/* The left edge carries the severity. A coloured bar reads at a glance from across the counter;
+   a coloured word has to be read. */
+.alert-row {
+    border-left: 3px solid transparent;
+}
+
+.is-critical {
+    border-left-color: var(--mud-palette-error);
+}
+
+.is-warning {
+    border-left-color: var(--mud-palette-warning);
+}
+
+.is-info {
+    border-left-color: var(--mud-palette-lines-default);
+}
+
+.alert-row ::deep .alert-icon {
+    flex: none;
+}
+
+.is-critical ::deep .alert-icon {
+    color: var(--mud-palette-error);
+}
+
+.is-warning ::deep .alert-icon {
+    color: var(--mud-palette-warning);
+}
+
+.is-info ::deep .alert-icon {
+    color: var(--muted);
+}
+
+.alert-text {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.alert-title {
+    display: block;
+    font-size: 0.8375rem;
+    font-weight: 600;
+    line-height: 1.35;
+}
+
+.alert-detail {
+    display: block;
+    font-size: 0.72rem;
+    line-height: 1.4;
+    color: var(--muted);
+}
+
+.alert-row ::deep .alert-chevron {
+    flex: none;
+    color: var(--mud-palette-text-disabled);
+}

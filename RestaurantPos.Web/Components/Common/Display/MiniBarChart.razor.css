@@ -1,0 +1,82 @@
+.spark {
+    padding: 1rem;
+}
+
+.spark-none {
+    margin: 0;
+    padding: 1.5rem 1rem;
+    text-align: center;
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+
+.spark-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 4px;
+    height: 120px;
+}
+
+.spark-col {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: stretch;
+    height: 100%;
+    cursor: default;
+}
+
+.spark-bar {
+    border-radius: 3px 3px 0 0;
+    background: var(--brand-200, #FDBA8C);
+    transition: background .12s;
+    min-height: 2px;
+}
+
+.spark-col:hover .spark-bar {
+    background: var(--brand-400, #F97316);
+}
+
+/* Today, or the most recent trading day. The one bar the owner is actually looking for. */
+.is-latest .spark-bar {
+    background: var(--brand-600, #EA580C);
+}
+
+.spark-tick {
+    margin-top: 4px;
+    font-size: 0.6rem;
+    text-align: center;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.spark-foot {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-top: 0.625rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--mud-palette-lines-default);
+    font-size: 0.68rem;
+    color: var(--muted);
+}
+
+.spark-peak {
+    font-weight: 650;
+    color: var(--ink);
+}
+
+/* Fourteen date ticks will not fit on a phone, and the two end labels in the footer already say
+   what range this covers. */
+@media (max-width: 600px) {
+    .spark-tick {
+        display: none;
+    }
+
+    .spark-bars {
+        height: 96px;
+        gap: 3px;
+    }
+}

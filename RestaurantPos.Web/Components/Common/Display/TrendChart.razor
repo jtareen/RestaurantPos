@@ -1,0 +1,218 @@
+﻿@* A fortnight of takings, drawn either way.
+
+   Both styles share one geometry pass and one SVG viewBox rather than being two components. The
+   switch is a reading preference, not a different chart — bars compare one day against another,
+   a line shows the direction of travel, and the underlying points are identical. Two components
+   would mean two chances for the axes to drift apart.
+
+   Deliberately not a charting library: there is no axis, no gridline and no legend here, because
+   the only questions a fortnight answers are "up or down" and "was yesterday odd". *@
+
+@if (Bars.Count == 0)
+{
+    <p class="trend-none">@EmptyText</p>
+}
+else
+{
+    <div class="trend">
+        <svg class="trend-svg" viewBox="@($"0 0 {Width} {Height}")"
+             preserveAspectRatio="none" role="img" aria-label="@AriaLabel">
+
+            @if (Style == TrendStyle.Bar)
+            {
+                @foreach (var p in Points)
+                {
+                    <rect class="trend-bar @(p.IsLatest ? "is-latest" : null)"
+                          x="@F(p.X - BarWidth / 2)" y="@F(p.Y)"
+                          width="@F(BarWidth)" height="@F(PlotBottom - p.Y)"
+                          rx="2">
+                        <title>@p.Tooltip</title>
+                    </rect>
+
+                    @* Drawn from the same baseline, over the takings bar rather than beside it.
+                       Two bars side by side would ask the eye to compare two heights; one inside
+                       the other says "of this much, this much was food" in a single shape. *@
+                    @if (ShowCost && p.Bar.CostTracked)
+                    {
+                        <rect class="trend-cost"
+                              x="@F(p.X - BarWidth / 2)" y="@F(p.CostY)"
+                              width="@F(BarWidth)" height="@F(PlotBottom - p.CostY)"
+                              rx="2">
+                            <title>@p.CostTooltip</title>
+                        </rect>
+                    }
+                }
+            }
+            else
+            {
+                @* Area first, so the lines and their dots sit on top of the fill. *@
+                <polygon class="trend-area" points="@AreaPoints" />
+
+                @if (ShowCost)
+                {
+                    <polyline class="trend-cost-line" points="@CostLinePoints" />
+                }
+
+                <polyline class="trend-line" points="@LinePoints" />
+
+                @foreach (var p in Points)
+                {
+                    <circle class="trend-dot @(p.IsLatest ? "is-latest" : null)"
+                            cx="@F(p.X)" cy="@F(p.Y)" r="@(p.IsLatest ? 4 : 2.5)">
+                        <title>@p.Tooltip</title>
+                    </circle>
+                }
+            }
+        </svg>
+
+        <div class="trend-ticks">
+            @foreach (var p in Points)
+            {
+                <span class="trend-tick">@p.Bar.ShortLabel</span>
+            }
+        </div>
+
+        @if (ShowCost)
+        {
+            <div class="trend-key">
+                <span class="trend-key-item"><span class="trend-swatch is-takings"></span>Takings</span>
+                <span class="trend-key-item"><span class="trend-swatch is-cost"></span>Food cost</span>
+
+                @if (MarginPercent is { } margin)
+                {
+                    <span class="trend-margin">@margin% gross margin</span>
+                }
+            </div>
+        }
+
+        <div class="trend-foot">
+            <span>@Bars[0].Label</span>
+            <span class="trend-peak">Best @Money.Format(Peak)</span>
+            <span>@Bars[^1].Label</span>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<SalesBar> Bars { get; set; } = [];
+
+    [Parameter] public TrendStyle Style { get; set; } = TrendStyle.Bar;
+
+    /// <summary>
+    /// Null decides for itself: the cost series appears once any point actually carries a cost.
+    /// Before stamping was switched on there is nothing to draw, and a flat zero line would read
+    /// as "the food was free" rather than "we were not recording it yet".
+    /// </summary>
+    [Parameter] public bool? ShowCostSeries { get; set; }
+
+    [Parameter] public string EmptyText { get; set; } = "No trading days yet.";
+
+    /// <summary>
+    /// viewBox height. preserveAspectRatio is none and the CSS sets a real pixel height, so this
+    /// is only the coordinate space — raising it does not make the chart taller on screen.
+    /// </summary>
+    [Parameter] public int Height { get; set; } = 200;
+
+    private const int Width = 600;
+    private const int PadX = 8;
+    private const int PadTop = 10;
+    private const int PadBottom = 6;
+
+    private double PlotBottom => Height - PadBottom;
+
+    private double PlotHeight => PlotBottom - PadTop;
+
+    private double Step => (Width - 2d * PadX) / Math.Max(Bars.Count, 1);
+
+    private double BarWidth => Math.Max(Step * 0.62, 2);
+
+    private int Peak => Bars.Count == 0 ? 0 : Bars.Max(b => Math.Max(b.NetPaisa, b.CostPaisa));
+
+    private bool ShowCost => ShowCostSeries ?? Bars.Any(b => b.CostTracked);
+
+    /// <summary>Across every point that has a cost, not averaged from the per-point margins.</summary>
+    private int? MarginPercent
+    {
+        get
+        {
+            var tracked = Bars.Where(b => b.CostTracked).ToList();
+
+            if (tracked.Count == 0) return null;
+
+            var takings = tracked.Sum(b => (long)b.NetPaisa);
+
+            if (takings <= 0) return null;
+
+            var cost = tracked.Sum(b => (long)b.CostPaisa);
+
+            return (int)Math.Round((takings - cost) * 100d / takings);
+        }
+    }
+
+    private sealed record Point(SalesBar Bar, double X, double Y, double CostY, bool IsLatest)
+    {
+        public string Tooltip =>
+            $"{Bar.Label} — {Bar.NetText} from {Bar.OrderCount} order{(Bar.OrderCount == 1 ? "" : "s")}";
+
+        public string CostTooltip => Bar.MarginPercent is { } margin
+            ? $"{Bar.Label} — {Bar.CostText} of food, {margin}% margin"
+            : $"{Bar.Label} — {Bar.CostText} of food";
+    }
+
+    private List<Point> Points
+    {
+        get
+        {
+            var points = new List<Point>(Bars.Count);
+
+            for (var i = 0; i < Bars.Count; i++)
+            {
+                var bar = Bars[i];
+
+                // A zero day is drawn flat on the floor. Anything that traded at all gets a
+                // visible minimum, so a slow Tuesday still reads as a day rather than a gap.
+                var share = Peak <= 0 ? 0 : bar.NetPaisa / (double)Peak;
+                var height = bar.NetPaisa == 0 ? 0 : Math.Max(share * PlotHeight, 4);
+
+                var costShare = Peak <= 0 ? 0 : bar.CostPaisa / (double)Peak;
+                var costHeight = bar.CostPaisa == 0 ? 0 : Math.Max(costShare * PlotHeight, 2);
+
+                points.Add(new Point(
+                    bar,
+                    PadX + (i + 0.5) * Step,
+                    PlotBottom - height,
+                    PlotBottom - costHeight,
+                    i == Bars.Count - 1));
+            }
+
+            return points;
+        }
+    }
+
+    private string LinePoints =>
+        string.Join(" ", Points.Select(p => $"{F(p.X)},{F(p.Y)}"));
+
+    private string CostLinePoints =>
+        string.Join(" ", Points.Where(p => p.Bar.CostTracked).Select(p => $"{F(p.X)},{F(p.CostY)}"));
+
+    /// <summary>The line, closed down to the baseline at both ends so it fills as a shape.</summary>
+    private string AreaPoints
+    {
+        get
+        {
+            var points = Points;
+
+            if (points.Count == 0) return "";
+
+            return $"{F(points[0].X)},{F(PlotBottom)} {LinePoints} {F(points[^1].X)},{F(PlotBottom)}";
+        }
+    }
+
+    /// <summary>Invariant culture: a comma decimal separator would break the SVG point list.</summary>
+    private static string F(double value) =>
+        value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+
+    private string AriaLabel =>
+        $"Takings for the last {Bars.Count} trading days, from {Bars[0].NetText} on {Bars[0].Label} " +
+        $"to {Bars[^1].NetText} on {Bars[^1].Label}.";
+}

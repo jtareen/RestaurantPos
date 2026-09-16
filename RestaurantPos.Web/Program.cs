@@ -8,12 +8,14 @@ using MudBlazor.Services;
 using RestaurantPos.Data;
 using RestaurantPos.Data.Identity;
 using RestaurantPos.Data.Seeding;
-using RestaurantPos.Web.Endpoints;
 using RestaurantPos.Web.Components;
 using RestaurantPos.Web.Components.Account;
+using RestaurantPos.Web.Endpoints;
 using RestaurantPos.Web.Services;
+using RestaurantPos.Web.Services.Backup;
 using RestaurantPos.Web.Services.BusinessDays;
 using RestaurantPos.Web.Services.Common;
+using RestaurantPos.Web.Services.Dashboard;
 using RestaurantPos.Web.Services.Deals;
 using RestaurantPos.Web.Services.Expenses;
 using RestaurantPos.Web.Services.Inventory;
@@ -27,7 +29,6 @@ using RestaurantPos.Web.Services.Purchasing;
 using RestaurantPos.Web.Services.Settings;
 using RestaurantPos.Web.Services.Tables;
 using RestaurantPos.Web.Services.Users;
-using RestaurantPos.Web.Services.Backup;
 
 
 var builder = WebApplication.CreateBuilder(args);
@@ -59,6 +60,9 @@ builder.Services.AddScoped<UserSearchService>();
 builder.Services.AddScoped<UserPreferenceService>();
 
 builder.Services.AddSingleton<OrderNotifier>();
+
+// Dashboard Service
+builder.Services.AddScoped<DashboardService>();
 
 // Settings Services
 builder.Services.AddScoped<SettingsQueryService>();

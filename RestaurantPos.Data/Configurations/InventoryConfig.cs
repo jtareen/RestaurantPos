@@ -223,11 +223,19 @@ public class StockMovementConfig : IEntityTypeConfiguration<StockMovement>
                 OR movement_type = 'adjustment'
                 """);
 
-            // Only the three types that know what the stock cost carry a cost.
+            // The three types that know what the stock cost must carry it. A sale may: it is
+            // stamped with the item's moving average at deduction time, which is what makes cost
+            // of sales — and therefore gross margin — answerable at all.
+            //
+            // Optional on a sale rather than required, because every sale taken before stamping
+            // existed has no cost recorded and a NOT NULL rule here would refuse to apply against
+            // them. The pairing still holds either way, so a half-stamped row cannot exist.
             t.HasCheckConstraint("ck_movement_cost_shape", """
                 (movement_type IN ('opening', 'purchase', 'purchase_return')
                     AND total_cost_paisa IS NOT NULL AND unit_cost_paisa IS NOT NULL)
-                OR (movement_type NOT IN ('opening', 'purchase', 'purchase_return')
+                OR (movement_type = 'sale'
+                    AND (total_cost_paisa IS NULL) = (unit_cost_paisa IS NULL))
+                OR (movement_type NOT IN ('opening', 'purchase', 'purchase_return', 'sale')
                     AND total_cost_paisa IS NULL AND unit_cost_paisa IS NULL)
                 """);
 

@@ -1,0 +1,154 @@
+/* Pie and legend side by side while there is room, stacked when there isn't. */
+.pie {
+    display: flex;
+    align-items: center;
+    gap: 1.5rem;
+    padding: 1.25rem 1rem;
+    flex-wrap: wrap;
+}
+
+.pie-none {
+    padding: 2.5rem 1rem;
+    text-align: center;
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+
+.pie-svg {
+    flex: none;
+    width: 200px;
+    height: 200px;
+}
+
+.pie-slice {
+    fill: none;
+    /* stroke-width is set per slice in markup, because it has to stay tied to the radius —
+       the two together are what close the ring into a disc. */
+    transition: opacity .12s;
+}
+
+.pie-svg:hover .pie-slice {
+    opacity: 0.55;
+}
+
+.pie-svg .pie-slice:hover {
+    opacity: 1;
+}
+
+/* ---- palette ----
+   Five hues that stay distinguishable printed in grey and to the red-green colour blind. The
+   brand orange leads, because the biggest share should read as the app's own colour rather than
+   as an alert. */
+
+.c0 {
+    stroke: #EA580C;
+}
+
+.c1 {
+    stroke: #2563EB;
+}
+
+.c2 {
+    stroke: #0D9488;
+}
+
+.c3 {
+    stroke: #7C3AED;
+}
+
+.c4 {
+    stroke: #DB2777;
+}
+
+/* "Everyone else" is context for the named slices, not a competitor to them. */
+.is-other {
+    stroke: #C4CBD3;
+}
+
+/* ---- legend ---- */
+
+.pie-legend {
+    flex: 1 1 200px;
+    min-width: 0;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.pie-item {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    padding: 0.3125rem 0;
+    font-size: 0.8375rem;
+}
+
+.pie-swatch {
+    flex: none;
+    width: 0.6875rem;
+    height: 0.6875rem;
+    border-radius: 3px;
+    align-self: center;
+}
+
+    /* The palette above colours strokes; a swatch is a filled square, so it needs its own rule. */
+    .pie-swatch.c0 {
+        background: #EA580C;
+    }
+
+    .pie-swatch.c1 {
+        background: #2563EB;
+    }
+
+    .pie-swatch.c2 {
+        background: #0D9488;
+    }
+
+    .pie-swatch.c3 {
+        background: #7C3AED;
+    }
+
+    .pie-swatch.c4 {
+        background: #DB2777;
+    }
+
+    .pie-swatch.is-other {
+        background: #C4CBD3;
+    }
+
+.pie-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The percentage is what the wedge is showing, so it sits next to the name; the raw figure
+   follows in grey for anyone who wants it. */
+.pie-share {
+    flex: none;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.pie-value {
+    flex: none;
+    min-width: 5.5rem;
+    text-align: right;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+}
+
+@media (max-width: 600px) {
+    .pie {
+        gap: 1rem;
+        justify-content: center;
+    }
+
+    .pie-svg {
+        width: 170px;
+        height: 170px;
+    }
+}

@@ -1,0 +1,79 @@
+﻿@* A share-of-total donut with its legend beside it.
+
+   A donut rather than a pie: the hole carries the total, which is the number people actually want
+   next to the shares, and a ring is easier to compare arc lengths on than wedges meeting at a
+   point.
+
+   Drawn with stroke-dasharray on one circle per slice rather than arc paths. The circle is sized
+   so its circumference is exactly 100, which turns every slice into its own percentage and takes
+   trigonometry out of the component entirely. *@
+
+@if (Slices.Count == 0)
+{
+    <div class="donut-none">@EmptyText</div>
+}
+else
+{
+    <div class="donut">
+        <svg class="donut-svg" viewBox="0 0 42 42" role="img" aria-label="@AriaLabel">
+            <circle class="donut-track" cx="21" cy="21" r="@R" />
+
+            @{
+                var offset = 25d; // Rotates the start to twelve o'clock.
+            }
+
+            @foreach (var (slice, index) in Slices.Select((s, i) => (s, i)))
+            {
+                var share = Total == 0 ? 0 : slice.Value * 100d / Total;
+
+                <circle class="donut-slice @(slice.IsOther ? "is-other" : $"c{index % 5}")"
+                        cx="21" cy="21" r="@R"
+                        stroke-dasharray="@($"{F(share)} {F(100 - share)}")"
+                        stroke-dashoffset="@F(offset)">
+                    <title>@slice.Label — @slice.ValueText (@($"{share:0}%"))</title>
+                </circle>
+
+                offset -= share;
+            }
+
+            <text class="donut-total" x="21" y="20.2">@CenterValue</text>
+            <text class="donut-caption" x="21" y="24.4">@CenterLabel</text>
+        </svg>
+
+        <ul class="donut-legend">
+            @foreach (var (slice, index) in Slices.Select((s, i) => (s, i)))
+            {
+                <li class="donut-item">
+                    <span class="donut-swatch @(slice.IsOther ? "is-other" : $"c{index % 5}")"></span>
+                    <span class="donut-label">@slice.Label</span>
+                    <span class="donut-value">@slice.ValueText</span>
+                </li>
+            }
+        </ul>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<Slice> Slices { get; set; } = [];
+
+    [Parameter] public string EmptyText { get; set; } = "Nothing to compare yet.";
+
+    /// <summary>Sits in the hole. Defaults to the total across every slice.</summary>
+    [Parameter] public string? CenterValue { get; set; }
+
+    [Parameter] public string CenterLabel { get; set; } = "total";
+
+    /// <summary>Circumference of exactly 100, so a slice's length is its percentage.</summary>
+    private const string R = "15.915";
+
+    private int Total => Slices.Sum(s => s.Value);
+
+    protected override void OnParametersSet() =>
+        CenterValue ??= Total.ToString();
+
+    private static string F(double value) =>
+        value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+
+    private string AriaLabel =>
+        string.Join(", ", Slices.Select(s => $"{s.Label} {s.ValueText}"));
+}
