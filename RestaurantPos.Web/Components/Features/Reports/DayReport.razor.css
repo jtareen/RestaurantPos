@@ -1,0 +1,123 @@
+/* Cards rather than one long table: sales, waiters, items and money out are four separate
+   questions, and running them together makes the reader do the separating. */
+.dr-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+    gap: 12px;
+    padding: 8px 16px 16px;
+    align-items: start;
+}
+
+.dr-card {
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+/* By-item is the long one and earns the full width when there is room for it. */
+.dr-wide {
+    grid-column: 1 / -1;
+}
+
+.dr-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--hairline);
+    background: #FAFBFC;
+}
+
+.dr-rows {
+    padding: 6px 0;
+}
+
+/* Items can run to a hundred lines; the rest never do. */
+.dr-items {
+    max-height: 26rem;
+    overflow-y: auto;
+}
+
+.dr-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 5px 14px;
+    font-size: 0.84rem;
+}
+
+    .dr-row .num {
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+    }
+
+    /* The line the eye should land on in each card. */
+    .dr-row.is-total {
+        margin-top: 4px;
+        padding-top: 8px;
+        border-top: 1px solid var(--hairline);
+        font-weight: 700;
+        font-size: 0.9rem;
+    }
+
+    .dr-row.is-sub {
+        color: var(--muted);
+        font-size: 0.78rem;
+    }
+
+    .dr-row.is-void {
+        color: #B54708;
+    }
+
+.dr-qty {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.dr-sub {
+    font-size: 0.72rem;
+    color: var(--muted);
+    font-weight: 500;
+}
+
+.dr-empty {
+    margin: 0;
+    padding: 12px 14px;
+    font-size: 0.8rem;
+    color: var(--muted);
+}
+
+/* The two caveats that make the figures readable. Quiet, but on the page rather than in
+   someone's head. */
+.dr-note {
+    margin: 0;
+    padding: 0 16px 20px;
+    font-size: 0.75rem;
+    line-height: 1.6;
+    color: var(--muted);
+}
+
+/* A required choice, so it is a labelled select rather than a filter pill — nothing here can be
+   cleared, and offering a clear button on it was the confusing part. */
+.dr-picker {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.dr-picker-label {
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.dr-picker-select {
+    min-width: 16rem;
+    padding: 7px 10px;
+    font-size: 0.84rem;
+}
