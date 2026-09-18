@@ -1,0 +1,214 @@
+﻿@page "/reports/valuation"
+@using Microsoft.JSInterop
+@using RestaurantPos.Data.Entities
+@using RestaurantPos.Web.Services.Inventory
+@using RestaurantPos.Web.Services.Reports
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject InventoryReportService Reports
+@inject InventoryQueryService Inventory
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject ILogger<StockValuation> Logger
+
+@* A position, not a period. There is no date range because "what was my stock worth last March"
+   would need a ledger replay this system does not keep — and a report that quietly answered a
+   different question than the one asked would be worse than not offering it. *@
+
+<TablePanel Title="Stock valuation" Subtitle="@SubtitleText">
+
+    <Actions>
+        <MudButton Variant="Variant.Text" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.ArrowBack"
+                   Href="/reports">All reports</MudButton>
+
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Download"
+                   Disabled="@(_loading || _rows.Count == 0)"
+                   OnClick="ExportAsync">Export CSV</MudButton>
+    </Actions>
+
+    <Toolbar>
+        <FilterSelect Label="Category" Options="_categoryOptions"
+                      Value="@_categoryId" ValueChanged="OnCategoryChangedAsync"
+                      Disabled="@_loading" />
+
+        <FilterSelect Label="Location" Options="_locationOptions"
+                      Value="@_locationId" ValueChanged="OnLocationChangedAsync"
+                      Disabled="@_loading" />
+    </Toolbar>
+
+    <ChildContent>
+        <div class="stats">
+            <StatCard Label="Stock value" Value="@Money.Format(_totalPaisa)"
+                      Note="@($"{_rows.Select(r => r.ItemId).Distinct().Count()} items with stock")" />
+
+            <StatCard Label="Locations" Value="@_rows.Select(r => r.StorageLocationId).Distinct().Count().ToString()"
+                      Note="holding something" />
+
+            @* Negatives are in the total, so the figure agrees with the ledger. Worth surfacing
+               separately, because they mean the shelf and the system disagree. *@
+            <StatCard Label="Short" Value="@_shortCount.ToString()"
+                      Note="@(_shortCount == 0 ? "Nothing below zero" : "rows showing less than zero")"
+                      Tone="StatCard.CardTone.Warning"
+                      Muted="@(_shortCount == 0)" />
+        </div>
+
+        <MudTable T="ValuationRow" Items="_rows" Loading="@_loading"
+                  Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm"
+                  GroupBy="_grouping" RowsPerPage="50">
+            <HeaderContent>
+                <MudTh><MudTableSortLabel T="ValuationRow" SortBy="@(r => r.Name)">Item</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel T="ValuationRow" SortBy="@(r => r.LocationName)">Where</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="ValuationRow" SortBy="@(r => r.QuantityBase)">Quantity</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right">Avg cost</MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="ValuationRow" SortBy="@(r => r.ValuePaisa)" InitialDirection="SortDirection.Descending">Value</MudTableSortLabel></MudTh>
+            </HeaderContent>
+
+            <GroupHeaderTemplate>
+                <MudTh Class="rp-group" colspan="4">@context.Key</MudTh>
+                <MudTh Class="rp-group text-right">
+                    @Money.Format(context.Items.Sum(r => r.ValuePaisa))
+                </MudTh>
+            </GroupHeaderTemplate>
+
+            <RowTemplate>
+                <MudTd DataLabel="Item">@context.Name</MudTd>
+                <MudTd DataLabel="Where">@context.LocationName</MudTd>
+
+                <MudTd DataLabel="Quantity" Class="text-right">
+                    @if (context.IsShort)
+                    {
+                        <span class="state state-short">short @context.QuantityText.TrimStart('-')</span>
+                    }
+                    else
+                    {
+                        <span class="num">@context.QuantityText</span>
+                    }
+                </MudTd>
+
+                <MudTd DataLabel="Avg cost" Class="text-right">
+                    <span class="num rp-muted">
+                        @Money.Format((int)Math.Round(context.AvgCostPerBasePaisa * context.UnitsPerPurchase, 0))/@context.PurchaseUnit
+                    </span>
+                </MudTd>
+
+                <MudTd DataLabel="Value" Class="text-right"><span class="num">@context.ValueText</span></MudTd>
+            </RowTemplate>
+
+            <NoRecordsContent>
+                <EmptyState Icon="@Icons.Material.Outlined.Inventory2"
+                            Title="Nothing on the shelves"
+                            Description="Record opening stock or a purchase and it will show here." />
+            </NoRecordsContent>
+
+            <LoadingContent><text>Valuing stock</text></LoadingContent>
+
+            <PagerContent>
+                <div class="panel-footer">
+                    <MudTablePager PageSizeOptions="new[] { 50, 100, 200 }"
+                                   InfoFormat="{first_item}-{last_item} of {all_items}" />
+                </div>
+            </PagerContent>
+        </MudTable>
+
+        <p class="rp-note">
+            Valued at each item's moving average — what the stock cost, not what it would cost to
+            replace. A room showing less than zero is counted as it stands, so this total always
+            agrees with the stock ledger.
+        </p>
+    </ChildContent>
+</TablePanel>
+
+@code {
+    private IReadOnlyList<ValuationRow> _rows = [];
+    private IReadOnlyList<FilterChoice> _categoryOptions = [];
+    private IReadOnlyList<FilterChoice> _locationOptions = [];
+
+    private string _categoryId = "", _locationId = "";
+    private bool _loading = true;
+
+    private int _totalPaisa => _rows.Sum(r => r.ValuePaisa);
+    private int _shortCount => _rows.Count(r => r.IsShort);
+
+    // Category, because that is how an owner counts a store room — all the meat, then all the dry
+    // goods — and the group header carries the subtotal he actually wants.
+    private readonly TableGroupDefinition<ValuationRow> _grouping = new()
+    {
+        Selector = r => r.CategoryName
+    };
+
+    private string SubtitleText =>
+        _loading ? "" : $"{Money.Format(_totalPaisa)} across {_rows.Count} rows";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _categoryOptions = (await Inventory.CategoriesAsync())
+                .Select(c => new FilterChoice(c.Id.ToString(), c.Name)).ToList();
+
+            _locationOptions = (await Inventory.LocationsAsync())
+                .Select(l => new FilterChoice(l.Id.ToString(), l.Name)).ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load valuation filters");
+        }
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            _rows = await Reports.ValuationAsync(
+                _categoryId.Length == 0 ? null : int.Parse(_categoryId),
+                _locationId.Length == 0 ? null : int.Parse(_locationId));
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to build the valuation");
+            Snackbar.Add("Couldn't value the stock. Try again.", Severity.Error);
+            _rows = [];
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task OnCategoryChangedAsync(string id) { _categoryId = id; await LoadAsync(); }
+    private async Task OnLocationChangedAsync(string id) { _locationId = id; await LoadAsync(); }
+
+    private async Task ExportAsync()
+    {
+        try
+        {
+            var csv = CsvFile.Build(
+                ["Category", "Item", "Location", "Quantity", "Unit", "Avg cost per unit", "Value"],
+                _rows.Select(r => new[]
+                {
+                    r.CategoryName,
+                    r.Name,
+                    r.LocationName,
+                    CsvFile.Number(Quantities.ToPurchaseUnits(r.QuantityBase, r.UnitsPerPurchase)),
+                    r.PurchaseUnit,
+                    CsvFile.Rupees((int)Math.Round(r.AvgCostPerBasePaisa * r.UnitsPerPurchase, 0)),
+                    CsvFile.Rupees(r.ValuePaisa)
+                }));
+
+            await CsvFile.DownloadAsync(JS, $"stock-valuation-{DateTime.Now:yyyy-MM-dd}.csv", csv);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to export the valuation");
+            Snackbar.Add("Couldn't export that. Try again.", Severity.Error);
+        }
+    }
+}

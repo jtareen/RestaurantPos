@@ -1,0 +1,75 @@
+﻿@page "/reports"
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+
+@* A hub rather than seven nav entries, which would bury the dashboard, and rather than one page
+   with a report switcher, which would mean a filter bar that changes shape under you.
+
+   Grouped by what the report is for: closing the day, running the kitchen, and the money side. *@
+
+<TablePanel Title="Reports" Subtitle="@($"{Cards.Length} reports")">
+    <ChildContent>
+        @foreach (var group in Cards.GroupBy(r => r.Group))
+        {
+            <section class="rh-group">
+                <header class="rh-head"><span class="eyebrow">@group.Key</span></header>
+
+                <div class="rh-cards">
+                    @foreach (var report in group)
+                    {
+                        <a class="rh-card" href="@report.Href">
+                            <MudIcon Icon="@report.Icon" Size="Size.Medium" Color="Color.Primary" />
+
+                            <span class="rh-text">
+                                <span class="rh-title">@report.Title</span>
+                                <span class="rh-desc">@report.Description</span>
+                            </span>
+
+                            @* Says how it leaves the screen, so nobody opens a report hoping for
+                               paper and finds a table, or the other way round. *@
+                            <span class="rh-out">@report.Output</span>
+                        </a>
+                    }
+                </div>
+            </section>
+        }
+    </ChildContent>
+</TablePanel>
+
+@code {
+    private sealed record ReportCard(
+        string Group, string Title, string Description, string Href, string Icon, string Output);
+
+    // Named Cards, not Reports: the component class is Reports, and a member cannot share
+    // its enclosing type's name.
+    private static readonly ReportCard[] Cards =
+    [
+        new("Every day", "Day report",
+            "One business day closed off — sales, waiters, items, and what went out.",
+            "/reports/daily", Icons.Material.Outlined.Today, "Print"),
+
+        new("Every day", "Shopping list",
+            "What has fallen below its level, with the supplier and the last price paid.",
+            "/reports/shopping-list", Icons.Material.Outlined.ShoppingCart, "Print"),
+
+        new("Stock", "Stock valuation",
+            "What is on the shelves right now and what it is worth, by category and room.",
+            "/reports/valuation", Icons.Material.Outlined.Inventory2, "CSV"),
+
+        new("Stock", "Consumption",
+            "What the kitchen actually used over a period, and what it cost.",
+            "/reports/consumption", Icons.Material.Outlined.Restaurant, "CSV"),
+
+        new("Stock", "Wastage",
+            "What was thrown away, by item and reason. The one that changes behaviour.",
+            "/reports/wastage", Icons.Material.Outlined.DeleteSweep, "CSV"),
+
+        new("Money", "Purchase summary",
+            "What was bought over a period, by supplier or by item.",
+            "/reports/purchases", Icons.Material.Outlined.LocalShipping, "CSV"),
+
+        new("Money", "Payables ageing",
+            "Who is owed, and how far past due each bill has gone.",
+            "/reports/payables", Icons.Material.Outlined.AccountBalanceWallet, "CSV")
+    ];
+}

@@ -1,0 +1,191 @@
+﻿@page "/reports/payables"
+@using Microsoft.JSInterop
+@using RestaurantPos.Web.Services.Purchasing
+@using RestaurantPos.Web.Services.Reports
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject PurchasingQueryService Purchasing
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+@inject ILogger<PayablesAgeing> Logger
+
+@* Who is owed, and how late.
+
+   A position rather than a period — there is no date filter, because "who did I owe in March"
+   is a different question that needs a ledger replay. Bucketed by bill, then summed per
+   supplier: "Ali Traders is 20 days late" means nothing when three of his five bills are
+   current. *@
+
+<TablePanel Title="Payables ageing" Subtitle="@SubtitleText">
+
+    <Actions>
+        <MudButton Variant="Variant.Text" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.ArrowBack"
+                   Href="/reports">All reports</MudButton>
+
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Download"
+                   Disabled="@(_loading || _rows.Count == 0)"
+                   OnClick="ExportAsync">Export CSV</MudButton>
+    </Actions>
+
+    <ChildContent>
+        <div class="stats">
+            <StatCard Label="You owe" Value="@Money.Format(_total)"
+                      Note="@($"across {_rows.Count} supplier{(_rows.Count == 1 ? "" : "s")}")" />
+
+            <StatCard Label="Current" Value="@Money.Format(_current)"
+                      Note="not due yet"
+                      Muted="@(_current == 0)" />
+
+            <StatCard Label="Overdue" Value="@Money.Format(_overdue)"
+                      Note="@(_overdue == 0 ? "Nothing past its date" : "past the agreed date")"
+                      Tone="StatCard.CardTone.Warning"
+                      Muted="@(_overdue == 0)" />
+
+            @* The bucket that costs a relationship rather than a rupee. *@
+            <StatCard Label="Over 30 days" Value="@Money.Format(_over30)"
+                      Note="@(_over30 == 0 ? "None" : "worth a phone call")"
+                      Tone="StatCard.CardTone.Warning"
+                      Muted="@(_over30 == 0)" />
+        </div>
+
+        <MudTable T="AgingRow" Items="_rows" Loading="@_loading"
+                  Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm"
+                  OnRowClick="OpenSupplier">
+            <HeaderContent>
+                <MudTh><MudTableSortLabel T="AgingRow" SortBy="@(r => r.SupplierName)">Supplier</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="AgingRow" SortBy="@(r => r.CurrentPaisa)">Current</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="AgingRow" SortBy="@(r => r.Days1To15Paisa)">1–15 days</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="AgingRow" SortBy="@(r => r.Days16To30Paisa)">16–30 days</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="AgingRow" SortBy="@(r => r.Over30Paisa)">Over 30</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="AgingRow" SortBy="@(r => r.TotalPaisa)" InitialDirection="SortDirection.Descending">Total</MudTableSortLabel></MudTh>
+            </HeaderContent>
+
+            <RowTemplate>
+                <MudTd DataLabel="Supplier">@context.SupplierName</MudTd>
+                <MudTd DataLabel="Current" Class="text-right">@Cell(context.CurrentPaisa, false)</MudTd>
+                <MudTd DataLabel="1–15 days" Class="text-right">@Cell(context.Days1To15Paisa, true)</MudTd>
+                <MudTd DataLabel="16–30 days" Class="text-right">@Cell(context.Days16To30Paisa, true)</MudTd>
+                <MudTd DataLabel="Over 30" Class="text-right">@Cell(context.Over30Paisa, true)</MudTd>
+                <MudTd DataLabel="Total" Class="text-right">
+                    <span class="num rp-strong">@Money.Format(context.TotalPaisa)</span>
+                </MudTd>
+            </RowTemplate>
+
+            <FooterContent>
+                <MudTd Class="rp-foot">Total</MudTd>
+                <MudTd Class="rp-foot text-right"><span class="num">@Money.Format(_current)</span></MudTd>
+                <MudTd Class="rp-foot text-right"><span class="num">@Money.Format(_rows.Sum(r => r.Days1To15Paisa))</span></MudTd>
+                <MudTd Class="rp-foot text-right"><span class="num">@Money.Format(_rows.Sum(r => r.Days16To30Paisa))</span></MudTd>
+                <MudTd Class="rp-foot text-right"><span class="num">@Money.Format(_over30)</span></MudTd>
+                <MudTd Class="rp-foot text-right"><span class="num">@Money.Format(_total)</span></MudTd>
+            </FooterContent>
+
+            <NoRecordsContent>
+                <EmptyState Icon="@Icons.Material.Outlined.CheckCircle"
+                            Title="Nothing outstanding"
+                            Description="Every bill is settled." />
+            </NoRecordsContent>
+
+            <LoadingContent><text>Ageing payables</text></LoadingContent>
+        </MudTable>
+
+        <p class="rp-note">
+            Each bill is aged on its own due date, then summed per supplier. A bill with no due
+            date counts as current — you never agreed one, so nothing is late yet.
+            <br />
+            This totals open bills only. A supplier's balance can differ from it: a refund
+            received raises what you owe without belonging to any bill, and money paid on account
+            lowers it the same way.
+        </p>
+    </ChildContent>
+</TablePanel>
+
+@code {
+    private IReadOnlyList<AgingRow> _rows = [];
+    private bool _loading = true;
+
+    private int _total => _rows.Sum(r => r.TotalPaisa);
+    private int _current => _rows.Sum(r => r.CurrentPaisa);
+    private int _overdue => _rows.Sum(r => r.OverduePaisa);
+    private int _over30 => _rows.Sum(r => r.Over30Paisa);
+
+    private string SubtitleText =>
+        _loading ? "" :
+        _rows.Count == 0 ? "Nothing outstanding" :
+        $"{Money.Format(_total)} owed";
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            _rows = await Purchasing.PayablesAgingAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to age payables");
+            Snackbar.Add("Couldn't load payables. Try again.", Severity.Error);
+            _rows = [];
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>A dash for an empty bucket, and amber once the money is late.</summary>
+    private static RenderFragment Cell(int paisa, bool late) => builder =>
+    {
+        if (paisa == 0)
+        {
+            builder.OpenElement(0, "span");
+            builder.AddAttribute(1, "class", "rp-muted");
+            builder.AddContent(2, "—");
+            builder.CloseElement();
+            return;
+        }
+
+        builder.OpenElement(0, "span");
+        builder.AddAttribute(1, "class", late ? "num rp-late" : "num");
+        builder.AddContent(2, Money.Format(paisa));
+        builder.CloseElement();
+    };
+
+    private void OpenSupplier(TableRowClickEventArgs<AgingRow> args)
+    {
+        if (args.Item is not null) Nav.NavigateTo($"/inventory/suppliers/{args.Item.SupplierId}");
+    }
+
+    private async Task ExportAsync()
+    {
+        try
+        {
+            var csv = CsvFile.Build(
+                ["Supplier", "Current", "1-15 days", "16-30 days", "Over 30", "Total"],
+                _rows.Select(r => new[]
+                {
+                    r.SupplierName,
+                    CsvFile.Rupees(r.CurrentPaisa),
+                    CsvFile.Rupees(r.Days1To15Paisa),
+                    CsvFile.Rupees(r.Days16To30Paisa),
+                    CsvFile.Rupees(r.Over30Paisa),
+                    CsvFile.Rupees(r.TotalPaisa)
+                }));
+
+            await CsvFile.DownloadAsync(JS, $"payables-{DateTime.Now:yyyy-MM-dd}.csv", csv);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to export payables");
+            Snackbar.Add("Couldn't export that. Try again.", Severity.Error);
+        }
+    }
+}

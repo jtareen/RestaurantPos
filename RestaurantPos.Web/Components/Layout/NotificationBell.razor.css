@@ -1,0 +1,72 @@
+.nb {
+    position: relative;
+    display: inline-flex;
+}
+
+/* Under the popover, over the page. Closing on an outside click is the one behaviour a dropdown
+   is expected to have, and a bare popover does not bring it. */
+::deep .nb-overlay {
+    z-index: 1200;
+    background: transparent;
+}
+
+::deep .nb-popover {
+    z-index: 1300;
+    max-width: 23rem;
+}
+
+.nb-panel {
+    min-width: 20rem;
+    max-height: 26rem;
+    overflow-y: auto;
+    padding-bottom: 4px;
+}
+
+.nb-title {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 6px 8px 14px;
+    border-bottom: 1px solid var(--hairline);
+    background: var(--surface);
+    font-size: 0.82rem;
+    font-weight: 700;
+}
+
+.nb-group + .nb-group {
+    border-top: 1px solid var(--hairline);
+    margin-top: 4px;
+    padding-top: 4px;
+}
+
+.nb-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px 4px;
+}
+
+    .nb-head a {
+        font-size: 0.7rem;
+        font-weight: 600;
+        color: var(--brand-600);
+        text-decoration: none;
+    }
+
+        .nb-head a:hover {
+            text-decoration: underline;
+        }
+
+.nb-clear {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 18px 14px;
+    font-size: 0.82rem;
+    color: var(--muted);
+}

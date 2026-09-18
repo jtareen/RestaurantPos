@@ -1,0 +1,183 @@
+﻿@page "/reports/consumption"
+@using Microsoft.JSInterop
+@using RestaurantPos.Web.Services.Inventory
+@using RestaurantPos.Web.Services.Reports
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject InventoryReportService Reports
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject ILogger<ConsumptionReport> Logger
+
+@* What the kitchen actually ate, from sale deductions — so it reflects what was cooked rather
+   than what the recipes say should have been. Cost comes from what was stamped on each movement,
+   which makes it what the stock cost rather than what it would cost to replace. *@
+
+<TablePanel Title="Consumption" Subtitle="@SubtitleText">
+
+    <Actions>
+        <MudButton Variant="Variant.Text" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.ArrowBack"
+                   Href="/reports">All reports</MudButton>
+
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Download"
+                   Disabled="@(_loading || _rows.Count == 0)"
+                   OnClick="ExportAsync">Export CSV</MudButton>
+    </Actions>
+
+    <Toolbar>
+        <DateRangeFilter Value="@_dates" ValueChanged="OnDatesChangedAsync" Disabled="@_loading" />
+    </Toolbar>
+
+    <ChildContent>
+        <div class="stats">
+            <StatCard Label="Food used" Value="@Money.Format(_totalPaisa)"
+                      Note="@($"{_rows.Count} ingredients")" />
+
+            <StatCard Label="Biggest cost" Value="@(_rows.Count == 0 ? "—" : _rows[0].Name)"
+                      Note="@(_rows.Count == 0 ? "Nothing used" : $"{Money.Format(_rows[0].CostPaisa)} · {Share(_rows[0].CostPaisa)}% of the total")"
+                      Muted="@(_rows.Count == 0)" />
+
+            @* Sales taken before cost stamping was switched on carry none. Said plainly, because
+               a total that silently excludes half the kitchen is worse than one that admits it. *@
+            <StatCard Label="Without a cost" Value="@_uncosted.ToString()"
+                      Note="@(_uncosted == 0 ? "Every line is costed" : "lines with quantity but no cost")"
+                      Muted="@(_uncosted == 0)" />
+        </div>
+
+        <MudTable T="ConsumptionRow" Items="_rows" Loading="@_loading"
+                  Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm"
+                  GroupBy="_grouping" RowsPerPage="50">
+            <HeaderContent>
+                <MudTh><MudTableSortLabel T="ConsumptionRow" SortBy="@(r => r.Name)">Ingredient</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="ConsumptionRow" SortBy="@(r => r.QuantityBase)">Used</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="ConsumptionRow" SortBy="@(r => r.CostPaisa)" InitialDirection="SortDirection.Descending">Cost</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right">Share</MudTh>
+            </HeaderContent>
+
+            <GroupHeaderTemplate>
+                <MudTh Class="rp-group" colspan="2">@context.Key</MudTh>
+                <MudTh Class="rp-group text-right">@Money.Format(context.Items.Sum(r => r.CostPaisa))</MudTh>
+                <MudTh Class="rp-group"></MudTh>
+            </GroupHeaderTemplate>
+
+            <RowTemplate>
+                <MudTd DataLabel="Ingredient">@context.Name</MudTd>
+                <MudTd DataLabel="Used" Class="text-right"><span class="num">@context.QuantityText</span></MudTd>
+
+                <MudTd DataLabel="Cost" Class="text-right">
+                    @if (context.CostPaisa > 0)
+                    {
+                        <span class="num">@context.CostText</span>
+                    }
+                    else
+                    {
+                        <span class="rp-muted">not costed</span>
+                    }
+                </MudTd>
+
+                <MudTd DataLabel="Share" Class="text-right">
+                    <span class="num rp-muted">@(context.CostPaisa > 0 ? $"{Share(context.CostPaisa)}%" : "—")</span>
+                </MudTd>
+            </RowTemplate>
+
+            <NoRecordsContent>
+                <EmptyState Icon="@Icons.Material.Outlined.Restaurant"
+                            Title="Nothing used"
+                            Description="Stock comes out when a kitchen ticket prints for a dish with a recipe." />
+            </NoRecordsContent>
+
+            <LoadingContent><text>Loading consumption</text></LoadingContent>
+
+            <PagerContent>
+                <div class="panel-footer">
+                    <MudTablePager PageSizeOptions="new[] { 50, 100 }"
+                                   InfoFormat="{first_item}-{last_item} of {all_items}" />
+                </div>
+            </PagerContent>
+        </MudTable>
+
+        <p class="rp-note">
+            Counted from stock that actually left the kitchen, so a dish with no recipe uses
+            nothing here however often it sold. Costs are what the stock cost when it was bought,
+            taken from the movement itself.
+        </p>
+    </ChildContent>
+</TablePanel>
+
+@code {
+    private IReadOnlyList<ConsumptionRow> _rows = [];
+    private DatePeriod _dates;
+    private bool _loading = true;
+
+    private int _totalPaisa => _rows.Sum(r => r.CostPaisa);
+    private int _uncosted => _rows.Count(r => r.CostPaisa <= 0);
+
+    private readonly TableGroupDefinition<ConsumptionRow> _grouping = new()
+    {
+        Selector = r => r.CategoryName
+    };
+
+    private string SubtitleText =>
+        _loading ? "" :
+        _rows.Count == 0 ? "Nothing in this period" :
+        $"{Money.Format(_totalPaisa)} of ingredients";
+
+    private int Share(int paisa) =>
+        _totalPaisa <= 0 ? 0 : (int)Math.Round(paisa * 100m / _totalPaisa);
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            _rows = await Reports.ConsumptionAsync(_dates.From, _dates.To);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to build the consumption report");
+            Snackbar.Add("Couldn't load consumption. Try again.", Severity.Error);
+            _rows = [];
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task OnDatesChangedAsync(DatePeriod range)
+    {
+        _dates = range;
+        await LoadAsync();
+    }
+
+    private async Task ExportAsync()
+    {
+        try
+        {
+            var csv = CsvFile.Build(
+                ["Category", "Ingredient", "Used", "Unit", "Cost"],
+                _rows.Select(r => new[]
+                {
+                    r.CategoryName,
+                    r.Name,
+                    CsvFile.Number(Quantities.ToPurchaseUnits(r.QuantityBase, r.UnitsPerPurchase)),
+                    r.PurchaseUnit,
+                    CsvFile.Rupees(r.CostPaisa)
+                }));
+
+            await CsvFile.DownloadAsync(JS, $"consumption-{DateTime.Now:yyyy-MM-dd}.csv", csv);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to export consumption");
+            Snackbar.Add("Couldn't export that. Try again.", Severity.Error);
+        }
+    }
+}

@@ -58,9 +58,23 @@ public sealed record StockGridRow(
 
     public bool IsOutOfStock => TotalBase <= 0;
 
-    /// <summary>Any room low, any room short, or low overall. What the alert filter matches.</summary>
+    /// <summary>
+    /// Any room low, any room short, low overall, or holding a batch near its date. What the
+    /// grid's alert filter matches — everything worth looking at on one screen.
+    /// </summary>
     public bool NeedsAttention =>
-        IsLowOverall || Locations.Any(l => l.IsLow || l.IsShort) || HasExpiringBatch;
+        NeedsBuying || HasExpiringBatch;
+
+    /// <summary>
+    /// Low enough to reorder.
+    ///
+    /// Deliberately excludes expiry, unlike <see cref="NeedsAttention"/>. A batch going off is
+    /// not a reason to buy more — it is a reason to use or write off what is already here, and
+    /// that has its own list. Folding the two together put full items on the shopping list with
+    /// their quantity beside them, which read as a bug because it was one.
+    /// </summary>
+    public bool NeedsBuying =>
+        IsOutOfStock || IsLowOverall || Locations.Any(l => l.IsLow || l.IsShort);
 
     /// <summary>
     /// Negatives are included as they are. A kitchen showing minus eight hundred grams really

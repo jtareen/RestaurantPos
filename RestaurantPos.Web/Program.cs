@@ -21,11 +21,13 @@ using RestaurantPos.Web.Services.Expenses;
 using RestaurantPos.Web.Services.Inventory;
 using RestaurantPos.Web.Services.Media;
 using RestaurantPos.Web.Services.Menu;
+using RestaurantPos.Web.Services.Notifications;
 using RestaurantPos.Web.Services.Orders;
 using RestaurantPos.Web.Services.Printing;
 using RestaurantPos.Web.Services.Printing.Discovery;
 using RestaurantPos.Web.Services.Printing.Transports;
 using RestaurantPos.Web.Services.Purchasing;
+using RestaurantPos.Web.Services.Reports;
 using RestaurantPos.Web.Services.Settings;
 using RestaurantPos.Web.Services.Tables;
 using RestaurantPos.Web.Services.Users;
@@ -63,6 +65,18 @@ builder.Services.AddSingleton<OrderNotifier>();
 
 // Dashboard Service
 builder.Services.AddScoped<DashboardService>();
+
+
+
+
+builder.Services.AddSingleton<InventoryNotifier>();
+builder.Services.AddScoped<NotificationService>();
+
+
+// Reports
+builder.Services.AddScoped<DailyReportService>();
+builder.Services.AddScoped<ReportPrintService>();
+builder.Services.AddScoped<InventoryReportService>();
 
 // Settings Services
 builder.Services.AddScoped<SettingsQueryService>();

@@ -1,0 +1,179 @@
+﻿@implements IDisposable
+@using Microsoft.AspNetCore.Components.Routing
+@using RestaurantPos.Web.Services.Dashboard
+@using RestaurantPos.Web.Services.Inventory
+@using RestaurantPos.Web.Services.Notifications
+@using RestaurantPos.Web.Services.Orders
+@inject NotificationService Notifications
+@inject OrderNotifier Orders
+@inject InventoryNotifier Stock
+@inject NavigationManager Nav
+@inject ILogger<NotificationBell> Logger
+
+@* Owner only, and the component authorizes itself — same as BusinessDayButton, so the layout
+   does not have to know who is looking. A waiter cannot act on another table's order or on a low
+   ingredient, and a bell that lights up for things you cannot do anything about is a bell you
+   learn to ignore.
+
+   An explicit MudPopover rather than MudMenu: MudMenu's ActivatorContent does not reliably take
+   the click through a MudBadge, and the versions disagree about how it should. A popover and a
+   bool are the same thing with none of the argument. *@
+
+<AuthorizeView Roles="Owner" Context="auth">
+    <div class="nb">
+        <MudBadge Content="@_feed.Count" Overlap="true" Bordered="true"
+                  Visible="@(!_feed.IsEmpty)" Color="@BadgeColour">
+            <MudIconButton Icon="@Icons.Material.Outlined.Notifications"
+                           Title="@Title"
+                           OnClick="Toggle" />
+        </MudBadge>
+
+        @* Sits below the popover so an outside click closes it, which is the one behaviour a
+           dropdown is expected to have and the one a bare popover does not bring. *@
+        <MudOverlay Visible="@_open" OnClick="Close" Class="nb-overlay" LockScroll="false" />
+
+        <MudPopover Open="@_open" Fixed="true"
+                    AnchorOrigin="Origin.BottomRight"
+                    TransformOrigin="Origin.TopRight"
+                    Class="nb-popover" Paper="true">
+            <div class="nb-panel">
+                <header class="nb-title">
+                    <span>Needs attention</span>
+                    <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small"
+                                   Title="Close" OnClick="Close" />
+                </header>
+
+                @if (_feed.IsEmpty)
+                {
+                    <div class="nb-clear">
+                        <MudIcon Icon="@Icons.Material.Outlined.CheckCircle" Size="Size.Small" />
+                        <span>Nothing needs attention.</span>
+                    </div>
+                }
+                else
+                {
+                    @* Orders first: the only group where minutes matter. Every row is a link
+                       straight to the page where the thing can be dealt with. *@
+                    @if (_feed.Orders.Count > 0)
+                    {
+                        <div class="nb-group">
+                            <header class="nb-head">
+                                <span class="eyebrow">Waiting to be made</span>
+                                <a href="/orders">See all</a>
+                            </header>
+
+                            @foreach (var item in _feed.Orders)
+                            {
+                                <AlertRow Item="item" />
+                            }
+                        </div>
+                    }
+
+                    @if (_feed.Buying.Count > 0)
+                    {
+                        <div class="nb-group">
+                            <header class="nb-head">
+                                <span class="eyebrow">Needs buying</span>
+                                <a href="/reports/shopping-list">See all</a>
+                            </header>
+
+                            @foreach (var item in _feed.Buying)
+                            {
+                                <AlertRow Item="item" />
+                            }
+                        </div>
+                    }
+
+                    @if (_feed.Expiring.Count > 0)
+                    {
+                        <div class="nb-group">
+                            <header class="nb-head">
+                                <span class="eyebrow">Expiring</span>
+                                <a href="/inventory/stock">See all</a>
+                            </header>
+
+                            @foreach (var item in _feed.Expiring)
+                            {
+                                <AlertRow Item="item" />
+                            }
+                        </div>
+                    }
+                }
+            </div>
+        </MudPopover>
+    </div>
+</AuthorizeView>
+
+@code {
+    private NotificationFeed _feed = NotificationFeed.Empty;
+    private bool _open;
+
+    private Color BadgeColour => _feed.Level switch
+    {
+        AttentionLevel.Critical => Color.Error,
+        AttentionLevel.Warning => Color.Warning,
+        _ => Color.Info
+    };
+
+    private string Title => _feed.IsEmpty
+        ? "Nothing needs attention"
+        : $"{_feed.Count} thing{(_feed.Count == 1 ? "" : "s")} need attention";
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Both wires, because two of the three groups move for different reasons: an order
+        // arriving is an order event, an ingredient running out is a stock one.
+        Orders.BoardChanged += OnChanged;
+        Stock.StockChanged += OnChanged;
+
+        // A row is a link, so following one navigates. Closing on that keeps the popover from
+        // hanging over the page it just sent you to.
+        Nav.LocationChanged += OnNavigated;
+
+        await ReloadAsync();
+    }
+
+    /// <summary>Reloads on open, so a bell left sitting all evening is never stale.</summary>
+    private async Task Toggle()
+    {
+        _open = !_open;
+
+        if (_open) await ReloadAsync();
+    }
+
+    private void Close() => _open = false;
+
+    private void OnNavigated(object? sender, LocationChangedEventArgs e)
+    {
+        if (!_open) return;
+
+        _open = false;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void OnChanged() => _ = InvokeAsync(ReloadAsync);
+
+    private async Task ReloadAsync()
+    {
+        try
+        {
+            _feed = await Notifications.BuildAsync();
+        }
+        catch (Exception ex)
+        {
+            // A bell that throws would take the whole app bar with it. An empty feed is a worse
+            // answer than the truth and a much better one than a blank page.
+            Logger.LogError(ex, "Failed to build the notification feed");
+            _feed = NotificationFeed.Empty;
+        }
+
+        StateHasChanged();
+    }
+
+    public void Dispose()
+    {
+        Orders.BoardChanged -= OnChanged;
+        Stock.StockChanged -= OnChanged;
+        Nav.LocationChanged -= OnNavigated;
+    }
+}

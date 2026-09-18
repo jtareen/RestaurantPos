@@ -1,0 +1,349 @@
+﻿@page "/reports/daily"
+
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject DailyReportService Reports
+@inject ReportPrintService Printing
+@inject ISnackbar Snackbar
+@inject ILogger<DayReport> Logger
+
+@* One business day, closed off. Read at the counter before locking up, which is why the print
+   button sits in the header rather than at the bottom of a long page.
+
+   Named DayReport rather than DailyReport on purpose: the model record is DailyReport, and a
+   component sharing its name would shadow it inside its own markup. *@
+
+<TablePanel Title="Day report" Subtitle="@SubtitleText">
+
+    <Actions>
+        <MudButton Variant="Variant.Text" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.ArrowBack"
+                   Href="/reports">All reports</MudButton>
+
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Print"
+                   Disabled="@(_report is null || _printing)"
+                   OnClick="PrintAsync">
+            @(_printing ? "Printing…" : "Print")
+        </MudButton>
+    </Actions>
+
+    <Toolbar>
+        @* Not a FilterSelect: that renders a clear button, and clearing the day leaves nothing
+           to report on. A required choice gets a plain select. *@
+        <label class="dr-picker">
+            <span class="dr-picker-label">Day</span>
+
+            <select class="input dr-picker-select" disabled="@_loading"
+                    value="@_dayId" @onchange="OnDaySelectedAsync">
+                @foreach (var day in _days)
+                {
+                    <option value="@day.Id" selected="@(day.Id.ToString() == _dayId)">@day.Label</option>
+                }
+            </select>
+        </label>
+    </Toolbar>
+
+    <ChildContent>
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mx-4 my-3" />
+        }
+        else if (_report is null)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.EventBusy"
+                        Title="No business day yet"
+                        Description="A day is opened at installation and rolls over from the app bar." />
+        }
+        else
+        {
+            @if (_report.IsOpen)
+            {
+                @* A running total, not a close-off. Worth saying so before he files the paper. *@
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mx-4 mb-2">
+                    This day is still open — every figure here is a running total and will keep
+                    moving until it rolls over.
+                </MudAlert>
+            }
+
+            <div class="stats">
+                <StatCard Label="Net sales" Value="@_report.NetText"
+                          Note="@($"{_report.OrderCount} order{(_report.OrderCount == 1 ? "" : "s")} · {_report.ItemsSoldCount} items")" />
+
+                <StatCard Label="Food cost"
+                          Value="@(_report.HasFoodCost ? _report.FoodCostText : "—")"
+                          Note="@FoodCostNote"
+                          Muted="@(!_report.HasFoodCost)" />
+
+                <StatCard Label="Cash out" Value="@_report.CashOutText"
+                          Note="expenses paid and supplier payments"
+                          Muted="@(_report.CashOutPaisa == 0)" />
+
+                @* Not a reconciliation — see the note under it. Named "expected" for that reason. *@
+                <StatCard Label="Expected in drawer" Value="@_report.DrawerText"
+                          Note="sales less cash out" />
+            </div>
+
+            <div class="dr-grid">
+
+                <section class="dr-card">
+                    <header class="dr-head"><span class="eyebrow">Sales</span></header>
+
+                    <div class="dr-rows">
+                        <div class="dr-row"><span>Subtotal</span><span class="num">@Money.Format(_report.SubtotalPaisa)</span></div>
+
+                        @if (_report.DiscountPaisa > 0)
+                        {
+                            <div class="dr-row"><span>Discount</span><span class="num">− @Money.Format(_report.DiscountPaisa)</span></div>
+                        }
+                        @if (_report.ServiceChargePaisa > 0)
+                        {
+                            <div class="dr-row"><span>Service charge</span><span class="num">@Money.Format(_report.ServiceChargePaisa)</span></div>
+                        }
+                        @if (_report.TaxPaisa > 0)
+                        {
+                            <div class="dr-row"><span>Tax</span><span class="num">@Money.Format(_report.TaxPaisa)</span></div>
+                        }
+                        @if (_report.RoundingPaisa > 0)
+                        {
+                            <div class="dr-row"><span>Rounding</span><span class="num">@Money.Format(_report.RoundingPaisa)</span></div>
+                        }
+
+                        <div class="dr-row is-total"><span>Net sales</span><span class="num">@_report.NetText</span></div>
+
+                        <div class="dr-row is-sub"><span>Average order</span><span class="num">@Money.Format(_report.AverageOrderPaisa)</span></div>
+                        <div class="dr-row is-sub"><span>Dine-in (@_report.DineInCount)</span><span class="num">@Money.Format(_report.DineInPaisa)</span></div>
+                        <div class="dr-row is-sub"><span>Take-away (@_report.TakeAwayCount)</span><span class="num">@Money.Format(_report.TakeAwayPaisa)</span></div>
+
+                        @* Absent from every figure above. Shown so the absence is deliberate. *@
+                        @if (_report.CancelledCount > 0)
+                        {
+                            <div class="dr-row is-sub"><span>Cancelled orders</span><span class="num">@_report.CancelledCount</span></div>
+                        }
+                        @if (_report.VoidedCount > 0)
+                        {
+                            <div class="dr-row is-sub is-void">
+                                <span>Voided (@_report.VoidedCount)</span>
+                                <span class="num">− @Money.Format(_report.VoidedPaisa)</span>
+                            </div>
+                        }
+                    </div>
+                </section>
+
+                <section class="dr-card">
+                    <header class="dr-head"><span class="eyebrow">By waiter</span></header>
+
+                    @if (_report.Waiters.Count == 0)
+                    {
+                        <p class="dr-empty">Nothing sold today.</p>
+                    }
+                    else
+                    {
+                        <div class="dr-rows">
+                            @foreach (var waiter in _report.Waiters)
+                            {
+                                <div class="dr-row">
+                                    <span>@waiter.Name <span class="dr-sub">@waiter.OrderCount orders</span></span>
+                                    <span class="num">@waiter.AmountText</span>
+                                </div>
+                            }
+                        </div>
+                    }
+                </section>
+
+                <section class="dr-card dr-wide">
+                    <header class="dr-head">
+                        <span class="eyebrow">By item</span>
+                        <span class="dr-sub">@_report.Items.Count lines</span>
+                    </header>
+
+                    @if (_report.Items.Count == 0)
+                    {
+                        <p class="dr-empty">Nothing sold today.</p>
+                    }
+                    else
+                    {
+                        @* All of them on screen. The paper stops at fifteen and rolls the tail
+                           into one line; here there is no reason to hide any. *@
+                        <div class="dr-rows dr-items">
+                            @foreach (var item in _report.Items)
+                            {
+                                <div class="dr-row">
+                                    <span><span class="dr-qty">@item.Quantity ×</span> @item.Name</span>
+                                    <span class="num">@item.AmountText</span>
+                                </div>
+                            }
+                        </div>
+                    }
+                </section>
+
+                @if (_report.HasMoneyOut)
+                {
+                    <section class="dr-card">
+                        <header class="dr-head"><span class="eyebrow">Money out</span></header>
+
+                        <div class="dr-rows">
+                            @foreach (var expense in _report.Expenses)
+                            {
+                                <div class="dr-row">
+                                    <span>@expense.Category</span>
+                                    <span class="num">@Money.Format(expense.PaidPaisa)</span>
+                                </div>
+
+                                @if (expense.UnpaidPaisa > 0)
+                                {
+                                    @* Entered, not paid. Excluded from cash out on purpose. *@
+                                    <div class="dr-row is-sub">
+                                        <span>unpaid</span>
+                                        <span class="num">@Money.Format(expense.UnpaidPaisa)</span>
+                                    </div>
+                                }
+                            }
+
+                            @foreach (var payment in _report.SupplierPayments)
+                            {
+                                <div class="dr-row">
+                                    <span>Paid @payment.Supplier</span>
+                                    <span class="num">@payment.AmountText</span>
+                                </div>
+                            }
+
+                            <div class="dr-row is-total"><span>Cash out</span><span class="num">@_report.CashOutText</span></div>
+                        </div>
+                    </section>
+                }
+
+                @if (_report.Purchases.Count > 0)
+                {
+                    <section class="dr-card">
+                        <header class="dr-head">
+                            <span class="eyebrow">Stock bought</span>
+                            <span class="dr-sub">not cash</span>
+                        </header>
+
+                        @* Deliberately its own card, away from cash out. A credit purchase is
+                           money owed, not money that left the drawer, and adding the two is the
+                           easiest way to make a day's figures wrong. *@
+                        <div class="dr-rows">
+                            @foreach (var purchase in _report.Purchases)
+                            {
+                                <div class="dr-row">
+                                    <span>@purchase.PurchaseNo <span class="dr-sub">@purchase.Supplier</span></span>
+                                    <span class="num">@Money.Format(purchase.TotalPaisa)</span>
+                                </div>
+                            }
+
+                            <div class="dr-row is-total"><span>Total bought</span><span class="num">@Money.Format(_report.PurchasesPaisa)</span></div>
+                        </div>
+                    </section>
+                }
+            </div>
+
+            <p class="dr-note">
+                Covers @_report.OpenedAtLocal.ToString("dd MMM, HH:mm") to
+                @(_report.ClosedAtLocal?.ToString("dd MMM, HH:mm") ?? "now") — sales taken in this
+                session, and expenses, payments and purchases entered during it.
+                <br />
+                The drawer figure assumes every sale was cash; an order carries no payment method.
+            </p>
+        }
+    </ChildContent>
+</TablePanel>
+
+@code {
+    private DailyReport? _report;
+    private IReadOnlyList<BusinessDayOption> _days = [];
+
+    private string _dayId = "";
+    private bool _loading = true;
+    private bool _printing;
+
+    private string SubtitleText =>
+        _report is null
+            ? ""
+            : $"{_report.BusinessDate:dddd, dd MMM yyyy}" +
+              (_report.ClosedAtLocal is DateTime closed
+                  ? $" · closed {closed:HH:mm}"
+                  : " · still open");
+
+    private string FoodCostNote =>
+        !_report!.HasFoodCost
+            ? "not recorded for these sales"
+            : _report.MarginPercent is int margin
+                ? $"{margin}% gross margin"
+                : "of net sales";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _days = await Reports.ListDaysAsync();
+
+            // Opens on the day in progress, which is the one being closed off.
+            var openId = await Reports.OpenDayIdAsync();
+
+            _dayId = (openId ?? _days.FirstOrDefault()?.Id)?.ToString() ?? "";
+
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load the day list");
+            Snackbar.Add("Couldn't load business days.", Severity.Error);
+            _loading = false;
+        }
+    }
+
+    private async Task OnDaySelectedAsync(ChangeEventArgs e)
+    {
+        var id = e.Value?.ToString();
+        if (string.IsNullOrEmpty(id) || id == _dayId) return;
+
+        _dayId = id;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (string.IsNullOrEmpty(_dayId)) { _loading = false; return; }
+
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            _report = await Reports.BuildAsync(int.Parse(_dayId));
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to build the day report for {DayId}", _dayId);
+            Snackbar.Add("Couldn't build that report. Try again.", Severity.Error);
+            _report = null;
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task PrintAsync()
+    {
+        if (_report is null || _printing) return;
+
+        _printing = true;
+
+        try
+        {
+            var result = await Printing.PrintDailyAsync(_report);
+
+            Snackbar.Add(
+                result.Succeeded ? "Day report sent to the printer" : result.Error ?? "Couldn't print.",
+                result.Succeeded ? Severity.Success : Severity.Error);
+        }
+        finally
+        {
+            _printing = false;
+        }
+    }
+}
