@@ -21,6 +21,7 @@ using RestaurantPos.Web.Services.Expenses;
 using RestaurantPos.Web.Services.Inventory;
 using RestaurantPos.Web.Services.Media;
 using RestaurantPos.Web.Services.Menu;
+using RestaurantPos.Web.Services.Notifications;
 using RestaurantPos.Web.Services.Orders;
 using RestaurantPos.Web.Services.Printing;
 using RestaurantPos.Web.Services.Printing.Discovery;
@@ -64,6 +65,13 @@ builder.Services.AddSingleton<OrderNotifier>();
 
 // Dashboard Service
 builder.Services.AddScoped<DashboardService>();
+
+
+
+
+builder.Services.AddSingleton<InventoryNotifier>();
+builder.Services.AddScoped<NotificationService>();
+
 
 // Reports
 builder.Services.AddScoped<DailyReportService>();

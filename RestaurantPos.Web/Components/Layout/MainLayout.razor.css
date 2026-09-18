@@ -132,3 +132,27 @@ a.crumb:focus-visible {
         display: none;
     }
 }
+
+
+/* ---- append to Components/Layout/MainLayout.razor.css ---- */
+
+/* The bell and the fullscreen toggle were bare glyphs floating in the bar, which reads as
+   decoration rather than something to press. A border and a radius is all it takes — and doing
+   it here rather than inside each component keeps every control in the bar matching, including
+   any added later. */
+.app-bar-right ::deep .mud-icon-button {
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    padding: 7px;
+}
+
+    .app-bar-right ::deep .mud-icon-button:hover {
+        border-color: var(--brand-300);
+        background: var(--brand-50);
+    }
+
+/* The badge sits on the border otherwise, which makes the button look damaged rather than
+   annotated. */
+.app-bar-right ::deep .mud-badge {
+    --mud-badge-offset-y: 2px;
+}

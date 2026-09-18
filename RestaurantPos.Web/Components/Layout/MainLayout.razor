@@ -1,6 +1,7 @@
 ﻿@inherits LayoutComponentBase
 @implements IDisposable
 @inject OrderNotifier Notifier
+@inject InventoryNotifier Stock
 @inject ISnackbar Snackbar
 @inject NavigationManager Nav
 
@@ -37,6 +38,10 @@
         <div class="app-bar-right">
             @* Renders nothing for a waiter — the component authorizes itself. *@
             <BusinessDayButton />
+
+            @* Same: owner-only, and authorizes itself. Sits before the fullscreen toggle
+               because it is read, where that is pressed once a day and forgotten. *@
+            <NotificationBell />
 
             @* Browser frame only. The app bar and sidebar stay — this reclaims the strip the
                browser takes on a machine that is never actually browsed with. *@
@@ -119,6 +124,13 @@
         ["tables"] = "Tables",
         ["users"] = "Users",
         ["settings"] = "Settings",
+        ["reports"] = "Reports",
+        ["daily"] = "Day report",
+        ["shopping-list"] = "Shopping list",
+        ["valuation"] = "Stock valuation",
+        ["consumption"] = "Consumption",
+        ["wastage"] = "Wastage",
+        ["payables"] = "Payables",
 
         // Inventory. Ids are deliberately absent, so /inventory/purchases/12 stops the trail at
         // Purchases rather than showing a raw "12" — which is exactly what the unknown-segment
@@ -144,6 +156,7 @@
 
         Notifier.OrderPlaced += OnOrderPlaced;
         Notifier.OrderModified += OnOrderModified;
+        Stock.StockLow += OnStockLow;
         Nav.LocationChanged += OnLocationChanged;
 
         _crumbs = CrumbsFor(Nav.Uri);
@@ -196,6 +209,25 @@
         if (!_isOwner) return;
 
         InvokeAsync(() => Snackbar.Add(e.Message, Severity.Warning));
+    }
+
+    // Stock leaves the kitchen inside a waiter's circuit, so this arrives from another machine
+    // entirely — which is the whole reason InventoryNotifier is a singleton, exactly as
+    // OrderNotifier is.
+    //
+    // Owner-only for the same reason as the order toasts: a waiter cannot order more flour, and
+    // noise he cannot act on teaches him to dismiss the toast that says his food is ready.
+    //
+    // Raised on the crossing rather than on every movement below the line, so a busy evening
+    // produces one of these per ingredient instead of one per ticket.
+    private void OnStockLow(StockLowEvent e)
+    {
+        if (!_isOwner) return;
+
+        InvokeAsync(() => Snackbar.Add(
+            e.Message,
+            // Out of stock stops service now; low is a job for tomorrow morning.
+            e.IsOut ? Severity.Error : Severity.Warning));
     }
 
     private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
@@ -252,6 +284,7 @@
     {
         Notifier.OrderPlaced -= OnOrderPlaced;
         Notifier.OrderModified -= OnOrderModified;
+        Stock.StockLow -= OnStockLow;
         Nav.LocationChanged -= OnLocationChanged;
     }
 }

@@ -63,6 +63,7 @@ public sealed record StockChange(
 public sealed class StockService(
     IDbContextFactory<AppDbContext> factory,
     CurrentUser currentUser,
+    InventoryNotifier notifier,
     ILogger<StockService> logger)
 {
     // ---- the core primitive ----
@@ -112,7 +113,8 @@ public sealed class StockService(
                 "NoStockRow", "That item isn't set up for this location. Refresh and try again."), null);
         }
 
-        var newBalance = stock.QuantityBase + change.QuantityBase;
+        var previousBalance = stock.QuantityBase;
+        var newBalance = previousBalance + change.QuantityBase;
 
         if (newBalance < 0)
         {
@@ -207,6 +209,14 @@ public sealed class StockService(
         try
         {
             await db.SaveChangesAsync(ct);
+
+            // After the save, so nothing is announced for a movement that rolls back, and only
+            // on the way down — a delivery arriving can never put something below its level.
+            if (change.QuantityBase < 0)
+            {
+                await RaiseIfCrossedAsync(db, change, stock, previousBalance, newBalance, ct);
+            }
+
             return (OperationResult.Success, movement);
         }
         catch (DbUpdateException ex)
@@ -824,6 +834,106 @@ public sealed class StockService(
             .Where(l => l.IsSalesPoint)
             .Select(l => (int?)l.Id)
             .FirstOrDefaultAsync(ct);
+
+    // ---- alerts ----
+
+    /// <summary>
+    /// Raises an alert when a balance has just crossed a level, and only then.
+    ///
+    /// "Crossed" means above the line before this movement and at or below it now. Testing the
+    /// balance alone would fire on every ticket once an item is low, which is the fastest way to
+    /// teach someone to dismiss alerts without reading them. This is the only place that knows
+    /// both numbers, which is why the check lives here rather than anywhere tidier.
+    ///
+    /// Two levels, in the order of what they ask of the Owner: the room's own level first, since
+    /// that is answered by carrying a sack across, then the item-wide reorder level, which means
+    /// going to the market.
+    /// </summary>
+    private async Task RaiseIfCrossedAsync(
+        AppDbContext db,
+        StockChange change,
+        InventoryStock stock,
+        decimal previousBalance,
+        decimal newBalance,
+        CancellationToken ct)
+    {
+        try
+        {
+            var item = await db.Set<InventoryItem>().AsNoTracking()
+                .Where(i => i.Id == change.InventoryItemId)
+                .Select(i => new
+                {
+                    i.Name,
+                    i.UnitsPerPurchase,
+                    i.PurchaseUnit,
+                    i.ReorderThresholdBase
+                })
+                .FirstOrDefaultAsync(ct);
+
+            if (item is null) return;
+
+            // Running out entirely is worth saying whatever the levels are set to — including
+            // when no level was ever set.
+            var ranOut = previousBalance > 0 && newBalance <= 0;
+
+            if (stock.MinThresholdBase is decimal roomLevel
+                && (ranOut || (previousBalance > roomLevel && newBalance <= roomLevel)))
+            {
+                var location = await db.Set<StorageLocation>().AsNoTracking()
+                    .Where(l => l.Id == change.StorageLocationId)
+                    .Select(l => l.Name)
+                    .FirstOrDefaultAsync(ct);
+
+                notifier.NotifyLow(new StockLowEvent(
+                    change.InventoryItemId,
+                    item.Name,
+                    location,
+                    Quantities.Text(Math.Max(newBalance, 0), item.UnitsPerPurchase, item.PurchaseUnit),
+                    newBalance <= 0));
+
+                return;
+            }
+
+            if (item.ReorderThresholdBase is not decimal reorderLevel)
+            {
+                // No item-wide level, but it has just hit zero somewhere. Worth one line.
+                if (ranOut && stock.MinThresholdBase is null)
+                {
+                    notifier.NotifyChanged();
+                }
+
+                return;
+            }
+
+            // One sum across every room, and only reached when the room-level check did not
+            // already fire — so it costs a query on the crossing, not on every movement.
+            var totalAfter = await db.Set<InventoryStock>().AsNoTracking()
+                .Where(s => s.InventoryItemId == change.InventoryItemId)
+                .SumAsync(s => (decimal?)s.QuantityBase, ct) ?? 0m;
+
+            var totalBefore = totalAfter - change.QuantityBase;
+
+            if (totalBefore <= reorderLevel || totalAfter > reorderLevel)
+            {
+                notifier.NotifyChanged();
+                return;
+            }
+
+            notifier.NotifyLow(new StockLowEvent(
+                change.InventoryItemId,
+                item.Name,
+                null,
+                Quantities.Text(Math.Max(totalAfter, 0), item.UnitsPerPurchase, item.PurchaseUnit),
+                totalAfter <= 0));
+        }
+        catch (Exception ex)
+        {
+            // An alert is never worth failing a movement over. The stock is already correct; the
+            // worst case is that nobody hears about it until the bell next refreshes.
+            logger.LogWarning(ex,
+                "Couldn't evaluate the stock alert for item {ItemId}", change.InventoryItemId);
+        }
+    }
 
     // ---- helpers ----
 
