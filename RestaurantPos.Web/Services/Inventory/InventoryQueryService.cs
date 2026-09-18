@@ -568,9 +568,13 @@ public sealed class InventoryQueryService(IDbContextFactory<AppDbContext> factor
     public async Task<List<StockGridRow>> NeedsBuyingAsync(
         int take = 5, CancellationToken ct = default)
     {
-        var grid = await StockGridAsync(new StockGridFilter(View: StockView.NeedsAttention), ct);
+        // The unfiltered grid, then the buying predicate. Reusing StockView.NeedsAttention here
+        // swept expiring items into the shopping list — which is also why the "to buy" count,
+        // built from low stock alone, never matched the list printed under it.
+        var grid = await StockGridAsync(new StockGridFilter(), ct);
 
         return grid
+            .Where(g => g.NeedsBuying)
             .OrderBy(g => g.IsOutOfStock ? 0 : 1)
             .ThenBy(g => g.Name)
             .Take(take)
