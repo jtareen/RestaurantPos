@@ -1,0 +1,181 @@
+﻿@page "/reports/wastage"
+@using Microsoft.JSInterop
+@using RestaurantPos.Data.Enums
+@using RestaurantPos.Web.Services.Inventory
+@using RestaurantPos.Web.Services.Reports
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject InventoryReportService Reports
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject ILogger<WastageReport> Logger
+
+@* The report that changes behaviour. Which is why the reason is a column rather than a note:
+   "Rs 4,180 wasted" is a number, "Rs 3,100 of it spoiled" is a decision about the fridge. *@
+
+<TablePanel Title="Wastage" Subtitle="@SubtitleText">
+
+    <Actions>
+        <MudButton Variant="Variant.Text" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.ArrowBack"
+                   Href="/reports">All reports</MudButton>
+
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Download"
+                   Disabled="@(_loading || _rows.Count == 0)"
+                   OnClick="ExportAsync">Export CSV</MudButton>
+    </Actions>
+
+    <Toolbar>
+        <DateRangeFilter Value="@_dates" ValueChanged="OnDatesChangedAsync" Disabled="@_loading" />
+    </Toolbar>
+
+    <ChildContent>
+        <div class="stats">
+            <StatCard Label="Thrown away" Value="@Money.Format(_totalPaisa)"
+                      Note="@($"{_rows.Select(r => r.ItemId).Distinct().Count()} items")"
+                      Tone="StatCard.CardTone.Warning"
+                      Muted="@(_totalPaisa == 0)" />
+
+            @* The largest single reason, because that is the one worth fixing first. *@
+            <StatCard Label="Biggest cause" Value="@_topReasonLabel"
+                      Note="@_topReasonNote"
+                      Muted="@(_rows.Count == 0)" />
+        </div>
+
+        @if (_byReason.Count > 1)
+        {
+            <div class="rp-chips">
+                @foreach (var reason in _byReason)
+                {
+                    <span class="rp-chip">
+                        @reason.Label
+                        <span class="rp-chip-value">@Money.Format(reason.Value)</span>
+                    </span>
+                }
+            </div>
+        }
+
+        <MudTable T="WastageRow" Items="_rows" Loading="@_loading"
+                  Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm"
+                  RowsPerPage="50">
+            <HeaderContent>
+                <MudTh><MudTableSortLabel T="WastageRow" SortBy="@(r => r.Name)">Item</MudTableSortLabel></MudTh>
+                <MudTh><MudTableSortLabel T="WastageRow" SortBy="@(r => r.ReasonLabel)">Reason</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="WastageRow" SortBy="@(r => r.QuantityBase)">Quantity</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="WastageRow" SortBy="@(r => r.ValuePaisa)" InitialDirection="SortDirection.Descending">Value</MudTableSortLabel></MudTh>
+            </HeaderContent>
+
+            <RowTemplate>
+                <MudTd DataLabel="Item">@context.Name</MudTd>
+                <MudTd DataLabel="Reason"><span class="state state-draft">@context.ReasonLabel</span></MudTd>
+                <MudTd DataLabel="Quantity" Class="text-right"><span class="num">@context.QuantityText</span></MudTd>
+                <MudTd DataLabel="Value" Class="text-right"><span class="num">@context.ValueText</span></MudTd>
+            </RowTemplate>
+
+            <NoRecordsContent>
+                <EmptyState Icon="@Icons.Material.Outlined.CheckCircle"
+                            Title="Nothing thrown away"
+                            Description="No write-offs were recorded in this period." />
+            </NoRecordsContent>
+
+            <LoadingContent><text>Loading wastage</text></LoadingContent>
+
+            <PagerContent>
+                <div class="panel-footer">
+                    <MudTablePager PageSizeOptions="new[] { 50, 100 }"
+                                   InfoFormat="{first_item}-{last_item} of {all_items}" />
+                </div>
+            </PagerContent>
+        </MudTable>
+
+        <p class="rp-note">
+            Valued at each item's average cost <em>today</em>, not the rate when it was written
+            off — a wastage movement carries no cost of its own. Treat the figure as the right
+            order of magnitude rather than an exact loss.
+        </p>
+    </ChildContent>
+</TablePanel>
+
+@code {
+    private IReadOnlyList<WastageRow> _rows = [];
+    private DatePeriod _dates;
+    private bool _loading = true;
+
+    private int _totalPaisa => _rows.Sum(r => r.ValuePaisa);
+
+    private List<(string Label, int Value)> _byReason = [];
+
+    private string _topReasonLabel => _byReason.Count == 0 ? "—" : _byReason[0].Label;
+
+    private string _topReasonNote =>
+        _byReason.Count == 0
+            ? "Nothing recorded"
+            : $"{Money.Format(_byReason[0].Value)} of {Money.Format(_totalPaisa)}";
+
+    private string SubtitleText =>
+        _loading ? "" :
+        _rows.Count == 0 ? "Nothing in this period" :
+        $"{Money.Format(_totalPaisa)} across {_rows.Count} lines";
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            _rows = await Reports.WastageAsync(_dates.From, _dates.To);
+
+            _byReason = _rows
+                .GroupBy(r => r.ReasonLabel)
+                .Select(g => (Label: g.Key, Value: g.Sum(r => r.ValuePaisa)))
+                .OrderByDescending(r => r.Value)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to build the wastage report");
+            Snackbar.Add("Couldn't load wastage. Try again.", Severity.Error);
+            _rows = [];
+            _byReason = [];
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task OnDatesChangedAsync(DatePeriod range)
+    {
+        _dates = range;
+        await LoadAsync();
+    }
+
+    private async Task ExportAsync()
+    {
+        try
+        {
+            var csv = CsvFile.Build(
+                ["Item", "Reason", "Quantity", "Unit", "Value"],
+                _rows.Select(r => new[]
+                {
+                    r.Name,
+                    r.ReasonLabel,
+                    CsvFile.Number(Quantities.ToPurchaseUnits(r.QuantityBase, r.UnitsPerPurchase)),
+                    r.PurchaseUnit,
+                    CsvFile.Rupees(r.ValuePaisa)
+                }));
+
+            await CsvFile.DownloadAsync(JS, $"wastage-{DateTime.Now:yyyy-MM-dd}.csv", csv);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to export wastage");
+            Snackbar.Add("Couldn't export that. Try again.", Severity.Error);
+        }
+    }
+}

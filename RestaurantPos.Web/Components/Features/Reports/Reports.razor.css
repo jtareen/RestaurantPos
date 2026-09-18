@@ -1,0 +1,70 @@
+.rh-group {
+    padding: 4px 16px 12px;
+}
+
+.rh-head {
+    padding: 8px 0;
+}
+
+.rh-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
+    gap: 10px;
+}
+
+/* A whole-card link: the target is the report, and making someone aim at a title is a small
+   tax paid on every visit. */
+.rh-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px;
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    background: var(--surface);
+    color: inherit;
+    text-decoration: none;
+    transition: border-color .12s, background .12s;
+}
+
+    .rh-card:hover {
+        border-color: var(--brand-300);
+        background: var(--brand-50);
+    }
+
+    .rh-card:focus-visible {
+        outline: 2px solid var(--brand-500);
+        outline-offset: 2px;
+    }
+
+.rh-text {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.rh-title {
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.rh-desc {
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: var(--muted);
+}
+
+/* Print or CSV, said before the click. */
+.rh-out {
+    flex: 0 0 auto;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #F1F4F7;
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+}

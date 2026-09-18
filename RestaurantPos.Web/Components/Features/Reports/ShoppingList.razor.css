@@ -1,0 +1,101 @@
+.sl-group {
+    padding: 0 16px 12px;
+}
+
+.sl-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 0 6px;
+}
+
+.sl-count {
+    font-size: 0.72rem;
+    color: var(--muted);
+}
+
+.sl-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--hairline);
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+.sl-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--hairline);
+}
+
+    .sl-row:last-child {
+        border-bottom: none;
+    }
+
+    /* Nothing left at all. The only red on the page, because it is the only state that stops
+       service rather than threatening to. */
+    .sl-row.is-out {
+        background: #FEF3F2;
+    }
+
+/* Big enough to hit with a thumb while holding a phone in a market. */
+.sl-check {
+    flex: 0 0 auto;
+    width: 20px;
+    height: 20px;
+    accent-color: var(--brand-500);
+    cursor: pointer;
+}
+
+    .sl-check:checked + .sl-main .sl-name {
+        text-decoration: line-through;
+        color: var(--muted);
+    }
+
+.sl-main {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.sl-name {
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.sl-meta {
+    font-size: 0.72rem;
+    color: var(--muted);
+}
+
+.sl-out {
+    color: #B42318;
+    font-weight: 700;
+}
+
+/* The number he will argue against, kept at the end of the row where prices belong. */
+.sl-cost {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    font-size: 0.78rem;
+}
+
+.sl-when {
+    font-size: 0.68rem;
+    color: var(--muted);
+}
+
+.sl-note {
+    margin: 0;
+    padding: 4px 16px 20px;
+    font-size: 0.75rem;
+    line-height: 1.6;
+    color: var(--muted);
+}

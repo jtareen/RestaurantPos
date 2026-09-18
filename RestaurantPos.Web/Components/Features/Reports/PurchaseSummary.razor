@@ -1,0 +1,187 @@
+﻿@page "/reports/purchases"
+@using Microsoft.JSInterop
+@using RestaurantPos.Web.Services.Inventory
+@using RestaurantPos.Web.Services.Reports
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject InventoryReportService Reports
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
+@inject ILogger<PurchaseSummary> Logger
+
+@* What was bought, and from whom. Grouped by supplier or by item, because those answer different
+   questions: one is "who am I spending with", the other is "what am I spending it on". *@
+
+<TablePanel Title="Purchase summary" Subtitle="@SubtitleText">
+
+    <Actions>
+        <MudButton Variant="Variant.Text" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.ArrowBack"
+                   Href="/reports">All reports</MudButton>
+
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Download"
+                   Disabled="@(_loading || _rows.Count == 0)"
+                   OnClick="ExportAsync">Export CSV</MudButton>
+    </Actions>
+
+    <Toolbar>
+        @* Two buttons rather than a select: there are exactly two answers and both are one tap. *@
+        <div class="rp-toggle">
+            <button type="button" class="rp-tab @(_grouping == PurchaseGrouping.Supplier ? "is-on" : null)"
+                    disabled="@_loading" @onclick="() => SetGroupingAsync(PurchaseGrouping.Supplier)">
+                By supplier
+            </button>
+            <button type="button" class="rp-tab @(_grouping == PurchaseGrouping.Item ? "is-on" : null)"
+                    disabled="@_loading" @onclick="() => SetGroupingAsync(PurchaseGrouping.Item)">
+                By item
+            </button>
+        </div>
+
+        <DateRangeFilter Value="@_dates" ValueChanged="OnDatesChangedAsync" Disabled="@_loading" />
+    </Toolbar>
+
+    <ChildContent>
+        <div class="stats">
+            <StatCard Label="Bought" Value="@Money.Format(_totalPaisa)"
+                      Note="@($"{_rows.Count} {(_grouping == PurchaseGrouping.Supplier ? "suppliers" : "items")}")" />
+
+            <StatCard Label="Biggest" Value="@(_rows.Count == 0 ? "—" : _rows[0].Name)"
+                      Note="@(_rows.Count == 0 ? "Nothing bought" : $"{_rows[0].ValueText} · {Share(_rows[0].ValuePaisa)}% of the total")"
+                      Muted="@(_rows.Count == 0)" />
+        </div>
+
+        <MudTable T="PurchaseSummaryRow" Items="_rows" Loading="@_loading"
+                  Dense="true" Hover="true" Elevation="0" Breakpoint="Breakpoint.Sm"
+                  RowsPerPage="50">
+            <HeaderContent>
+                <MudTh>
+                    <MudTableSortLabel T="PurchaseSummaryRow" SortBy="@(r => r.Name)">
+                        @(_grouping == PurchaseGrouping.Supplier ? "Supplier" : "Item")
+                    </MudTableSortLabel>
+                </MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="PurchaseSummaryRow" SortBy="@(r => r.BillCount)">Bills</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right">Quantity</MudTh>
+                <MudTh Class="text-right"><MudTableSortLabel T="PurchaseSummaryRow" SortBy="@(r => r.ValuePaisa)" InitialDirection="SortDirection.Descending">Value</MudTableSortLabel></MudTh>
+                <MudTh Class="text-right">Share</MudTh>
+            </HeaderContent>
+
+            <RowTemplate>
+                <MudTd DataLabel="@(_grouping == PurchaseGrouping.Supplier ? "Supplier" : "Item")">@context.Name</MudTd>
+                <MudTd DataLabel="Bills" Class="text-right"><span class="num rp-muted">@context.BillCount</span></MudTd>
+
+                @* Blank by supplier, on purpose: sacks, litres and dozens do not add to a number
+                   that means anything. *@
+                <MudTd DataLabel="Quantity" Class="text-right">
+                    <span class="num">@(context.QuantityText ?? "—")</span>
+                </MudTd>
+
+                <MudTd DataLabel="Value" Class="text-right"><span class="num">@context.ValueText</span></MudTd>
+                <MudTd DataLabel="Share" Class="text-right"><span class="num rp-muted">@Share(context.ValuePaisa)%</span></MudTd>
+            </RowTemplate>
+
+            <NoRecordsContent>
+                <EmptyState Icon="@Icons.Material.Outlined.LocalShipping"
+                            Title="Nothing bought"
+                            Description="No purchases were recorded in this period." />
+            </NoRecordsContent>
+
+            <LoadingContent><text>Loading purchases</text></LoadingContent>
+
+            <PagerContent>
+                <div class="panel-footer">
+                    <MudTablePager PageSizeOptions="new[] { 50, 100 }"
+                                   InfoFormat="{first_item}-{last_item} of {all_items}" />
+                </div>
+            </PagerContent>
+        </MudTable>
+
+        <p class="rp-note">
+            By bill date, and what the supplier was owed — so a credit purchase counts here on the
+            day it arrived, not the day it was paid. Voided bills are excluded; returns are not
+            deducted, so this is what was bought rather than what was kept.
+        </p>
+    </ChildContent>
+</TablePanel>
+
+@code {
+    private IReadOnlyList<PurchaseSummaryRow> _rows = [];
+    private PurchaseGrouping _grouping = PurchaseGrouping.Supplier;
+    private DatePeriod _dates;
+    private bool _loading = true;
+
+    private int _totalPaisa => _rows.Sum(r => r.ValuePaisa);
+
+    private string SubtitleText =>
+        _loading ? "" :
+        _rows.Count == 0 ? "Nothing in this period" :
+        $"{Money.Format(_totalPaisa)} bought";
+
+    private int Share(int paisa) =>
+        _totalPaisa <= 0 ? 0 : (int)Math.Round(paisa * 100m / _totalPaisa);
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task SetGroupingAsync(PurchaseGrouping grouping)
+    {
+        if (_grouping == grouping) return;
+
+        _grouping = grouping;
+        await LoadAsync();
+    }
+
+    private async Task OnDatesChangedAsync(DatePeriod range)
+    {
+        _dates = range;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            _rows = await Reports.PurchaseSummaryAsync(_grouping, _dates.From, _dates.To);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to build the purchase summary");
+            Snackbar.Add("Couldn't load purchases. Try again.", Severity.Error);
+            _rows = [];
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ExportAsync()
+    {
+        try
+        {
+            var byItem = _grouping == PurchaseGrouping.Item;
+
+            var csv = CsvFile.Build(
+                [byItem ? "Item" : "Supplier", "Bills", "Quantity", "Unit", "Value"],
+                _rows.Select(r => new[]
+                {
+                    r.Name,
+                    r.BillCount.ToString(),
+                    byItem ? CsvFile.Number(Quantities.ToPurchaseUnits(r.QuantityBase, r.UnitsPerPurchase)) : "",
+                    r.PurchaseUnit ?? "",
+                    CsvFile.Rupees(r.ValuePaisa)
+                }));
+
+            await CsvFile.DownloadAsync(
+                JS, $"purchases-by-{(byItem ? "item" : "supplier")}-{DateTime.Now:yyyy-MM-dd}.csv", csv);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to export the purchase summary");
+            Snackbar.Add("Couldn't export that. Try again.", Severity.Error);
+        }
+    }
+}

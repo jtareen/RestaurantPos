@@ -1,0 +1,54 @@
+/* Shared shape across the report pages: a grouped table, a muted secondary column, and one
+   paragraph at the bottom saying what the numbers can and cannot be trusted to mean. */
+
+.rp-group {
+    background: #FAFBFC;
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.rp-muted {
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+
+.rp-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 0 16px 10px;
+}
+
+.rp-chip {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    padding: 5px 11px;
+    border: 1px solid var(--hairline);
+    border-radius: 999px;
+    background: var(--surface);
+    font-size: 0.75rem;
+    color: var(--muted);
+}
+
+.rp-chip-value {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+}
+
+.state-short {
+    background: #FEE2E2;
+    color: #991B1B;
+}
+
+/* Every report carries its own caveat. A figure whose limits are written next to it gets
+   trusted correctly; one without them gets trusted absolutely. */
+.rp-note {
+    margin: 0;
+    padding: 4px 16px 20px;
+    font-size: 0.75rem;
+    line-height: 1.6;
+    color: var(--muted);
+}

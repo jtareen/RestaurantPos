@@ -1,0 +1,62 @@
+.rp-muted {
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+
+.rp-strong {
+    font-weight: 700;
+}
+
+/* Amber once the money is late. Not red: owing a supplier is ordinary business, and colouring
+   it like an error would make the whole page look alarming. */
+.rp-late {
+    color: #B54708;
+    font-weight: 600;
+}
+
+/* Two answers, two buttons. A select for a binary choice costs a click and tells you less. */
+.rp-toggle {
+    display: inline-flex;
+    border: 1px solid var(--hairline);
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+.rp-tab {
+    padding: 6px 14px;
+    border: none;
+    background: var(--surface);
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--muted);
+    cursor: pointer;
+    transition: background .12s, color .12s;
+}
+
+    .rp-tab:hover:not(:disabled) {
+        background: var(--brand-50);
+    }
+
+    .rp-tab.is-on {
+        background: var(--brand-500);
+        color: #fff;
+    }
+
+    .rp-tab:disabled {
+        opacity: .6;
+        cursor: not-allowed;
+    }
+
+.rp-foot {
+    font-weight: 700;
+    background: #FAFBFC;
+}
+
+.rp-note {
+    margin: 0;
+    padding: 4px 16px 20px;
+    font-size: 0.75rem;
+    line-height: 1.6;
+    color: var(--muted);
+}

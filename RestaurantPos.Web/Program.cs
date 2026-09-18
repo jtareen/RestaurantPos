@@ -68,6 +68,7 @@ builder.Services.AddScoped<DashboardService>();
 // Reports
 builder.Services.AddScoped<DailyReportService>();
 builder.Services.AddScoped<ReportPrintService>();
+builder.Services.AddScoped<InventoryReportService>();
 
 // Settings Services
 builder.Services.AddScoped<SettingsQueryService>();

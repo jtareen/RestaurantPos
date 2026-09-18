@@ -1,0 +1,207 @@
+﻿@page "/reports/shopping-list"
+@using Microsoft.EntityFrameworkCore
+@using RestaurantPos.Data
+@using RestaurantPos.Data.Entities
+@using RestaurantPos.Web.Services.Reports
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject InventoryReportService Reports
+@inject ReportPrintService Printing
+@inject IDbContextFactory<AppDbContext> Factory
+@inject ISnackbar Snackbar
+@inject ILogger<ShoppingList> Logger
+
+@* The one report that gets used rather than read: it goes in a pocket to the market. So the
+   screen is a checklist too, and the print button is the point of the page. *@
+
+<TablePanel Title="Shopping list" Subtitle="@SubtitleText">
+
+    <Actions>
+        <MudButton Variant="Variant.Text" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.ArrowBack"
+                   Href="/reports">All reports</MudButton>
+
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Refresh"
+                   Disabled="@_loading" OnClick="LoadAsync">Refresh</MudButton>
+
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Print"
+                   Disabled="@(_loading || _printing || _rows.Count == 0)"
+                   OnClick="PrintAsync">
+            @(_printing ? "Printing…" : "Print")
+        </MudButton>
+    </Actions>
+
+    <ChildContent>
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" Class="mx-4 my-3" />
+        }
+        else if (_rows.Count == 0)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.CheckCircle"
+                        Title="Nothing to buy"
+                        Description="Every ingredient is above the level you set for it." />
+        }
+        else
+        {
+            <div class="stats">
+                <StatCard Label="To buy" Value="@_rows.Count.ToString()"
+                          Note="@($"across {_rows.Select(r => r.SupplierName ?? "").Distinct().Count()} suppliers")"
+                          Tone="StatCard.CardTone.Warning" />
+
+                <StatCard Label="Out of stock" Value="@_outCount.ToString()"
+                          Note="@(_outCount == 0 ? "None — all still have some left" : "nothing left at all")"
+                          Tone="StatCard.CardTone.Warning"
+                          Muted="@(_outCount == 0)" />
+            </div>
+
+            @* Grouped by supplier, because that is the order the errand happens in. *@
+            @foreach (var group in _rows.GroupBy(r => r.SupplierName).OrderBy(g => g.Key is null).ThenBy(g => g.Key))
+            {
+                <section class="sl-group">
+                    <header class="sl-head">
+                        <span class="eyebrow">@(group.Key ?? "No usual supplier")</span>
+                        <span class="sl-count">@group.Count() items</span>
+                    </header>
+
+                    <ul class="sl-list">
+                        @foreach (var row in group.OrderBy(r => r.Name))
+                        {
+                            <li class="sl-row @(row.IsOut ? "is-out" : null)" @key="row.ItemId">
+                                @* Ticking is local and unsaved — it survives until the page is
+                                   left, which is exactly as long as a shopping trip. Persisting
+                                   it would mean deciding when a tick expires. *@
+                                <input type="checkbox" class="sl-check"
+                                       checked="@_ticked.Contains(row.ItemId)"
+                                       @onchange="e => Toggle(row.ItemId, e)" />
+
+                                <div class="sl-main">
+                                    <span class="sl-name">@row.Name</span>
+                                    <span class="sl-meta">
+                                        @if (row.IsOut)
+                                        {
+                                            <span class="sl-out">Out of stock</span>
+                                        }
+                                        else
+                                        {
+                                            <text>have @row.OnHandText</text>
+                                        }
+
+                                        @if (row.ShortBase > 0)
+                                        {
+                                            <text> · short @row.ShortText</text>
+                                        }
+                                    </span>
+                                </div>
+
+                                <span class="sl-cost">
+                                    @if (row.LastCostText is not null)
+                                    {
+                                        <span class="num">@row.LastCostText</span>
+                                        @if (row.LastBoughtOn is DateOnly on)
+                                        {
+                                            <span class="sl-when">@on.ToString("dd MMM")</span>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <span class="sl-when">never bought</span>
+                                    }
+                                </span>
+                            </li>
+                        }
+                    </ul>
+                </section>
+            }
+
+            <p class="sl-note">
+                An item is listed when its total is at or below the level you set, or when a
+                single room is below that room's own level — a full store and an empty kitchen
+                still means someone carries a sack.
+            </p>
+        }
+    </ChildContent>
+</TablePanel>
+
+@code {
+    private IReadOnlyList<ShoppingRow> _rows = [];
+    private readonly HashSet<int> _ticked = [];
+
+    private bool _loading = true;
+    private bool _printing;
+    private string _restaurantName = "";
+
+    private int _outCount => _rows.Count(r => r.IsOut);
+
+    private string SubtitleText =>
+        _loading ? "" :
+        _rows.Count == 0 ? "Nothing running low" :
+        $"{_rows.Count} item{(_rows.Count == 1 ? "" : "s")} to buy";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await Factory.CreateDbContextAsync();
+
+        _restaurantName = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.RestaurantName)
+            .FirstOrDefaultAsync() ?? "";
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        StateHasChanged();
+
+        try
+        {
+            _rows = await Reports.ShoppingListAsync();
+
+            // Anything bought since the last look drops off the list; its tick goes with it.
+            _ticked.RemoveWhere(id => _rows.All(r => r.ItemId != id));
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to build the shopping list");
+            Snackbar.Add("Couldn't build the shopping list. Try again.", Severity.Error);
+            _rows = [];
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void Toggle(int itemId, ChangeEventArgs e)
+    {
+        if (e.Value is true) _ticked.Add(itemId);
+        else _ticked.Remove(itemId);
+    }
+
+    private async Task PrintAsync()
+    {
+        if (_printing || _rows.Count == 0) return;
+
+        _printing = true;
+
+        try
+        {
+            // Prints the whole list, including anything ticked on screen. A tick is a note to
+            // self while reading; the paper is the errand as it stood when it was printed.
+            var result = await Printing.PrintShoppingListAsync(_rows, _restaurantName);
+
+            Snackbar.Add(
+                result.Succeeded ? "Shopping list sent to the printer" : result.Error ?? "Couldn't print.",
+                result.Succeeded ? Severity.Success : Severity.Error);
+        }
+        finally
+        {
+            _printing = false;
+        }
+    }
+}
