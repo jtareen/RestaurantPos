@@ -5,6 +5,7 @@ using RestaurantPos.Data.Enums;
 using RestaurantPos.Web.Services.BusinessDays;
 using RestaurantPos.Web.Services.Common;
 using RestaurantPos.Web.Services.Inventory;
+using RestaurantPos.Web.Services.Licensing;
 
 namespace RestaurantPos.Web.Services.Orders;
 
@@ -28,6 +29,7 @@ public sealed class OrderAdminService(
     BusinessDayService businessDays,
     SaleDeductionService deductions,
     CurrentUser currentUser,
+    LicenseService license,
     ILogger<OrderAdminService> logger)
 {
     // ---- creation ----
@@ -47,6 +49,13 @@ public sealed class OrderAdminService(
         if (userId is null)
         {
             return (OperationResult.Fail("Forbidden", "You're not signed in."), 0);
+        }
+
+        // Licensing: no new orders once the license has lapsed past its grace period. Everything
+        // that finishes existing business (edits that only remove, voids, payment) stays open.
+        if (license.BlockReason() is { } blocked)
+        {
+            return (OperationResult.Fail("Unlicensed", blocked), 0);
         }
 
         if (lines.Count == 0)
@@ -210,6 +219,23 @@ public sealed class OrderAdminService(
         var editable = order.Items
             .Where(l => l.KotPrintedAtUtc is null && !l.IsVoided && l.ParentOrderItemId is null)
             .ToList();
+
+        // Licensing: once lapsed, an open order can still shrink (a fat-finger correction, a dish
+        // the table no longer wants) but not grow. Checked before anything is changed, so a
+        // refused save leaves the order exactly as it was.
+        if (license.BlockReason() is { } blocked)
+        {
+            var addsLines = cart.Any(c => c.OrderItemId is null);
+            var raisesQuantity = cart.Any(c => c.OrderItemId is not null
+                && editable.FirstOrDefault(l => l.Id == c.OrderItemId) is { } existing
+                && c.Quantity > existing.Quantity);
+
+            if (addsLines || raisesQuantity)
+            {
+                return new SaveLinesOutcome(
+                    OperationResult.Fail("Unlicensed", blocked), orderId, 0, 0, 0);
+            }
+        }
 
         var keptIds = cart.Where(c => c.OrderItemId is not null).Select(c => c.OrderItemId!.Value).ToHashSet();
 

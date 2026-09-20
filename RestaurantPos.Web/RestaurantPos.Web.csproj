@@ -1,32 +1,45 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <UserSecretsId>aspnet-RestaurantPos_Web-f1c79670-0699-46ad-8333-e965e8a67489</UserSecretsId>
-    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
-  </PropertyGroup>
+	<PropertyGroup>
+		<TargetFramework>net10.0</TargetFramework>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<UserSecretsId>aspnet-RestaurantPos_Web-f1c79670-0699-46ad-8333-e965e8a67489</UserSecretsId>
+		<BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+		<!-- Overridden by build.ps1 (-p:Version=...) for every client build. -->
+		<Version>1.0.0</Version>
+	</PropertyGroup>
 
-  <ItemGroup>
-    <None Update="Data\app.db" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-  </ItemGroup>
+	<ItemGroup>
+		<!-- Read by LicenseService: a build released after a license's update period won't run on it. -->
+		<AssemblyMetadata Include="BuildDateUtc" Value="$([System.DateTime]::UtcNow.ToString('yyyy-MM-dd'))" />
+	</ItemGroup>
 
-  <ItemGroup>
-    <PackageReference Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="10.0.11" />
-    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.11" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.11" PrivateAssets="all" />
-    <PackageReference Include="MudBlazor" Version="9.8.0" />
-    <PackageReference Include="SixLabors.ImageSharp" Version="4.1.0" />
-    <PackageReference Include="SkiaSharp" Version="4.151.1" />
-    <PackageReference Include="SkiaSharp.HarfBuzz" Version="4.151.1" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.151.1" />
-	  <PackageReference Include="Npgsql" Version="10.0.0" />
-  </ItemGroup>
+	<ItemGroup>
+		<!-- Holds dev connection strings; never ship it to a client. -->
+		<Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+	</ItemGroup>
 
-  <ItemGroup>
-    <ProjectReference Include="..\RestaurantPos.Data\RestaurantPos.Data.csproj" />
-    <ProjectReference Include="..\RestaurantPos.Domain\RestaurantPos.Domain.csproj" />
-  </ItemGroup>
+	<ItemGroup>
+		<None Update="Data\app.db" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="10.0.11" />
+		<PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.11" />
+		<PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.11" PrivateAssets="all" />
+		<PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.11" />
+		<PackageReference Include="MudBlazor" Version="9.8.0" />
+		<PackageReference Include="SixLabors.ImageSharp" Version="4.1.0" />
+		<PackageReference Include="SkiaSharp" Version="4.151.1" />
+		<PackageReference Include="SkiaSharp.HarfBuzz" Version="4.151.1" />
+		<PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="4.151.1" />
+		<PackageReference Include="Npgsql" Version="10.0.0" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\RestaurantPos.Data\RestaurantPos.Data.csproj" />
+		<ProjectReference Include="..\RestaurantPos.Domain\RestaurantPos.Domain.csproj" />
+	</ItemGroup>
 
 </Project>

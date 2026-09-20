@@ -1,8 +1,11 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Options;
 using MudBlazor.Services;
 using RestaurantPos.Data;
@@ -19,6 +22,7 @@ using RestaurantPos.Web.Services.Dashboard;
 using RestaurantPos.Web.Services.Deals;
 using RestaurantPos.Web.Services.Expenses;
 using RestaurantPos.Web.Services.Inventory;
+using RestaurantPos.Web.Services.Licensing;
 using RestaurantPos.Web.Services.Media;
 using RestaurantPos.Web.Services.Menu;
 using RestaurantPos.Web.Services.Notifications;
@@ -33,7 +37,45 @@ using RestaurantPos.Web.Services.Tables;
 using RestaurantPos.Web.Services.Users;
 
 
-var builder = WebApplication.CreateBuilder(args);
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    // A Windows service starts in System32. Without this, appsettings.json and wwwroot are
+    // looked for there and the app starts with no configuration.
+    ContentRootPath = WindowsServiceHelpers.IsWindowsService() ? AppContext.BaseDirectory : null
+});
+
+// No-op when run from Visual Studio or a console; talks to the service manager when installed.
+builder.Services.AddWindowsService(options => options.ServiceName = "RestaurantPos");
+
+// On an installed machine, everything machine-specific lives in the data folder, outside
+// Program Files: connection string, port, media and backup paths. The installer writes
+// config\appsettings.Production.json there and passes the folder as --DataRoot. In development
+// DataRoot is unset and nothing below applies.
+var dataRoot = builder.Configuration["DataRoot"];
+
+if (!string.IsNullOrWhiteSpace(dataRoot))
+{
+    builder.Configuration.AddJsonFile(
+        Path.Combine(dataRoot, "config", "appsettings.Production.json"),
+        optional: false,
+        reloadOnChange: false);
+
+    // The keys that sign login cookies. Kept with the data so waiters stay signed in across
+    // restarts and updates, and so they are not tied to whichever account last ran the app.
+    builder.Services.AddDataProtection()
+        .SetApplicationName("RestaurantPos")
+        .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataRoot, "keys")))
+        .ProtectKeysWithDpapi(protectToLocalMachine: true);
+}
+
+// Licensing. The license file lives with the data, so updates, reinstalls and restores never
+// touch it. In development it sits in the project folder (keep license/ out of git).
+builder.Services.Configure<LicensingOptions>(options => options.FilePath = Path.Combine(
+    dataRoot ?? builder.Environment.ContentRootPath, "license", "license.rplic"));
+builder.Services.TryAddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<LicenseService>();
+builder.Services.AddHostedService<LicenseMonitor>();
 
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
@@ -220,12 +262,21 @@ builder.Services.AddAuthorization(o =>
 
 var app = builder.Build();
 
+// Set by the installer: migrate, seed, exit. Running this step on its own, while someone is
+// watching the installer, turns a failed migration into an error message instead of a service
+// that silently refuses to start.
+var migrateOnly = app.Configuration.GetValue<bool>("MigrateOnly");
+
 using (var scope = app.Services.CreateScope())
 {
-    // Migrate only when explicitly asked. On a LAN box that reboots unexpectedly, a
-    // schema change should not apply itself while the owner is mid-service.
-    //   dotnet run -- --migrate     (or set Database:AutoMigrate=true)
-    var shouldMigrate = args.Contains("--migrate")
+    // Development: migrate only when asked (dotnet run -- --migrate).
+    //
+    // Installed: the installer's config sets AutoMigrate=true. A migration is only ever pending
+    // right after an update, which the installer has already applied with --MigrateOnly, or
+    // right after restoring an older backup, where bringing the schema forward on the restart
+    // is exactly what has to happen.
+    var shouldMigrate = migrateOnly
+        || args.Contains("--migrate")
         || app.Configuration.GetValue<bool>("Database:AutoMigrate");
 
     if (shouldMigrate)
@@ -240,6 +291,15 @@ using (var scope = app.Services.CreateScope())
     // Idempotent: a no-op once these exist.
     await DatabaseSeeder.SeedAsync(scope.ServiceProvider);
 }
+
+if (migrateOnly)
+{
+    app.Logger.LogInformation("Database is up to date.");
+    return 0;
+}
+
+// After migrations: the clock check reads the business_day table.
+await app.Services.GetRequiredService<LicenseService>().InitializeAsync();
 
 // Printing settings into memory, after the migration that creates the table. Every ticket reads
 // this cache, so it is loaded once here rather than hit the database on the print path.
@@ -272,11 +332,16 @@ app.Services.GetRequiredService<ImageStorageService>().EnsureFolders();
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Error", createScopeForErrors: true);
-    app.UseHsts();
 }
 
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
-app.UseHttpsRedirection();
+
+// The installed app serves plain HTTP on the restaurant LAN, so there is no HTTPS port to
+// redirect to (and HSTS would be ignored over HTTP anyway). Development keeps the redirect.
+if (app.Environment.IsDevelopment())
+{
+    app.UseHttpsRedirection();
+}
 
 // Uploaded images, served from outside the app directory so publishing cannot wipe them.
 //
@@ -314,3 +379,5 @@ app.MapAccountEndpoints();
 app.MapBackupEndpoints();
 
 app.Run();
+
+return 0;

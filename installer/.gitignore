@@ -1,0 +1,5 @@
+# Downloaded by prepare-vendor.ps1 (hundreds of MB, re-downloadable)
+vendor/
+# Produced by build.ps1
+staging/
+output/
