@@ -1,5 +1,4 @@
-﻿using SixLabors.ImageSharp.ColorProfiles;
-using SkiaSharp;
+﻿using SkiaSharp;
 using SkiaSharp.HarfBuzz;
 
 namespace RestaurantPos.Web.Services.Printing;
