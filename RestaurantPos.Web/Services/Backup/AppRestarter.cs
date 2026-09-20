@@ -13,8 +13,8 @@ public enum RestartMode
     Manual,
 
     /// <summary>
-    /// Running as a Windows Service with recovery set to restart. Stopping is enough — the
-    /// service control manager brings it back.
+    /// Running as a Windows Service with recovery set to restart. The process exits with a
+    /// failure code and the service control manager starts it again.
     /// </summary>
     Service,
 
@@ -99,7 +99,7 @@ public sealed class AppRestarter : IAppRestarter
 
     public string Description => _mode switch
     {
-        RestartMode.Service => "The till will restart itself and come back in about a minute.",
+        RestartMode.Service => "The till will restart itself and come back in a few seconds.",
         RestartMode.Relaunch => "The till will close and reopen on its own.",
         _ => "Close and reopen the till application to finish."
     };
@@ -109,11 +109,11 @@ public sealed class AppRestarter : IAppRestarter
         switch (_mode)
         {
             case RestartMode.Service:
-                _logger.LogWarning("Stopping for a service restart");
+                _logger.LogWarning("Exiting so the service manager restarts the app");
 
                 // Delayed so this request can finish and the browser can render the overlay
                 // before the socket closes underneath it.
-                _ = StopAfterAsync(TimeSpan.FromSeconds(2));
+                _ = ExitForServiceRestartAsync(TimeSpan.FromSeconds(2));
                 break;
 
             case RestartMode.Relaunch:
@@ -136,6 +136,21 @@ public sealed class AppRestarter : IAppRestarter
         await Task.Delay(delay);
 
         _lifetime.StopApplication();
+    }
+
+    /// <summary>
+    /// StopApplication() is a clean stop: the service reports "stopped" to Windows, and recovery
+    /// actions never fire for a service that stopped cleanly, so the till would stay down.
+    /// Recovery only runs when the service ends in failure, which is what a non-zero exit code
+    /// is (the installer also sets the service's failure flag, so a non-zero exit counts even if
+    /// the host manages to report "stopped" on the way out). This is the pattern Microsoft
+    /// documents for getting a .NET Windows service restarted by recovery.
+    /// </summary>
+    private static async Task ExitForServiceRestartAsync(TimeSpan delay)
+    {
+        await Task.Delay(delay);
+
+        Environment.Exit(1);
     }
 
     /// <summary>

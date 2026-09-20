@@ -1,0 +1,123 @@
+﻿@page "/settings/license"
+@attribute [Authorize(Roles = Roles.Owner)]
+@implements IDisposable
+@using Microsoft.AspNetCore.Authorization
+@using RestaurantPos.Data.Identity
+@using RestaurantPos.Web.Services.Licensing
+@inject LicenseService Licenses
+@inject IJSRuntime JS
+
+<PageTitle>License</PageTitle>
+
+<MudText Typo="Typo.h5" Class="mb-4">License</MudText>
+
+<MudPaper Outlined="true" Class="pa-4 mb-4">
+    <MudAlert Severity="@SeverityFor(_status.State)" Class="mb-3">@_status.Message</MudAlert>
+
+    @if (_status.License is { } license)
+    {
+        <MudSimpleTable Dense="true" Elevation="0">
+            <tbody>
+                <tr><td>License</td><td>@license.LicenseId</td></tr>
+                <tr><td>Customer</td><td>@license.Customer</td></tr>
+                <tr><td>Restaurant</td><td>@license.Restaurant</td></tr>
+                <tr><td>Valid until</td><td>@Format(license.ValidUntil)</td></tr>
+                <tr><td>Grace period ends</td><td>@Format(license.GraceEndsOn)</td></tr>
+            </tbody>
+        </MudSimpleTable>
+    }
+</MudPaper>
+
+<MudPaper Outlined="true" Class="pa-4 mb-4">
+    <MudText Typo="Typo.subtitle1">This PC's machine code</MudText>
+    <MudText Typo="Typo.h4" Class="my-2" Style="font-family: 'IBM Plex Mono', monospace; letter-spacing: 0.1em;">
+        @_status.MachineCode
+    </MudText>
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Quetech needs this code to issue or renew a license for this PC. It changes only if Windows is reinstalled.
+    </MudText>
+    <MudButton Variant="Variant.Outlined" OnClick="CopyCodeAsync">@(_copied ? "Copied" : "Copy code")</MudButton>
+</MudPaper>
+
+<MudPaper Outlined="true" Class="pa-4">
+    <MudText Typo="Typo.subtitle1" Class="mb-2">Install a license</MudText>
+    <MudText Typo="Typo.body2" Class="mb-3">
+        Choose the .rplic file you received from Quetech. The current license is kept if the new file is not valid for this PC.
+    </MudText>
+
+    <InputFile OnChange="InstallAsync" accept=".rplic" disabled="@_busy" />
+
+    @if (_result is not null)
+    {
+        <MudAlert Severity="@(_result.Succeeded ? Severity.Success : Severity.Error)" Class="mt-3">@_result.Message</MudAlert>
+    }
+</MudPaper>
+
+@code {
+    private LicenseStatus _status = default!;
+    private LicenseInstallResult? _result;
+    private bool _busy;
+    private bool _copied;
+
+    protected override void OnInitialized()
+    {
+        _status = Licenses.Current;
+        Licenses.Changed += OnLicenseChanged;
+    }
+
+    private void OnLicenseChanged() => InvokeAsync(() =>
+    {
+        _status = Licenses.Current;
+        StateHasChanged();
+    });
+
+    private async Task InstallAsync(InputFileChangeEventArgs e)
+    {
+        _busy = true;
+        _result = null;
+
+        try
+        {
+            // The service enforces its own limit too; this just refuses to stream a big file at all.
+            await using var stream = e.File.OpenReadStream(maxAllowedSize: 256 * 1024);
+            _result = await Licenses.InstallAsync(stream);
+        }
+        catch (IOException)
+        {
+            _result = new(false, "That file is far too large to be a license.");
+        }
+        finally
+        {
+            _busy = false;
+            _status = Licenses.Current;
+        }
+    }
+
+    private async Task CopyCodeAsync()
+    {
+        try
+        {
+            // Clipboard access needs a secure context. The counter PC uses localhost, which counts;
+            // a waiter device on plain http:// does not, and the code is on screen to read out anyway.
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _status.MachineCode);
+            _copied = true;
+        }
+        catch (JSException)
+        {
+            _copied = false;
+        }
+    }
+
+    private static Severity SeverityFor(LicenseState state) => state switch
+    {
+        LicenseState.Valid or LicenseState.DevelopmentBuild => Severity.Success,
+        LicenseState.ExpiringSoon => Severity.Info,
+        LicenseState.Grace => Severity.Warning,
+        _ => Severity.Error
+    };
+
+    private static string Format(DateOnly date) =>
+        date.ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture);
+
+    public void Dispose() => Licenses.Changed -= OnLicenseChanged;
+}

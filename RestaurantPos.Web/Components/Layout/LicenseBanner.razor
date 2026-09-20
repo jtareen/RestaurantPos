@@ -1,0 +1,52 @@
+﻿@*
+    Place once in MainLayout, above the page body. The owner sees every license warning, with a
+    link to the License page. Waiters and other staff see nothing until orders are actually
+    blocked, and then only a plain "ask the owner" message: renewal is not their business.
+*@
+@implements IDisposable
+@using Microsoft.AspNetCore.Components.Authorization
+@using RestaurantPos.Data.Identity
+@using RestaurantPos.Web.Services.Licensing
+@inject LicenseService Licenses
+
+@if (_status.NeedsAttention && (_isOwner || !_status.CanOperate))
+{
+    <MudAlert Severity="@(_status.CanOperate ? (_status.State == LicenseState.Grace ? Severity.Warning : Severity.Info) : Severity.Error)"
+              Dense="true" Square="true" Class="mb-2">
+        @if (_isOwner)
+        {
+            @_status.Message
+            <MudLink Href="/settings/license" Class="ml-2">License settings</MudLink>
+        }
+        else
+        {
+            @:Taking new orders is paused. Please ask the owner.
+        }
+    </MudAlert>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    private LicenseStatus _status = default!;
+    private bool _isOwner;
+
+    protected override void OnInitialized()
+    {
+        _status = Licenses.Current;
+        Licenses.Changed += OnLicenseChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _isOwner = AuthState is not null && (await AuthState).User.IsInRole(Roles.Owner);
+    }
+
+    private void OnLicenseChanged() => InvokeAsync(() =>
+    {
+        _status = Licenses.Current;
+        StateHasChanged();
+    });
+
+    public void Dispose() => Licenses.Changed -= OnLicenseChanged;
+}

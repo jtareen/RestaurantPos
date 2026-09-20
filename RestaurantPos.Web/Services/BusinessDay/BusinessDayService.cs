@@ -3,6 +3,7 @@ using RestaurantPos.Data;
 using RestaurantPos.Data.Entities;
 using RestaurantPos.Data.Enums;
 using RestaurantPos.Web.Services.Common;
+using RestaurantPos.Web.Services.Licensing;
 
 namespace RestaurantPos.Web.Services.BusinessDays;
 
@@ -16,6 +17,7 @@ public sealed record BlockingOrder(int Id, int OrderNum, OrderStatus Status, str
 public sealed class BusinessDayService(
     IDbContextFactory<AppDbContext> factory,
     CurrentUser currentUser,
+    LicenseService license,
     ILogger<BusinessDayService> logger)
 {
     /// <summary>
@@ -108,6 +110,15 @@ public sealed class BusinessDayService(
         if (userId is null || !isOwner)
         {
             return OperationResult.Fail("Forbidden", "Only the owner can close the day.");
+        }
+
+        // Licensing: a lapsed license can't open a new day. Refused before the transaction, so
+        // the current day simply stays open: its live orders can still be paid, and its reports
+        // still read. Closing without opening would break the one-open-day invariant that every
+        // other code path relies on. After renewal, the rollover works normally.
+        if (license.BlockReason() is { } blocked)
+        {
+            return OperationResult.Fail("Unlicensed", blocked);
         }
 
         await using var db = await factory.CreateDbContextAsync(ct);
