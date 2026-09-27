@@ -193,6 +193,13 @@ public sealed class InventoryItemAdminService(
         var item = await db.Set<InventoryItem>().FirstOrDefaultAsync(i => i.Id == id, ct);
         if (item is null) return NotFound;
 
+        // Nothing to do, and saying so early keeps the gates below from refusing a change that
+        // was never being made — the form calls this on every save, not only when it changed.
+        if (item.UnitPreset == unitPreset && item.BaseUnit == baseUnit.Trim())
+        {
+            return OperationResult.Success;
+        }
+
         var moved = await db.Set<StockMovement>().AsNoTracking()
             .AnyAsync(m => m.InventoryItemId == id, ct);
 
@@ -202,6 +209,28 @@ public sealed class InventoryItemAdminService(
                 "UnitsLocked",
                 $"{item.Name} already has stock history, so its unit can't change. " +
                 "Create a new item if the unit is genuinely different.");
+        }
+
+        // Recipes lock the unit for the same reason movements do, and it is the more dangerous
+        // of the two because nothing would fail loudly.
+        //
+        // recipe_line.quantity_base is stored in base units. Switch an item from kg → g to
+        // kg only and the factor goes 1000 to 1: a line reading 250 stops meaning 250 g and
+        // starts meaning 250 kg. Every recipe using it would silently begin deducting a
+        // thousand times too much, and the first sign would be a stock count months later.
+        var recipes = await db.Set<RecipeLine>().AsNoTracking()
+            .Where(r => r.InventoryItemId == id)
+            .Select(r => r.MenuItemVariant.MenuItem.NameEng)
+            .Distinct()
+            .Take(5)
+            .ToListAsync(ct);
+
+        if (recipes.Count > 0)
+        {
+            return OperationResult.Fail(
+                "UnitsLocked",
+                $"{item.Name} is used in: {string.Join(", ", recipes)}. Its unit can't change " +
+                "while a recipe measures in it — the quantities would mean something else.");
         }
 
         item.UnitPreset = unitPreset;

@@ -43,7 +43,7 @@
                     {
                         <span class="unit-locked">
                             <MudIcon Icon="@Icons.Material.Outlined.Lock" Size="Size.Small" />
-                            Locked — this item already has stock history
+                            @_lockReason
                         </span>
                     }
                 </span>
@@ -207,6 +207,12 @@
     private EditContext? _ctx;
     private bool _saving;
     private bool _unitsLocked;
+
+    /// <summary>
+    /// Which of the two locks it is. "Locked" alone invites the Owner to go hunting for stock
+    /// history on an item that has none and is simply in a recipe.
+    /// </summary>
+    private string _lockReason = "";
     private string? _unitError;
 
     private int? _loadedFor;
@@ -242,9 +248,16 @@
 
                 _form = ItemFormModel.From(detail);
 
-                // Units freeze on the first movement. Asked directly rather than inferred from
-                // whether the item has stock — an item can be at zero and still have history.
-                _unitsLocked = await HasHistoryAsync(id);
+                // Units freeze once anything measures in them: a movement, or a recipe line.
+                // Asked directly rather than inferred from whether the item has stock — an item
+                // can sit at zero and still have a ledger behind it.
+                var moved = await HasHistoryAsync(id);
+
+                _unitsLocked = moved || detail.UsedIn.Count > 0;
+
+                _lockReason = moved
+                    ? "Locked — this item already has stock history"
+                    : $"Locked — measured by {detail.UsedIn.Count} recipe{(detail.UsedIn.Count == 1 ? "" : "s")}";
             }
             else
             {
@@ -255,6 +268,7 @@
                 };
 
                 _unitsLocked = false;
+                _lockReason = "";
             }
 
             _ctx = new EditContext(_form);
@@ -335,6 +349,21 @@
                 {
                     Snackbar.Add(result.FirstMessage("Couldn't save that item."), Severity.Error);
                     return;
+                }
+
+                // The base unit and preset live behind their own call, because they are gated on
+                // nothing measuring in them yet. UpdateAsync deliberately will not touch them —
+                // which is exactly why changing a preset used to move the purchase unit and the
+                // factor while the base unit silently stayed as it was, so the stock page showed
+                // the new unit and the recipe page kept showing the old one.
+                //
+                // A no-op inside the service when neither value changed, so this is safe on
+                // every save rather than only when the chips were touched.
+                var unitsChanged = await Admin.ChangeUnitsAsync(id, _form.Preset, units.BaseUnit);
+
+                if (!unitsChanged.Succeeded)
+                {
+                    Snackbar.Add(unitsChanged.FirstMessage("Couldn't change the units."), Severity.Warning);
                 }
 
                 // Its own call: turning tracking off is gated on open batches and can fail
