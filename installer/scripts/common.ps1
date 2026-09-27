@@ -132,6 +132,34 @@ function New-Secret([int]$Length = 32) {
     -join ($bytes | ForEach-Object { $chars[$_ % $chars.Length] })
 }
 
+# Hides a folder's contents from ordinary Windows users. Best effort, by design.
+#
+# Inheritance is converted to explicit entries rather than removed, so SYSTEM and Administrators
+# keep the access they already have from ProgramData and only the Users entries are taken away.
+# Every step tolerates failure, and the result is proven by writing a probe file: a permissions
+# tweak must never be able to lock the installer, an update, or a support session out of the
+# folder it is working in. If the probe fails, the inherited permissions are put back.
+function Protect-Folder([string]$Path) {
+    Invoke-Tool 'icacls.exe' @($Path, '/inheritance:d', '/T', '/C', '/Q') -AllowFailure | Out-Null
+
+    # Users, Authenticated Users, Power Users.
+    foreach ($sid in '*S-1-5-32-545', '*S-1-5-11', '*S-1-5-32-546') {
+        Invoke-Tool 'icacls.exe' @($Path, '/remove:g', $sid, '/T', '/C', '/Q') -AllowFailure | Out-Null
+    }
+
+    $probe = Join-Path $Path ('probe-' + [guid]::NewGuid().ToString('N'))
+
+    try {
+        Set-Content -Path $probe -Value 'ok'
+        Remove-Item $probe -Force
+        Write-Log "Restricted $Path to administrators and the system."
+    }
+    catch {
+        Write-Log "Couldn't restrict $Path, so its permissions were left as they were. $($_.Exception.Message)"
+        Invoke-Tool 'icacls.exe' @($Path, '/reset', '/T', '/C', '/Q') -AllowFailure | Out-Null
+    }
+}
+
 function Test-ServiceExists([string]$Name) {
     $null -ne (Get-Service -Name $Name -ErrorAction SilentlyContinue)
 }

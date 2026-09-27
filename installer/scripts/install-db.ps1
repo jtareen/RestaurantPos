@@ -23,6 +23,7 @@ Start-SetupLog $DataDir 'install-db'
 try {
     $pgBin      = Join-Path $AppDir 'pgsql\bin'
     $pgData     = Join-Path $DataDir 'pgdata'
+    $configDir  = Join-Path $DataDir 'config'
     $configPath = Get-ConfigPath $DataDir
     $existing   = Test-Path (Join-Path $pgData 'PG_VERSION')
 
@@ -43,20 +44,10 @@ try {
             New-Item -ItemType Directory -Force -Path (Join-Path $DataDir $folder) | Out-Null
         }
 
-        # ProgramData lets every local user read what is in it. This folder holds the connection
-        # string and the whole database, so it is SYSTEM and Administrators only. The app service
-        # runs as LocalSystem, so it keeps full access.
-        Write-Log 'Locking down the data folder.'
-        Invoke-Tool 'icacls.exe' @($DataDir, '/inheritance:r',
-            '/grant:r', "${SidSystem}:(OI)(CI)F", "${SidAdministrators}:(OI)(CI)F", '/T', '/C', '/Q') | Out-Null
-
-        # The database service runs as NetworkService, so it needs the cluster folder.
-        #
-        # initdb deliberately drops administrator rights when started from an elevated process,
-        # and Administrators is the only group left on the folder after the lockdown. The
-        # installing user gets explicit access for the duration of initdb, removed afterwards.
-        $me = '*' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        Invoke-Tool 'icacls.exe' @($pgData, '/grant', "${SidNetworkService}:(OI)(CI)F", "${me}:(OI)(CI)F", '/T', '/C', '/Q') | Out-Null
+        # The database service runs as NetworkService, so it needs the cluster folder. Nothing
+        # else about the data folder's permissions is touched here: initdb gives up administrator
+        # rights while it runs, so a folder locked to administrators is one it cannot write to.
+        Invoke-Tool 'icacls.exe' @($pgData, '/grant', "${SidNetworkService}:(OI)(CI)F", '/T', '/C', '/Q') | Out-Null
 
         $pwFile = Join-Path $env:TEMP ('rp-' + [guid]::NewGuid().ToString('N') + '.txt')
         try {
@@ -76,8 +67,6 @@ try {
         finally {
             Remove-Item $pwFile -Force -ErrorAction SilentlyContinue
         }
-
-        Invoke-Tool 'icacls.exe' @($pgData, '/remove', $me, '/T', '/C', '/Q') | Out-Null
 
         # Localhost only: nothing but the app on this PC ever talks to the database. Waiters reach
         # the app over the LAN, never Postgres. Port 5433 so an existing PostgreSQL on 5432 is
@@ -184,6 +173,11 @@ CREATE DATABASE restaurantpos OWNER restaurantpos ENCODING 'UTF8' TEMPLATE templ
         [IO.File]::WriteAllText($configPath, $json, (New-Object Text.UTF8Encoding $false))
 
         Write-Log "Wrote $configPath"
+
+        # Last, and never fatal: this one folder holds the connection string, so ordinary Windows
+        # users are kept out of it. The rest of the data folder keeps ProgramData's permissions,
+        # which already stop non-administrators writing to it.
+        Protect-Folder $configDir
     }
 
     exit 0
