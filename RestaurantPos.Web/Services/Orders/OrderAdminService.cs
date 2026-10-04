@@ -23,6 +23,10 @@ public sealed record SaveLinesOutcome(
 /// line it has not can be edited or deleted outright.** Deleting unprinted lines is what keeps
 /// bills readable — if every fat-finger correction left a struck-through row, the receipt would
 /// be unusable.
+///
+/// The first half of that rule is the owner's alone. A waiter can still edit and delete lines
+/// the kitchen has not seen, on their own orders; once a KOT has printed for a line, only the
+/// owner can cancel it.
 /// </summary>
 public sealed class OrderAdminService(
     IDbContextFactory<AppDbContext> factory,
@@ -320,7 +324,7 @@ public sealed class OrderAdminService(
     }
 
     /// <summary>
-    /// Cancels some or all of a line the kitchen has already printed.
+    /// Cancels some or all of a line the kitchen has already printed. Owner only.
     ///
     /// <paramref name="quantity"/> null, or equal to the line's own quantity, takes the whole
     /// line: it stays on the bill struck through and out of the subtotal. Anything less is a
@@ -343,6 +347,13 @@ public sealed class OrderAdminService(
 
         if (userId is null) return OperationResult.Fail("Forbidden", "You're not signed in.");
 
+        // Owner only. Cancelling something the kitchen has started takes it off the bill, and
+        // that is not a waiter's decision.
+        if (!isOwner)
+        {
+            return OperationResult.Fail("Forbidden", "Only the owner can cancel an item.");
+        }
+
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
@@ -357,11 +368,6 @@ public sealed class OrderAdminService(
         if (order.Status is OrderStatus.Completed or OrderStatus.Cancelled)
         {
             return OperationResult.Fail("Closed", "That order is closed.");
-        }
-
-        if (!isOwner && order.TakenByUserId != userId)
-        {
-            return OperationResult.Fail("Forbidden", "That's another waiter's order.");
         }
 
         if (line.LineType == LineType.DealComponent)
