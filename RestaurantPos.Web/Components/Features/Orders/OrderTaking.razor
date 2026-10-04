@@ -96,6 +96,7 @@ else
                    Open="@_cartOpen" OpenChanged="v => _cartOpen = v"
                    Title="@PlacementLabel" Language="@_language"
                    Disabled="@_busy"
+                   CanVoid="@_isOwner"
                    OnChanged="OnCartChangedAsync"
                    OnVoidLine="RequestVoidAsync">
             <Actions>
@@ -190,6 +191,10 @@ else
 
     private string _userId = "";
 
+    // Decides one thing here: whether a line the kitchen has printed can be cancelled. Anything
+    // the kitchen has not seen yet stays editable for a waiter exactly as it always was.
+    private bool _isOwner;
+
     private string PlacementLabel =>
         _detail?.PlacementLabel
         ?? (_placement?.OrderType == OrderType.TakeAway ? "Take-away"
@@ -207,6 +212,7 @@ else
     {
         var state = await AuthState;
         _userId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "";
+        _isOwner = state.User.IsInRole("Owner");
 
         Notifier.BoardChanged += OnBoardChanged;
 
@@ -564,7 +570,9 @@ else
 
     private Task RequestVoidAsync(CartLine line)
     {
-        if (_busy) return Task.CompletedTask;
+        // The button is not rendered for a waiter; this is for the day someone wires it up
+        // somewhere else. The service refuses too.
+        if (_busy || !_isOwner) return Task.CompletedTask;
 
         _voidTarget = line;
         _voidReason = null;

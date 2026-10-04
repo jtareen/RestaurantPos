@@ -204,7 +204,10 @@
     /// </summary>
     [Parameter] public DisplayLanguage Language { get; set; } = DisplayLanguage.English;
 
-    /// <summary>Voiding a printed line is an owner-or-waiter action, but not always offered.</summary>
+    /// <summary>
+    /// Whether to offer the void button on a printed line. Owner only — the pages pass false
+    /// for a waiter, and the service refuses a waiter's void regardless.
+    /// </summary>
     [Parameter] public bool CanVoid { get; set; } = true;
 
     /// <summary>True when charges will be added later, so this figure is not the final total.</summary>

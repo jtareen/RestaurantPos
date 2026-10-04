@@ -323,13 +323,10 @@
         return _stages.SkipWhile(s => s.Id != id).Skip(1).FirstOrDefault()?.Name;
     }
 
-    private bool CanCancel(LiveOrderRow order) =>
-        // Same principle as before, now expressed against data: a waiter may cancel out of the
-        // stages they are trusted to move orders through, and no further. Past that the food is
-        // with the customer and cancelling waives payment, which is the owner's call.
-        _isOwner
-        || order.Status == OrderStatus.Pending
-        || StageOf(order) is { WaitersMayAdvance: true };
+    // Owner only. A waiter used to be able to cancel while the order was pending or in a stage
+    // they could advance; cancelling waives payment, so it is now the owner's call at every
+    // stage. The owner reaches this page too, which is why the button and dialog stay.
+    private bool CanCancel(LiveOrderRow order) => _isOwner;
 
     private async Task AdvanceAsync(LiveOrderRow order)
     {
