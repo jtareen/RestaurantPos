@@ -75,7 +75,7 @@
         // so HttpContext.User is the check and RedirectTo is a real 302.
         if (HttpContext.User.Identity?.IsAuthenticated == true)
         {
-            RedirectManager.RedirectTo(HttpContext.User.IsInRole("Owner") ? "/" : "/tables");
+            RedirectManager.RedirectTo(HttpContext.User.IsInRole("Owner") ? "/" : "/order");
         }
 
         Input ??= new();
@@ -126,7 +126,10 @@
 
         await UserManager.ResetAccessFailedCountAsync(user);
         await SignInManager.SignInAsync(user, isPersistent: true);
-        RedirectManager.RedirectTo("/tables");
+
+        // Straight to the order pad. This used to be /tables, which is an owner-only page, so
+        // every waiter's first screen after signing in was Access Denied.
+        RedirectManager.RedirectTo("/order");
     }
 
     public sealed class PinInput
