@@ -8,6 +8,7 @@
 @inject MenuItemAdminService ItemAdmin
 @inject MenuVariantAdminService VariantAdmin
 @inject RecipeAdminService RecipeAdmin
+@inject KitchenStationService Kitchens
 @inject IOrderHistoryProbe SalesHistory
 @inject NavigationManager Nav
 @inject ISnackbar Snackbar
@@ -79,6 +80,11 @@
                                Disabled="@_busy"
                                OnClick="@(() => Nav.NavigateTo("/menu/deals"))">Manage deals</MudButton>
 
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.Kitchen"
+                               Disabled="@_busy"
+                               OnClick="@(() => _kitchensOpen = true)">Kitchens</MudButton>
+
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
                                StartIcon="@Icons.Material.Outlined.Add"
                                Disabled="@(_busy || !CanEditSelected)"
@@ -145,6 +151,11 @@
                                                 {
                                                     <span class="mm-name-urdu" dir="rtl" lang="ur">@context.NameUr</span>
                                                 }
+
+                                                @if (context.Codes.Count > 0)
+                                                {
+                                                    <span class="mm-codes">@string.Join(" · ", context.Codes)</span>
+                                                }
                                             </div>
 
                                             <div class="mm-item-tags">
@@ -167,6 +178,12 @@
                                                 @if (!context.SendsToKitchen)
                                                 {
                                                     <TagPill Text="Counter" />
+                                                }
+
+                                                @* Same rule: the default kitchen is unmarked. *@
+                                                @if (context.KitchenName is not null)
+                                                {
+                                                    <TagPill Text="@context.KitchenName" Tone="TagPill.PillTone.Info" />
                                                 }
                                             </div>
                                         </div>
@@ -275,6 +292,11 @@
                                             @if (variant.IsDefault)
                                             {
                                                 <TagPill Text="Default" Tone="TagPill.PillTone.Info" />
+                                            }
+
+                                            @if (variant.Code is not null)
+                                            {
+                                                <span class="mm-codes">@variant.Code</span>
                                             }
 
                                             @if (variant.DealCount > 0)
@@ -452,6 +474,22 @@
                 </p>
             </div>
 
+            @* Only offered while the item goes to a kitchen at all; a counter item is saved with
+               none, so the picker reads empty for it. 0 is the default kitchen. *@
+            @if (_kitchenOptions.Count > 0)
+            {
+                <FormSelect T="int" Label="Kitchen" Disabled="@(_saving || !_itemForm.SendsToKitchen)"
+                            Hint="@(_itemForm.SendsToKitchen ? "Leave on Default kitchen unless another kitchen makes this." : "Counter items don't go to a kitchen.")"
+                            @bind-Value="_itemForm.KitchenId"
+                            For="@(() => _itemForm.KitchenId)">
+                    <option value="0">Default kitchen</option>
+                    @foreach (var kitchen in _kitchenOptions)
+                    {
+                        <option value="@kitchen.Id">@kitchen.Name</option>
+                    }
+                </FormSelect>
+            }
+
             @if (_editingItem)
             {
                 @* Moving an item between categories is safe at any time: order lines hold the
@@ -475,6 +513,14 @@
                            Hint="@($"Creates one size called {MenuItemAdminService.DefaultVariantName}. Add Half, Full and the rest afterwards.")"
                            @bind-Value="_itemForm.Price"
                            For="@(() => _itemForm.Price)" />
+
+                @* Codes belong to sizes. This one goes on the Regular size created above; each
+                   size added later gets its own on the size form. *@
+                <FormInput Label="Code" Disabled="@_saving"
+                           Placeholder="e.g. B12" MaxLength="@MenuCodeRules.MaxLength"
+                           Hint="Optional. Letters and numbers, for typing on the POS."
+                           @bind-Value="_itemForm.Code"
+                           For="@(() => _itemForm.Code)" />
 
                 <div class="mm-recipe">
                     <span class="mm-recipe-legend">
@@ -535,6 +581,12 @@
                        Hint="Changing a price never touches a bill that has already been printed."
                        @bind-Value="_variantForm.Price"
                        For="@(() => _variantForm.Price)" />
+
+            <FormInput Label="Code" Disabled="@_saving"
+                       Placeholder="e.g. B12" MaxLength="@MenuCodeRules.MaxLength"
+                       Hint="Optional. Letters and numbers, for typing on the POS to add this size."
+                       @bind-Value="_variantForm.Code"
+                       For="@(() => _variantForm.Code)" />
 
             <EnterSubmit />
         </EditForm>
@@ -651,6 +703,10 @@
     </MudText>
 </ConfirmDialog>
 
+<KitchenStationsDialog Visible="@_kitchensOpen"
+                       VisibleChanged="v => _kitchensOpen = v"
+                       OnKitchensChanged="OnKitchensChangedAsync" />
+
 @code {
     private IReadOnlyList<CategoryRow> _categories = [];
     private IReadOnlyList<CategoryRow> _categoryOptions = [];
@@ -680,6 +736,11 @@
     private int _targetVariantSales;
 
     private IReadOnlyList<IngredientOption> _ingredientOptions = [];
+
+    // Empty until the owner adds a kitchen, and then the item form shows no picker at all, so a
+    // restaurant that never uses kitchens sees the form it always had.
+    private IReadOnlyList<KitchenStationRow> _kitchenOptions = [];
+    private bool _kitchensOpen;
 
     // The add-item dialog's recipe, held on the page because the editor is stateless.
     private List<RecipeLineDraft> _itemRecipe = [];
@@ -760,6 +821,28 @@
     {
         await RefreshAsync(keepSelection: false);
         await LoadIngredientsAsync();
+        await LoadKitchensAsync();
+    }
+
+    private async Task LoadKitchensAsync()
+    {
+        try
+        {
+            _kitchenOptions = await Kitchens.ListAsync();
+        }
+        catch (Exception ex)
+        {
+            // Not fatal: items still save, just without a kitchen picker.
+            Logger.LogError(ex, "Failed to load kitchens for the item form");
+            _kitchenOptions = [];
+        }
+    }
+
+    /// <summary>A rename or delete in the dialog shows on the item rows too, so both reload.</summary>
+    private async Task OnKitchensChangedAsync()
+    {
+        await LoadKitchensAsync();
+        await LoadItemsAsync();
     }
 
     private async Task RefreshAsync(bool keepSelection = true)
@@ -992,6 +1075,7 @@
             CategoryId = item.CategoryId,
             ImagePath = item.ImagePath,
             SendsToKitchen = item.SendsToKitchen,
+            KitchenId = item.KitchenStationId ?? 0,
             // No price box on this dialog — sizes own the prices once an item exists.
             PriceRequired = false
         };
@@ -1019,7 +1103,8 @@
         {
             NameEng = variant.NameEng,
             NameUr = variant.NameUr ?? "",
-            Price = Money.ToEditString(variant.PricePaisa)
+            Price = Money.ToEditString(variant.PricePaisa),
+            Code = variant.Code ?? ""
         };
         StartForm(_variantForm);
         _variantFormOpen = true;
@@ -1054,6 +1139,7 @@
         var urdu = _itemForm.NameUr;
         var image = _itemForm.ImagePath;
         var toKitchen = _itemForm.SendsToKitchen;
+        int? kitchenId = _itemForm.KitchenId == 0 ? null : _itemForm.KitchenId;
 
         if (_editingItem)
         {
@@ -1063,7 +1149,7 @@
             var categoryId = _itemForm.CategoryId;
 
             await RunSaveAsync(
-                () => ItemAdmin.UpdateAsync(id.Value, categoryId, name, urdu, image, toKitchen),
+                () => ItemAdmin.UpdateAsync(id.Value, categoryId, name, urdu, image, toKitchen, kitchenId),
                 "Item updated",
                 "Couldn't save that item. Try again.",
                 ItemFieldMap);
@@ -1078,12 +1164,13 @@
 
         var newCategoryId = _selectedCategoryId.Value;
         var recipe = _itemRecipe;
+        var code = _itemForm.Code;
 
         await RunSaveAsync(
             () => ItemAdmin.CreateAsync(
                 newCategoryId, name, urdu,
-                new VariantDraft(MenuItemAdminService.DefaultVariantName, null, paisa),
-                image, recipe, toKitchen),
+                new VariantDraft(MenuItemAdminService.DefaultVariantName, null, paisa, code),
+                image, recipe, toKitchen, kitchenId),
             $"{name.Trim()} added",
             "Couldn't create that item. Try again.",
             ItemFieldMap);
@@ -1097,6 +1184,7 @@
 
         var name = _variantForm.NameEng;
         var urdu = _variantForm.NameUr;
+        var code = _variantForm.Code;
 
         if (_editingVariant)
         {
@@ -1104,7 +1192,7 @@
             if (id is null) return;
 
             await RunSaveAsync(
-                () => VariantAdmin.UpdateAsync(id.Value, name, urdu, paisa),
+                () => VariantAdmin.UpdateAsync(id.Value, name, urdu, paisa, code),
                 "Size updated",
                 "Couldn't save that size. Try again.",
                 VariantFieldMap);
@@ -1116,7 +1204,7 @@
         if (itemId is null) return;
 
         await RunSaveAsync(
-            () => VariantAdmin.CreateAsync(itemId.Value, name, urdu, paisa),
+            () => VariantAdmin.CreateAsync(itemId.Value, name, urdu, paisa, code),
             $"{name.Trim()} added",
             "Couldn't create that size. Try again.",
             VariantFieldMap);
@@ -1326,7 +1414,10 @@
         ["InvalidPrice"] = nameof(ItemFormModel.Price),
         ["InvalidImage"] = nameof(ItemFormModel.ImagePath),
         ["CategoryNotFound"] = nameof(ItemFormModel.CategoryId),
-        ["CategoryInactive"] = nameof(ItemFormModel.CategoryId)
+        ["CategoryInactive"] = nameof(ItemFormModel.CategoryId),
+        ["KitchenNotFound"] = nameof(ItemFormModel.KitchenId),
+        ["InvalidCode"] = nameof(ItemFormModel.Code),
+        ["DuplicateCode"] = nameof(ItemFormModel.Code)
     };
 
     private static readonly Dictionary<string, string> VariantFieldMap = new()
@@ -1334,7 +1425,9 @@
         ["VariantNameRequired"] = nameof(VariantFormModel.NameEng),
         ["DuplicateVariantName"] = nameof(VariantFormModel.NameEng),
         ["NameUrTooLong"] = nameof(VariantFormModel.NameUr),
-        ["InvalidPrice"] = nameof(VariantFormModel.Price)
+        ["InvalidPrice"] = nameof(VariantFormModel.Price),
+        ["InvalidCode"] = nameof(VariantFormModel.Code),
+        ["DuplicateCode"] = nameof(VariantFormModel.Code)
     };
 
     // ---- row actions ----
@@ -1635,6 +1728,13 @@
         /// </summary>
         public bool SendsToKitchen { get; set; } = true;
 
+        /// <summary>0 is the default kitchen. The page turns it into null before the service.</summary>
+        public int KitchenId { get; set; }
+
+        /// <summary>Only on create, where it goes onto the Regular size. Case is ignored.</summary>
+        [RegularExpression("^[A-Za-z0-9]{0,8}$", ErrorMessage = "Letters and numbers only, up to 8.")]
+        public string Code { get; set; } = "";
+
         /// <summary>
         /// Set by the dialog that opens this. Not a field — it decides whether Price is part of
         /// the form at all.
@@ -1674,5 +1774,8 @@
         [Required(ErrorMessage = "Enter a price.")]
         [RegularExpression(@"^\d{1,7}(\.\d{1,2})?$", ErrorMessage = "Numbers only, up to two decimal places.")]
         public string Price { get; set; } = "";
+
+        [RegularExpression("^[A-Za-z0-9]{0,8}$", ErrorMessage = "Letters and numbers only, up to 8.")]
+        public string Code { get; set; } = "";
     }
 }

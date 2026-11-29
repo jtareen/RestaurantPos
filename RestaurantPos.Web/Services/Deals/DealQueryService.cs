@@ -39,7 +39,8 @@ public sealed class DealQueryService(IDbContextFactory<AppDbContext> factory)
                 d.IsAvailable,
                 d.SortOrder,
                 d.DealItems.Count(),
-                d.DealItems.Sum(di => (int?)(di.Quantity * di.MenuItemVariant.PricePaisa)) ?? 0))
+                d.DealItems.Sum(di => (int?)(di.Quantity * di.MenuItemVariant.PricePaisa)) ?? 0,
+                d.Code))
             .ToListAsync(ct);
     }
 

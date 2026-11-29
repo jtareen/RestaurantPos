@@ -29,7 +29,10 @@ public sealed record MenuItemRow(
     int DefaultPricePaisa,
     int MinPricePaisa,
     int MaxPricePaisa,
-    int AvailableVariantCount)
+    int AvailableVariantCount,
+    int? KitchenStationId,
+    string? KitchenName,
+    IReadOnlyList<string> Codes)
 {
     /// <summary>One price when there is one size, a range when there are several.</summary>
     public string PriceText => Money.FormatRange(MinPricePaisa, MaxPricePaisa);
@@ -52,7 +55,8 @@ public sealed record VariantRow(
     int SortOrder,
     int DealCount,
     int RecipeLineCount = 0,
-    decimal FoodCostPaisa = 0m)
+    decimal FoodCostPaisa = 0m,
+    string? Code = null)
 {
     public bool HasRecipe => RecipeLineCount > 0;
 
@@ -85,7 +89,8 @@ public sealed record DealRow(
     bool IsAvailable,
     int SortOrder,
     int ComponentCount,
-    int ComponentsValuePaisa)
+    int ComponentsValuePaisa,
+    string? Code = null)
 {
     /// <summary>What the same items would cost ordered separately, minus the bundle price.</summary>
     public int SavingPaisa => ComponentsValuePaisa - PricePaisa;
@@ -178,4 +183,4 @@ public sealed class RecipeLineDraft
 }
 
 /// <summary>What a variant needs to exist. Used when creating an item and its first size together.</summary>
-public sealed record VariantDraft(string NameEng, string? NameUr, int PricePaisa);
+public sealed record VariantDraft(string NameEng, string? NameUr, int PricePaisa, string? Code = null);

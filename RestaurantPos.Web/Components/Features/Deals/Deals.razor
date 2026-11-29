@@ -101,6 +101,12 @@
                        @bind-Value="_form.Price"
                        For="@(() => _form.Price)" />
 
+            <FormInput Label="Code" Disabled="@_saving"
+                       Placeholder="e.g. D1" MaxLength="@MenuCodeRules.MaxLength"
+                       Hint="Optional. Letters and numbers, for typing on the POS. Can't match a size's code."
+                       @bind-Value="_form.Code"
+                       For="@(() => _form.Code)" />
+
             <ImageUploadField Label="Photo" Profile="ImageProfile.Deal"
                               Name="@_form.NameEng" Disabled="@_saving"
                               @bind-Value="_form.ImagePath" />
@@ -345,7 +351,8 @@
             NameUr = deal.NameUr ?? "",
             Description = deal.Description ?? "",
             Price = Money.ToEditString(deal.PricePaisa),
-            ImagePath = deal.ImagePath
+            ImagePath = deal.ImagePath,
+            Code = deal.Code ?? ""
         };
         StartForm(_form);
         _formOpen = true;
@@ -406,6 +413,7 @@
         var urdu = _form.NameUr;
         var description = _form.Description;
         var image = _form.ImagePath;
+        var code = _form.Code;
 
         if (_editing)
         {
@@ -413,7 +421,7 @@
             if (id is null) return;
 
             await RunSaveAsync(
-                () => DealAdmin.UpdateAsync(id.Value, name, urdu, description, paisa, image),
+                () => DealAdmin.UpdateAsync(id.Value, name, urdu, description, paisa, image, code),
                 "Deal updated",
                 "Couldn't save that deal. Try again.");
 
@@ -429,7 +437,7 @@
         var components = _components.ToList();
 
         await RunSaveAsync(
-            () => DealAdmin.CreateAsync(name, urdu, description, paisa, components, image),
+            () => DealAdmin.CreateAsync(name, urdu, description, paisa, components, image, code),
             $"{name.Trim()} created",
             "Couldn't create that deal. Try again.");
     }
@@ -510,7 +518,9 @@
         ["NameUrTooLong"] = nameof(DealFormModel.NameUr),
         ["DescriptionTooLong"] = nameof(DealFormModel.Description),
         ["InvalidPrice"] = nameof(DealFormModel.Price),
-        ["InvalidImage"] = nameof(DealFormModel.ImagePath)
+        ["InvalidImage"] = nameof(DealFormModel.ImagePath),
+        ["InvalidCode"] = nameof(DealFormModel.Code),
+        ["DuplicateCode"] = nameof(DealFormModel.Code)
     };
 
     // ---- row actions ----
@@ -615,5 +625,9 @@
 
         /// <summary>Stored image key, set by the upload field. Nothing here is user-typed.</summary>
         public string? ImagePath { get; set; }
+
+        /// <summary>Optional POS code. Case is ignored; the service stores it upper-case.</summary>
+        [RegularExpression("^[A-Za-z0-9]{0,8}$", ErrorMessage = "Letters and numbers only, up to 8.")]
+        public string Code { get; set; } = "";
     }
 }

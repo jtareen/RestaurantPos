@@ -75,7 +75,15 @@ public sealed class MenuQueryService(IDbContextFactory<AppDbContext> factory)
                 i.Variants.Where(v => v.IsDefault).Select(v => (int?)v.PricePaisa).FirstOrDefault() ?? 0,
                 i.Variants.Min(v => (int?)v.PricePaisa) ?? 0,
                 i.Variants.Max(v => (int?)v.PricePaisa) ?? 0,
-                i.Variants.Count(v => v.IsAvailable)))
+                i.Variants.Count(v => v.IsAvailable),
+                i.KitchenStationId,
+                i.KitchenStation != null ? i.KitchenStation.Name : null,
+                i.Variants
+                    .Where(v => v.Code != null)
+                    .OrderBy(v => v.SortOrder)
+                    .ThenBy(v => v.NameEng)
+                    .Select(v => v.Code!)
+                    .ToList()))
             .ToListAsync(ct);
     }
 
@@ -93,7 +101,15 @@ public sealed class MenuQueryService(IDbContextFactory<AppDbContext> factory)
                 i.Variants.Where(v => v.IsDefault).Select(v => (int?)v.PricePaisa).FirstOrDefault() ?? 0,
                 i.Variants.Min(v => (int?)v.PricePaisa) ?? 0,
                 i.Variants.Max(v => (int?)v.PricePaisa) ?? 0,
-                i.Variants.Count(v => v.IsAvailable)))
+                i.Variants.Count(v => v.IsAvailable),
+                i.KitchenStationId,
+                i.KitchenStation != null ? i.KitchenStation.Name : null,
+                i.Variants
+                    .Where(v => v.Code != null)
+                    .OrderBy(v => v.SortOrder)
+                    .ThenBy(v => v.NameEng)
+                    .Select(v => v.Code!)
+                    .ToList()))
             .FirstOrDefaultAsync(ct);
     }
 
@@ -120,7 +136,8 @@ public sealed class MenuQueryService(IDbContextFactory<AppDbContext> factory)
                 v.RecipeLines.Count(),
                 // Live, from the moving average each ingredient currently carries. Never stored,
                 // so it follows the purchase prices it came from.
-                v.RecipeLines.Sum(r => (decimal?)(r.QuantityBase * r.InventoryItem.AvgCostPerBasePaisa)) ?? 0m))
+                v.RecipeLines.Sum(r => (decimal?)(r.QuantityBase * r.InventoryItem.AvgCostPerBasePaisa)) ?? 0m,
+                v.Code))
             .ToListAsync(ct);
     }
 

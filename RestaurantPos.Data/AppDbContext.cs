@@ -29,6 +29,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<MenuItemVariant> MenuItemVariants => Set<MenuItemVariant>();
     public DbSet<Deal> Deals => Set<Deal>();
     public DbSet<DealItem> DealItems => Set<DealItem>();
+    public DbSet<KitchenStation> KitchenStations => Set<KitchenStation>();
 
     // --- Ordering ---
     public DbSet<RestaurantSettings> Settings => Set<RestaurantSettings>();

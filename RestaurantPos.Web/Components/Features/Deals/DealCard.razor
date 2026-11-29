@@ -53,6 +53,11 @@
     <div class="deal-meta">
         <TagPill Text="@($"{Deal.ComponentCount} item{(Deal.ComponentCount == 1 ? "" : "s")}")" />
 
+        @if (Deal.Code is not null)
+        {
+            <TagPill Text="@($"Code {Deal.Code}")" Tone="TagPill.PillTone.Info" />
+        }
+
         @if (!Deal.IsAvailable)
         {
             <TagPill Text="Off menu" Tone="TagPill.PillTone.Warning" />

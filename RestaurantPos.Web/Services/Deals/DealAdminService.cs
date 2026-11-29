@@ -25,7 +25,8 @@ public sealed class DealAdminService(
         ["ux_deal_name_eng"] =
             new OperationError("DuplicateDealName", "A deal with this name already exists."),
         ["ux_deal_item_deal_variant"] =
-            new OperationError("DuplicateComponent", "That item is already in this deal. Change its quantity instead.")
+            new OperationError("DuplicateComponent", "That item is already in this deal. Change its quantity instead."),
+        ["ux_deal_code"] = MenuCodeRules.DuplicateError
     };
 
     public async Task<OperationResult> CreateAsync(
@@ -35,14 +36,16 @@ public sealed class DealAdminService(
         int pricePaisa,
         IReadOnlyCollection<DealComponentDraft> components,
         string? imagePath = null,
+        string? code = null,
         CancellationToken ct = default)
     {
         var name = (nameEng ?? "").Trim();
         var urdu = Clean(nameUr);
         var desc = Clean(description);
         var image = Clean(imagePath);
+        var cleanCode = MenuCodeRules.Normalize(code);
 
-        var invalid = Validate(name, urdu, desc, pricePaisa, imagePath, image);
+        var invalid = Validate(name, urdu, desc, pricePaisa, imagePath, image) ?? MenuCodeRules.Validate(cleanCode);
         if (invalid is not null) return invalid;
 
         var merged = Merge(components);
@@ -57,6 +60,9 @@ public sealed class DealAdminService(
         var clash = await FindClashAsync(db, name, excludeId: null, ct);
         if (clash is not null) return clash;
 
+        var codeClash = await MenuCodeRules.FindClashAsync(db, cleanCode, excludeVariantId: null, excludeDealId: null, ct);
+        if (codeClash is not null) return codeClash;
+
         // At creation the components must be things the restaurant is actually selling today.
         var usable = await ValidateVariantsAsync(db, merged.Keys, requireAvailable: true, ct);
         if (usable is not null) return usable;
@@ -70,6 +76,7 @@ public sealed class DealAdminService(
             Description = desc,
             PricePaisa = pricePaisa,
             ImagePath = image,
+            Code = cleanCode,
             IsAvailable = true,
             SortOrder = last + 1,
             CreatedAtUtc = DateTime.UtcNow
@@ -91,14 +98,15 @@ public sealed class DealAdminService(
     /// </summary>
     public async Task<OperationResult> UpdateAsync(
         int id, string nameEng, string? nameUr, string? description, int pricePaisa,
-        string? imagePath = null, CancellationToken ct = default)
+        string? imagePath = null, string? code = null, CancellationToken ct = default)
     {
         var name = (nameEng ?? "").Trim();
         var urdu = Clean(nameUr);
         var desc = Clean(description);
         var image = Clean(imagePath);
+        var cleanCode = MenuCodeRules.Normalize(code);
 
-        var invalid = Validate(name, urdu, desc, pricePaisa, imagePath, image);
+        var invalid = Validate(name, urdu, desc, pricePaisa, imagePath, image) ?? MenuCodeRules.Validate(cleanCode);
         if (invalid is not null) return invalid;
 
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -108,6 +116,11 @@ public sealed class DealAdminService(
 
         var clash = await FindClashAsync(db, name, excludeId: id, ct);
         if (clash is not null) return clash;
+
+        var codeClash = await MenuCodeRules.FindClashAsync(db, cleanCode, excludeVariantId: null, excludeDealId: id, ct);
+        if (codeClash is not null) return codeClash;
+
+        deal.Code = cleanCode;
 
         deal.NameEng = name;
         deal.NameUr = urdu;

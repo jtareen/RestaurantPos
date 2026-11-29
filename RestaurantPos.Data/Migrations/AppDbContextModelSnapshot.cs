@@ -698,6 +698,11 @@ namespace RestaurantPos.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("Code")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)")
+                        .HasColumnName("code");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at_utc");
@@ -744,12 +749,18 @@ namespace RestaurantPos.Data.Migrations
                     b.HasKey("Id")
                         .HasName("pk_deal");
 
+                    b.HasIndex("Code")
+                        .IsUnique()
+                        .HasDatabaseName("ux_deal_code");
+
                     b.HasIndex("NameEng")
                         .IsUnique()
                         .HasDatabaseName("ux_deal_name_eng");
 
                     b.ToTable("deal", null, t =>
                         {
+                            t.HasCheckConstraint("ck_deal_code", "code IS NULL OR code ~ '^[A-Z0-9]{1,8}$'");
+
                             t.HasCheckConstraint("ck_deal_price_non_negative", "price_paisa >= 0");
                         });
                 });
@@ -1196,6 +1207,48 @@ namespace RestaurantPos.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("RestaurantPos.Data.Entities.KitchenStation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at_utc");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("name");
+
+                    b.Property<int>("SortOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("sort_order");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at_utc");
+
+                    b.HasKey("Id")
+                        .HasName("pk_kitchen_station");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("ux_kitchen_station_name");
+
+                    b.ToTable("kitchen_station", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_kitchen_station_name", "length(trim(name)) > 0");
+                        });
+                });
+
             modelBuilder.Entity("RestaurantPos.Data.Entities.MenuCategory", b =>
                 {
                     b.Property<int>("Id")
@@ -1270,6 +1323,10 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_available");
 
+                    b.Property<int?>("KitchenStationId")
+                        .HasColumnType("integer")
+                        .HasColumnName("kitchen_station_id");
+
                     b.Property<int>("MenuCategoryId")
                         .HasColumnType("integer")
                         .HasColumnName("menu_category_id");
@@ -1304,6 +1361,9 @@ namespace RestaurantPos.Data.Migrations
                     b.HasKey("Id")
                         .HasName("pk_menu_item");
 
+                    b.HasIndex("KitchenStationId")
+                        .HasDatabaseName("ix_menu_item_kitchen_station_id");
+
                     b.HasIndex("MenuCategoryId", "NameEng")
                         .IsUnique()
                         .HasDatabaseName("ux_menu_item_category_name");
@@ -1319,6 +1379,11 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnName("id");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Code")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)")
+                        .HasColumnName("code");
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone")
@@ -1366,6 +1431,10 @@ namespace RestaurantPos.Data.Migrations
                     b.HasKey("Id")
                         .HasName("pk_menu_item_variant");
 
+                    b.HasIndex("Code")
+                        .IsUnique()
+                        .HasDatabaseName("ux_variant_code");
+
                     b.HasIndex("MenuItemId")
                         .IsUnique()
                         .HasDatabaseName("ux_variant_default_per_item")
@@ -1377,6 +1446,8 @@ namespace RestaurantPos.Data.Migrations
 
                     b.ToTable("menu_item_variant", null, t =>
                         {
+                            t.HasCheckConstraint("ck_variant_code", "code IS NULL OR code ~ '^[A-Z0-9]{1,8}$'");
+
                             t.HasCheckConstraint("ck_variant_price_non_negative", "price_paisa >= 0");
                         });
                 });
@@ -3320,12 +3391,20 @@ namespace RestaurantPos.Data.Migrations
 
             modelBuilder.Entity("RestaurantPos.Data.Entities.MenuItem", b =>
                 {
+                    b.HasOne("RestaurantPos.Data.Entities.KitchenStation", "KitchenStation")
+                        .WithMany("MenuItems")
+                        .HasForeignKey("KitchenStationId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_menu_item_kitchen_station_kitchen_station_id");
+
                     b.HasOne("RestaurantPos.Data.Entities.MenuCategory", "MenuCategory")
                         .WithMany("MenuItems")
                         .HasForeignKey("MenuCategoryId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_menu_item_menu_category_menu_category_id");
+
+                    b.Navigation("KitchenStation");
 
                     b.Navigation("MenuCategory");
                 });
@@ -3791,6 +3870,11 @@ namespace RestaurantPos.Data.Migrations
                     b.Navigation("RecipeLines");
 
                     b.Navigation("Stock");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.KitchenStation", b =>
+                {
+                    b.Navigation("MenuItems");
                 });
 
             modelBuilder.Entity("RestaurantPos.Data.Entities.MenuCategory", b =>
