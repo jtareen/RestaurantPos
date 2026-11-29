@@ -174,9 +174,12 @@ public sealed class OrderStatusService(
     /// Allowed from any stage, not only the last: at a take-away counter the customer pays when
     /// the food is handed over, and making someone tap through three stages first would only
     /// train them to tap through screens. Paying early is a decision, not a mistake.
+    ///
+    /// Whether the receipt prints is the owner's setting, decided here rather than in the dialog:
+    /// <paramref name="printReceipt"/> only counts when the setting is Ask.
     /// </summary>
-    public async Task<(OperationResult Result, PrintResult Print)> CompleteAsync(
-        int orderId, CancellationToken ct = default)
+    public async Task<(OperationResult Result, PrintResult Print, bool ReceiptPrinted)> CompleteAsync(
+        int orderId, bool printReceipt = true, CancellationToken ct = default)
     {
         var move = await TransitionAsync(
             orderId,
@@ -189,11 +192,24 @@ public sealed class OrderStatusService(
                 ? null
                 : OperationResult.Fail("Empty", "There's nothing left on this order to pay for."));
 
-        if (!move.Succeeded) return (move, PrintResult.Ok());
+        if (!move.Succeeded) return (move, PrintResult.Ok(), false);
+
+        // Read after the payment commits, so the setting at the moment of payment wins over
+        // whatever the dialog showed when it opened.
+        var mode = await ReceiptPrintModeAsync(ct);
+
+        var shouldPrint = mode switch
+        {
+            ReceiptPrintMode.Never => false,
+            ReceiptPrintMode.Ask => printReceipt,
+            _ => true
+        };
+
+        if (!shouldPrint) return (OperationResult.Success, PrintResult.Ok(), false);
 
         var print = await printing.PrintBillAsync(orderId, isProforma: false, ct: ct);
 
-        return (OperationResult.Success, print);
+        return (OperationResult.Success, print, true);
     }
 
     /// <summary>
@@ -348,6 +364,19 @@ public sealed class OrderStatusService(
             "Order {OrderNum} voided by {UserId} on day {DayId}", order.OrderNum, userId, day.Id);
 
         return OperationResult.Success;
+    }
+
+    // ---- helpers ----
+
+    /// <summary>A missing settings row prints, as payment always did.</summary>
+    private async Task<ReceiptPrintMode> ReceiptPrintModeAsync(CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => (ReceiptPrintMode?)s.ReceiptPrintMode)
+            .FirstOrDefaultAsync(ct) ?? ReceiptPrintMode.Always;
     }
 
     // ---- shared transition ----

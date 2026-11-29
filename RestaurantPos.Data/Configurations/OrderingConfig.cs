@@ -55,6 +55,9 @@ public class RestaurantSettingsConfig : IEntityTypeConfiguration<RestaurantSetti
 
             t.HasCheckConstraint("ck_settings_purchase_tax_rate_range",
                 "purchase_tax_rate IS NULL OR (purchase_tax_rate >= 0 AND purchase_tax_rate <= 100)");
+
+            t.HasCheckConstraint("ck_settings_receipt_print_mode",
+                EnumSql.In<ReceiptPrintMode>("receipt_print_mode"));
         });
 
         b.HasKey(x => x.Id);
@@ -84,6 +87,13 @@ public class RestaurantSettingsConfig : IEntityTypeConfiguration<RestaurantSetti
         // Default true for existing rows. The sentinel matches the CLR default, so EF still sends
         // an explicit false on insert instead of leaving it to the column default.
         b.Property(x => x.WaitersCanSignIn).IsRequired().HasDefaultValue(true).HasSentinel(true);
+
+        // Default 'always' for existing rows: today's behaviour. Always is also the CLR default
+        // and the sentinel, so a new row left at Always takes the column default — the same value.
+        b.Property(x => x.ReceiptPrintMode)
+            .HasConversion(new SnakeCaseEnumConverter<ReceiptPrintMode>())
+            .IsRequired().HasMaxLength(10)
+            .HasDefaultValue(ReceiptPrintMode.Always).HasSentinel(ReceiptPrintMode.Always);
     }
 }
 

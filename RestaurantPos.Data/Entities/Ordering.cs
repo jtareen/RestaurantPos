@@ -66,6 +66,14 @@ public class RestaurantSettings
     /// </summary>
     public bool WaitersCanSignIn { get; set; } = true;
 
+    // --- Payment ---
+
+    /// <summary>
+    /// Whether taking payment prints the final receipt. Always by default, so an update changes
+    /// nothing until the owner picks otherwise.
+    /// </summary>
+    public ReceiptPrintMode ReceiptPrintMode { get; set; } = ReceiptPrintMode.Always;
+
     public DateTime? UpdatedAtUtc { get; set; }
 }
 

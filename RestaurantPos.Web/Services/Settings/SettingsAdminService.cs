@@ -146,6 +146,40 @@ public sealed class SettingsAdminService(
         return OperationResult.Success;
     }
 
+    /// <summary>
+    /// Whether taking payment prints the final receipt. Read by OrderStatusService on every
+    /// payment, so it takes effect on the next one. Owner only.
+    /// </summary>
+    public async Task<OperationResult> SetReceiptPrintModeAsync(
+        ReceiptPrintMode mode, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null || !isOwner)
+        {
+            return OperationResult.Fail("Forbidden", "Only the owner can change this.");
+        }
+
+        // The value round-trips through the browser; an undefined one would trip the check
+        // constraint and surface as an unhandled database error instead of a message.
+        if (!Enum.IsDefined(mode))
+        {
+            return OperationResult.Fail("InvalidReceiptPrintMode", "Choose one of the options.");
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var settings = await LoadAsync(db, ct);
+        if (settings is null) return Missing;
+
+        settings.ReceiptPrintMode = mode;
+        settings.UpdatedAtUtc = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+
+        return OperationResult.Success;
+    }
+
     // ---- helpers ----
 
     private static OperationResult Missing =>

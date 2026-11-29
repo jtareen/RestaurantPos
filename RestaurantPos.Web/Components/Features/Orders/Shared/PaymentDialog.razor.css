@@ -102,3 +102,9 @@
         font-size: 1.125rem;
         font-weight: 700;
     }
+
+.pay-print {
+    margin-top: 0.75rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--mud-palette-lines-default);
+}

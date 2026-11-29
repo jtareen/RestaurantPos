@@ -195,3 +195,18 @@ public enum SupplierLedgerEntryType
     Payment,
     Adjustment
 }
+
+/// <summary>
+/// always | ask | never
+///
+/// Whether taking payment prints the final receipt. Always is first so the CLR default is the
+/// behaviour every restaurant had before this setting existed. Ask puts a "Print receipt" box,
+/// ticked, on the payment dialog; the service still decides, so Always and Never hold whatever
+/// the page sends.
+/// </summary>
+public enum ReceiptPrintMode
+{
+    Always,
+    Ask,
+    Never
+}

@@ -556,7 +556,7 @@
         _payTarget = null;
     }
 
-    private async Task ConfirmPaymentAsync()
+    private async Task ConfirmPaymentAsync(bool printReceipt)
     {
         if (_payTarget is null || _busy) return;
 
@@ -565,7 +565,7 @@
 
         try
         {
-            var (result, print) = await Status.CompleteAsync(order.Id);
+            var (result, print, receiptPrinted) = await Status.CompleteAsync(order.Id, printReceipt);
 
             if (!result.Succeeded)
             {
@@ -576,9 +576,11 @@
             Notify(order, OrderStatus.Completed, $"Order #{order.OrderNum} paid");
 
             Snackbar.Add(
-                print.Succeeded
-                    ? $"#{order.OrderNum} paid."
-                    : $"#{order.OrderNum} paid, but the receipt didn't print — {print.Error} Reprint from History.",
+                !receiptPrinted
+                    ? $"#{order.OrderNum} paid. No receipt printed."
+                    : print.Succeeded
+                        ? $"#{order.OrderNum} paid."
+                        : $"#{order.OrderNum} paid, but the receipt didn't print — {print.Error} Reprint from History.",
                 print.Succeeded ? Severity.Success : Severity.Warning);
 
             ClosePayment();
