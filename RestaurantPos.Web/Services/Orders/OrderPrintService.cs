@@ -473,23 +473,36 @@ public sealed class OrderPrintService(
             .Distinct()
             .ToList();
 
-        var kitchens = await db.Set<MenuItem>().AsNoTracking()
+        var rows = await db.Set<MenuItem>().AsNoTracking()
             .Where(i => menuItemIds.Contains(i.Id) && i.KitchenStationId != null)
             .Select(i => new
             {
-                i.Id,
+                MenuItemId = i.Id,
                 KitchenId = i.KitchenStationId!.Value,
                 i.KitchenStation!.Name,
                 i.KitchenStation.SortOrder
             })
-            .ToDictionaryAsync(x => x.Id, ct);
+            .ToListAsync(ct);
+
+        // Two lookups, so the grouping key is the kitchen id alone. Keying on a per-item row
+        // put every dish on its own ticket, and split a deal's components across tickets.
+        var kitchenOf = rows.ToDictionary(r => r.MenuItemId, r => r.KitchenId);
+
+        var kitchens = rows
+            .GroupBy(r => r.KitchenId)
+            .ToDictionary(g => g.Key, g => (g.First().Name, g.First().SortOrder));
 
         return lines
-            .GroupBy(l => l.MenuItemId is { } id && kitchens.TryGetValue(id, out var k) ? k : null)
+            .GroupBy(l => l.MenuItemId is { } id && kitchenOf.TryGetValue(id, out var kitchenId)
+                ? kitchenId
+                : (int?)null)
             .OrderBy(g => g.Key is null ? 0 : 1)
-            .ThenBy(g => g.Key?.SortOrder ?? 0)
-            .ThenBy(g => g.Key?.KitchenId ?? 0)
-            .Select(g => new KitchenGroup(g.Key?.KitchenId, g.Key?.Name, g.ToList()))
+            .ThenBy(g => g.Key is { } id ? kitchens[id].SortOrder : 0)
+            .ThenBy(g => g.Key ?? 0)
+            .Select(g => new KitchenGroup(
+                g.Key,
+                g.Key is { } id ? kitchens[id].Name : null,
+                g.ToList()))
             .ToList();
     }
 
