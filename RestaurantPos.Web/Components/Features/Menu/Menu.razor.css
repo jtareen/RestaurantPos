@@ -57,6 +57,14 @@
     color: var(--mud-palette-text-secondary);
 }
 
+/* Kitchen pill and codes on one line. Same gap as .mm-item-tags so pills space alike. */
+.mm-codes-line {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    flex-wrap: wrap;
+}
+
 .mm-item-tags {
     display: flex;
     align-items: center;

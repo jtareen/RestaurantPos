@@ -152,9 +152,20 @@
                                                     <span class="mm-name-urdu" dir="rtl" lang="ur">@context.NameUr</span>
                                                 }
 
-                                                @if (context.Codes.Count > 0)
+                                                @if (context.KitchenName is not null || context.Codes.Count > 0)
                                                 {
-                                                    <span class="mm-codes">@string.Join(" · ", context.Codes)</span>
+                                                    <span class="mm-codes-line">
+                                                        @* The default kitchen is unmarked: only the exception earns a pill. *@
+                                                        @if (context.KitchenName is not null)
+                                                        {
+                                                            <TagPill Text="@context.KitchenName" Tone="TagPill.PillTone.Info" />
+                                                        }
+
+                                                        @if (context.Codes.Count > 0)
+                                                        {
+                                                            <span class="mm-codes">@string.Join(" · ", context.Codes)</span>
+                                                        }
+                                                    </span>
                                                 }
                                             </div>
 
@@ -178,12 +189,6 @@
                                                 @if (!context.SendsToKitchen)
                                                 {
                                                     <TagPill Text="Counter" />
-                                                }
-
-                                                @* Same rule: the default kitchen is unmarked. *@
-                                                @if (context.KitchenName is not null)
-                                                {
-                                                    <TagPill Text="@context.KitchenName" Tone="TagPill.PillTone.Info" />
                                                 }
                                             </div>
                                         </div>
