@@ -25,7 +25,8 @@ public sealed class MenuItemAdminService(
         ["ux_menu_item_category_name"] =
             new OperationError("DuplicateItemName", "This category already has an item with that name."),
         ["ux_variant_item_name"] =
-            new OperationError("DuplicateVariantName", "That size name is already used on this item.")
+            new OperationError("DuplicateVariantName", "That size name is already used on this item."),
+        ["ux_variant_code"] = MenuCodeRules.DuplicateError
     };
 
     /// <summary>
@@ -40,13 +41,15 @@ public sealed class MenuItemAdminService(
         string? imagePath = null,
         IReadOnlyList<RecipeLineDraft>? recipe = null,
         bool sendsToKitchen = true,
+        int? kitchenStationId = null,
         CancellationToken ct = default)
     {
         var name = (nameEng ?? "").Trim();
         var urdu = Clean(nameUr);
         var image = CleanImage(imagePath);
+        var code = MenuCodeRules.Normalize(firstVariant.Code);
 
-        var invalid = Validate(name, urdu, imagePath, image);
+        var invalid = Validate(name, urdu, imagePath, image) ?? MenuCodeRules.Validate(code);
         if (invalid is not null) return invalid;
 
         var variantName = string.IsNullOrWhiteSpace(firstVariant.NameEng)
@@ -77,6 +80,12 @@ public sealed class MenuItemAdminService(
             return DuplicateName(name);
         }
 
+        var kitchen = await ResolveKitchenAsync(db, sendsToKitchen, kitchenStationId, ct);
+        if (!kitchen.Result.Succeeded) return kitchen.Result;
+
+        var codeClash = await MenuCodeRules.FindClashAsync(db, code, excludeVariantId: null, excludeDealId: null, ct);
+        if (codeClash is not null) return codeClash;
+
         // Shared with RecipeAdminService so the rules are stated once: positive quantities
         // only, one line per ingredient, and every ingredient still active.
         var prepared = await RecipeAdminService.PrepareAsync(db, recipe ?? [], ct);
@@ -93,6 +102,7 @@ public sealed class MenuItemAdminService(
             IsActive = true,
             IsAvailable = true,
             SendsToKitchen = sendsToKitchen,
+            KitchenStationId = kitchen.Id,
             SortOrder = await NextSortOrderAsync(db, categoryId, ct),
             CreatedAtUtc = now,
             Variants =
@@ -102,6 +112,7 @@ public sealed class MenuItemAdminService(
                     NameEng = variantName,
                     NameUr = Clean(firstVariant.NameUr),
                     PricePaisa = firstVariant.PricePaisa,
+                    Code = code,
                     // The only variant is necessarily the default.
                     IsDefault = true,
                     IsAvailable = true,
@@ -131,6 +142,7 @@ public sealed class MenuItemAdminService(
     public async Task<OperationResult> UpdateAsync(
         int id, int categoryId, string nameEng, string? nameUr, string? imagePath = null,
         bool sendsToKitchen = true,
+        int? kitchenStationId = null,
         CancellationToken ct = default)
     {
         var name = (nameEng ?? "").Trim();
@@ -141,6 +153,9 @@ public sealed class MenuItemAdminService(
         if (invalid is not null) return invalid;
 
         await using var db = await factory.CreateDbContextAsync(ct);
+
+        var kitchen = await ResolveKitchenAsync(db, sendsToKitchen, kitchenStationId, ct);
+        if (!kitchen.Result.Succeeded) return kitchen.Result;
 
         var item = await db.Set<MenuItem>().FirstOrDefaultAsync(i => i.Id == id, ct);
         if (item is null) return NotFound;
@@ -172,6 +187,7 @@ public sealed class MenuItemAdminService(
         // Changed freely, and only forwards: order lines carry their own snapshot of this, so
         // moving a drink to the kitchen next month leaves last week's reprints alone.
         item.SendsToKitchen = sendsToKitchen;
+        item.KitchenStationId = kitchen.Id;
         item.UpdatedAtUtc = DateTime.UtcNow;
 
         // Landing in the middle of another category's ordering would be arbitrary; the end of
@@ -369,6 +385,23 @@ public sealed class MenuItemAdminService(
             .AnyAsync(i => i.MenuCategoryId == categoryId
                            && i.NameEng.ToLower() == lowered
                            && (excludeId == null || i.Id != excludeId), ct);
+    }
+
+    /// <summary>
+    /// The kitchen to store. A counter item never reaches a kitchen, so it stores none whatever
+    /// was sent — the data cannot then say "served at the counter, made on the grill".
+    /// </summary>
+    private static async Task<(OperationResult Result, int? Id)> ResolveKitchenAsync(
+        AppDbContext db, bool sendsToKitchen, int? kitchenStationId, CancellationToken ct)
+    {
+        if (!sendsToKitchen || kitchenStationId is null) return (OperationResult.Success, null);
+
+        var exists = await db.Set<KitchenStation>().AsNoTracking()
+            .AnyAsync(k => k.Id == kitchenStationId, ct);
+
+        return exists
+            ? (OperationResult.Success, kitchenStationId)
+            : (OperationResult.Fail("KitchenNotFound", "That kitchen no longer exists. Pick another."), null);
     }
 
     private static async Task<int> NextSortOrderAsync(

@@ -58,13 +58,42 @@ public class MenuItem
     /// </summary>
     public bool SendsToKitchen { get; set; } = true;
 
+    /// <summary>
+    /// Which kitchen makes this. Null is the default kitchen, which is how every item behaved
+    /// before kitchens existed. Always null while <see cref="SendsToKitchen"/> is false: a
+    /// counter item reaches no kitchen at all.
+    /// </summary>
+    public int? KitchenStationId { get; set; }
+
     public int SortOrder { get; set; }
 
     public DateTime CreatedAtUtc { get; set; }
     public DateTime? UpdatedAtUtc { get; set; }
 
     public MenuCategory MenuCategory { get; set; } = null!;
+    public KitchenStation? KitchenStation { get; set; }
     public ICollection<MenuItemVariant> Variants { get; set; } = new List<MenuItemVariant>();
+}
+
+/// <summary>
+/// A kitchen an item is made in (Grill, Tandoor, Bar). Named "station" so it cannot be mistaken
+/// for the inventory "Kitchen" storage location, which is about where stock sits, not who cooks.
+///
+/// Owner-managed and optional: none exist until the owner adds one, and an item without one goes
+/// to the default kitchen. Hard-deleted, and only while no item points at it.
+/// </summary>
+public class KitchenStation
+{
+    public int Id { get; set; }
+
+    public string Name { get; set; } = "";
+
+    public int SortOrder { get; set; }
+
+    public DateTime CreatedAtUtc { get; set; }
+    public DateTime? UpdatedAtUtc { get; set; }
+
+    public ICollection<MenuItem> MenuItems { get; set; } = new List<MenuItem>();
 }
 
 /// <summary>
@@ -90,6 +119,12 @@ public class MenuItemVariant
 
     /// <summary>Temporary 86 for this size only.</summary>
     public bool IsAvailable { get; set; } = true;
+
+    /// <summary>
+    /// Optional short code typed on the POS to add exactly this size. Stored upper-case so
+    /// "b12" and "B12" are one code; unique across sizes and deals together.
+    /// </summary>
+    public string? Code { get; set; }
 
     public int SortOrder { get; set; }
 
@@ -122,6 +157,9 @@ public class Deal
     public string? ImagePath { get; set; }
 
     public bool IsAvailable { get; set; } = true;
+
+    /// <summary>Optional POS code. Shares one namespace with variant codes; stored upper-case.</summary>
+    public string? Code { get; set; }
 
     public int SortOrder { get; set; }
 
