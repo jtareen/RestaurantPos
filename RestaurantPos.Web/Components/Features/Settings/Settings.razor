@@ -81,6 +81,44 @@ else
                     </div>
                 </ChildContent>
             </TablePanel>
+
+            @* ---------------- payment ---------------- *@
+
+            <div style="margin-top: 16px;">
+                <TablePanel Title="Payment" Subtitle="What happens when you take payment">
+
+                    <Actions>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Outlined.Save"
+                                   Disabled="@(_savingPayment || !PaymentChanged)"
+                                   OnClick="SavePaymentAsync">
+                            @(_savingPayment ? "Saving" : "Save")
+                        </MudButton>
+                    </Actions>
+
+                    <ChildContent>
+                        <div class="set-body">
+                            @if (_paymentCtx is not null)
+                            {
+                                <EditForm EditContext="_paymentCtx" OnValidSubmit="SavePaymentAsync">
+                                    <FormRadioGroup T="ReceiptPrintMode" Label="Print receipt on payment"
+                                                    Disabled="@_savingPayment"
+                                                    Options="ReceiptPrintModeOptions"
+                                                    @bind-Value="_payment.ReceiptPrintMode"
+                                                    For="@(() => _payment.ReceiptPrintMode)" />
+
+                                    <EnterSubmit />
+                                </EditForm>
+                            }
+
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="set-note">
+                                Ask shows a "Print receipt" box when you take payment, ticked. A
+                                paid bill can always be printed later from Order history.
+                            </MudAlert>
+                        </div>
+                    </ChildContent>
+                </TablePanel>
+            </div>
         </div>
 
         @* ---------------- charges ---------------- *@
@@ -307,14 +345,25 @@ else
     private bool _loading = true;
     private bool _savingIdentity, _savingCharges;
     private bool _savingSignIn, _signInConfirmOpen, _waitersCanSignIn = true;
+    private bool _savingPayment;
 
     private IdentityModel _identity = new();
     private ChargesModel _charges = new();
+    private PaymentModel _payment = new();
 
     private EditContext? _identityCtx;
     private EditContext? _chargesCtx;
+    private EditContext? _paymentCtx;
     private ValidationMessageStore? _identityErrors;
     private ValidationMessageStore? _chargesErrors;
+    private ValidationMessageStore? _paymentErrors;
+
+    private static readonly IReadOnlyList<FormRadioOption<ReceiptPrintMode>> ReceiptPrintModeOptions =
+    [
+        new(ReceiptPrintMode.Always, "Always"),
+        new(ReceiptPrintMode.Ask, "Ask each time"),
+        new(ReceiptPrintMode.Never, "Never")
+    ];
 
     /// <summary>Round number for the worked example. Rs 1,000 in paisa.</summary>
     private const int PreviewSubtotalPaisa = 100_000;
@@ -340,6 +389,9 @@ else
         PreviewSubtotalPaisa, _charges.TaxType, _charges.TaxValue);
 
     private int PreviewTotalPaisa => PreviewSubtotalPaisa + PreviewServicePaisa + PreviewTaxPaisa;
+
+    private bool PaymentChanged =>
+        _settings is not null && _payment.ReceiptPrintMode != _settings.ReceiptPrintMode;
 
     // Both charges are worked out on the items total here. Whether tax should instead apply to
     // the items plus service charge is an ordering rule the order module will settle; when it
@@ -426,8 +478,14 @@ else
             TaxValue = ValueFor(_settings.TaxType, _settings.TaxRate, _settings.TaxAmountPaisa)
         };
 
+        _payment = new PaymentModel
+        {
+            ReceiptPrintMode = _settings.ReceiptPrintMode
+        };
+
         _identityCtx = StartForm(_identity, store => _identityErrors = store);
         _chargesCtx = StartForm(_charges, store => _chargesErrors = store);
+        _paymentCtx = StartForm(_payment, store => _paymentErrors = store);
     }
 
     /// <summary>Whichever of the two columns the type says is in use, as the text the box shows.</summary>
@@ -523,6 +581,36 @@ else
         }
     }
 
+    private async Task SavePaymentAsync()
+    {
+        if (_savingPayment || !PaymentChanged || _paymentCtx is null || !_paymentCtx.Validate()) return;
+
+        _savingPayment = true;
+
+        try
+        {
+            var result = await SettingsAdmin.SetReceiptPrintModeAsync(_payment.ReceiptPrintMode);
+
+            if (!result.Succeeded)
+            {
+                ApplyServerErrors(_paymentCtx, _paymentErrors, result, PaymentFieldMap);
+                return;
+            }
+
+            Snackbar.Add("Payment setting saved", Severity.Success);
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save payment setting");
+            Snackbar.Add("Couldn't save that. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _savingPayment = false;
+        }
+    }
+
     private async Task OnWaitersCanSignInChanged(bool on)
     {
         if (on)
@@ -610,6 +698,11 @@ else
         ["TaxAmountRequired"] = nameof(ChargesModel.TaxValue)
     };
 
+    private static readonly Dictionary<string, string> PaymentFieldMap = new()
+    {
+        ["InvalidReceiptPrintMode"] = nameof(PaymentModel.ReceiptPrintMode)
+    };
+
     // ---- form models ----
 
     public sealed class IdentityModel
@@ -626,6 +719,11 @@ else
 
         /// <summary>Stored image key, set by the upload field. Nothing here is user-typed.</summary>
         public string? LogoPath { get; set; }
+    }
+
+    public sealed class PaymentModel
+    {
+        public ReceiptPrintMode ReceiptPrintMode { get; set; } = ReceiptPrintMode.Always;
     }
 
     public sealed class ChargesModel : IValidatableObject

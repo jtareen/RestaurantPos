@@ -2160,6 +2160,14 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("numeric(5,2)")
                         .HasColumnName("purchase_tax_rate");
 
+                    b.Property<string>("ReceiptPrintMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("always")
+                        .HasColumnName("receipt_print_mode");
+
                     b.Property<string>("RestaurantName")
                         .IsRequired()
                         .HasMaxLength(120)
@@ -2224,6 +2232,8 @@ namespace RestaurantPos.Data.Migrations
                             t.HasCheckConstraint("ck_settings_purchase_tax_rate_range", "purchase_tax_rate IS NULL OR (purchase_tax_rate >= 0 AND purchase_tax_rate <= 100)");
 
                             t.HasCheckConstraint("ck_settings_purchase_tax_shape", "(purchase_tax_enabled AND purchase_tax_rate IS NOT NULL AND purchase_tax_mode IS NOT NULL)\r\nOR (NOT purchase_tax_enabled AND purchase_tax_rate IS NULL AND purchase_tax_mode IS NULL)");
+
+                            t.HasCheckConstraint("ck_settings_receipt_print_mode", "receipt_print_mode IN ('always', 'ask', 'never')");
 
                             t.HasCheckConstraint("ck_settings_singleton", "id = 1");
 

@@ -21,7 +21,8 @@ public sealed record RestaurantSettingsRow(
     decimal? TaxRate,
     int? TaxAmountPaisa,
     DateTime? UpdatedAtUtc,
-    bool WaitersCanSignIn);
+    bool WaitersCanSignIn,
+    ReceiptPrintMode ReceiptPrintMode);
 
 public sealed class SettingsQueryService(IDbContextFactory<AppDbContext> factory)
 {
@@ -48,7 +49,22 @@ public sealed class SettingsQueryService(IDbContextFactory<AppDbContext> factory
                 s.TaxRate,
                 s.TaxAmountPaisa,
                 s.UpdatedAtUtc,
-                s.WaitersCanSignIn))
+                s.WaitersCanSignIn,
+                s.ReceiptPrintMode))
             .FirstOrDefaultAsync(ct);
+    }
+
+    /// <summary>
+    /// The one column the payment dialog needs, to decide whether to show its "Print receipt"
+    /// box. Falls back to Always, today's behaviour, if the row is missing.
+    /// </summary>
+    public async Task<ReceiptPrintMode> GetReceiptPrintModeAsync(CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => (ReceiptPrintMode?)s.ReceiptPrintMode)
+            .FirstOrDefaultAsync(ct) ?? ReceiptPrintMode.Always;
     }
 }

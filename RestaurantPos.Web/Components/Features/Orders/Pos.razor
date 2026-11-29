@@ -826,7 +826,7 @@ else
         }
     }
 
-    private async Task ConfirmPaymentAsync()
+    private async Task ConfirmPaymentAsync(bool printReceipt)
     {
         if (_detail is null || _busy) return;
 
@@ -834,7 +834,7 @@ else
 
         try
         {
-            var (result, print) = await StatusService.CompleteAsync(_detail.Id);
+            var (result, print, receiptPrinted) = await StatusService.CompleteAsync(_detail.Id, printReceipt);
 
             if (!result.Succeeded)
             {
@@ -847,9 +847,11 @@ else
                 _detail.TakenByUserId, $"Order #{_detail.OrderNum} paid"));
 
             Snackbar.Add(
-                print.Succeeded
-                    ? $"#{_detail.OrderNum} paid."
-                    : $"#{_detail.OrderNum} paid, but the receipt didn't print — reprint from History.",
+                !receiptPrinted
+                    ? $"#{_detail.OrderNum} paid. No receipt printed."
+                    : print.Succeeded
+                        ? $"#{_detail.OrderNum} paid."
+                        : $"#{_detail.OrderNum} paid, but the receipt didn't print — reprint from History.",
                 print.Succeeded ? Severity.Success : Severity.Warning);
 
             _payOpen = false;
