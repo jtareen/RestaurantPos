@@ -100,6 +100,9 @@ builder.Services.AddScoped<MediaCleanupService>();
 // Users services
 builder.Services.AddScoped<UserAdminService>();
 builder.Services.AddScoped<UserSearchService>();
+// Singleton: the cookie check reads it on every request, and turning waiter sign-in off has to
+// reach every circuit.
+builder.Services.AddSingleton<WaiterSignInGate>();
 
 builder.Services.AddScoped<UserPreferenceService>();
 
@@ -234,6 +237,9 @@ builder.Services.AddAuthentication(options =>
 })
     .AddIdentityCookies();
 
+// After AddIdentityCookies, so it wraps Identity's own security-stamp check rather than losing it.
+builder.Services.ConfigureApplicationCookie(WaiterSignInCookieCheck.Apply);
+
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
     ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
 
@@ -323,6 +329,18 @@ catch (Exception ex)
 {
     app.Services.GetRequiredService<ILogger<Program>>()
         .LogError(ex, "Couldn't load backup settings");
+}
+
+// Defaults to allowing waiters if this fails, which is how every restaurant runs until the owner
+// turns it off.
+try
+{
+    await app.Services.GetRequiredService<WaiterSignInGate>().ReloadAsync();
+}
+catch (Exception ex)
+{
+    app.Services.GetRequiredService<ILogger<Program>>()
+        .LogError(ex, "Couldn't load the waiter sign-in setting");
 }
 
 // Startup work, not middleware: create the media folders before anything can upload into them.

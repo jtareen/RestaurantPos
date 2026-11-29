@@ -77,7 +77,11 @@
         // RedirectTo issues a real HTTP redirect rather than a client-side nav.
         if (HttpContext.User.Identity?.IsAuthenticated == true)
         {
-            RedirectManager.RedirectTo(ReturnUrl ?? HomeFor(HttpContext.User.IsInRole("Owner")));
+            // A manager can only open the POS, so any other ReturnUrl would bounce straight back
+            // here and loop.
+            RedirectManager.RedirectTo(IsManager(HttpContext.User)
+                ? "/pos"
+                : ReturnUrl ?? HomeFor(HttpContext.User.IsInRole("Owner")));
         }
 
         Input ??= new();
@@ -88,13 +92,26 @@
     {
         if (!editContext.Validate()) return;
 
+        // Looked up first because the principal isn't on this request until the next one. An
+        // inactive manager gets the same message as a wrong password, so Deactivate works.
+        var account = await SignInManager.UserManager.FindByNameAsync(Input.UserName);
+        var isManager = account is not null
+            && await SignInManager.UserManager.IsInRoleAsync(account, Roles.Manager)
+            && !await SignInManager.UserManager.IsInRoleAsync(account, Roles.Owner);
+
+        if (isManager && !account!.IsActive)
+        {
+            errorMessage = "That username and password don't match.";
+            return;
+        }
+
         var result = await SignInManager.PasswordSignInAsync(
             Input.UserName, Input.Password, Input.RememberMe, lockoutOnFailure: false);
 
         if (result.Succeeded)
         {
             Logger.LogInformation("Manager signed in.");
-            RedirectManager.RedirectTo(ReturnUrl);
+            RedirectManager.RedirectTo(isManager ? "/pos" : ReturnUrl);
         }
         else if (result.IsLockedOut)
         {
@@ -107,6 +124,9 @@
     }
 
     private static string HomeFor(bool isOwner) => isOwner ? "/" : "/order";
+
+    private static bool IsManager(System.Security.Claims.ClaimsPrincipal user) =>
+        user.IsInRole(Roles.Manager) && !user.IsInRole(Roles.Owner);
 
     private sealed class InputModel
     {

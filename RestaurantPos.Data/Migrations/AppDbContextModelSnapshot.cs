@@ -2200,6 +2200,12 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at_utc");
 
+                    b.Property<bool>("WaitersCanSignIn")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("waiters_can_sign_in");
+
                     b.HasKey("Id")
                         .HasName("pk_restaurant_settings");
 

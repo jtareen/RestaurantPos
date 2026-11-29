@@ -256,9 +256,45 @@ else
 
                 </TablePanel>
             </div>
+
+            @* ---------------- staff sign-in ---------------- *@
+
+            <div style="margin-top: 16px;">
+                <TablePanel Title="Staff sign-in" Subtitle="Who can sign in on their phone">
+
+                    <ChildContent>
+                        <div class="set-body">
+                            @* Saves on the switch, like the other on/off toggles in the app.
+                               Turning it off asks first, because it signs people out mid-shift. *@
+                            <MudSwitch T="bool" Color="Color.Primary" Size="Size.Small"
+                                       Label="Waiters can sign in"
+                                       Disabled="@_savingSignIn"
+                                       Value="@_waitersCanSignIn"
+                                       ValueChanged="OnWaitersCanSignInChanged" />
+
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="set-note">
+                                When off, waiters can't sign in with their PIN, and anyone signed
+                                in now is signed out. Waiter accounts are kept.
+                            </MudAlert>
+                        </div>
+                    </ChildContent>
+                </TablePanel>
+            </div>
         </div>
     </div>
 }
+
+<AppDialog Visible="@_signInConfirmOpen" VisibleChanged="v => { if (!v) _signInConfirmOpen = false; }"
+           Title="Turn off waiter sign-in?"
+           ConfirmText="Turn off" ConfirmColor="Color.Error"
+           Busy="@_savingSignIn" BusyText="Saving"
+           OnConfirm="() => SaveWaitersCanSignInAsync(false)"
+           OnCancel="@(() => _signInConfirmOpen = false)">
+    <MudText Typo="Typo.body2">
+        Every waiter signed in now is signed out straight away, and nobody can sign in with a
+        PIN until you turn this back on.
+    </MudText>
+</AppDialog>
 
 <WorkflowStagesDialog Visible="@_workflowOpen"
                       VisibleChanged="v => _workflowOpen = v"
@@ -270,6 +306,7 @@ else
     private bool _workflowOpen;
     private bool _loading = true;
     private bool _savingIdentity, _savingCharges;
+    private bool _savingSignIn, _signInConfirmOpen, _waitersCanSignIn = true;
 
     private IdentityModel _identity = new();
     private ChargesModel _charges = new();
@@ -369,6 +406,8 @@ else
         }
 
         if (_settings is null) return;
+
+        _waitersCanSignIn = _settings.WaitersCanSignIn;
 
         _identity = new IdentityModel
         {
@@ -481,6 +520,51 @@ else
         finally
         {
             _savingCharges = false;
+        }
+    }
+
+    private async Task OnWaitersCanSignInChanged(bool on)
+    {
+        if (on)
+        {
+            await SaveWaitersCanSignInAsync(true);
+            return;
+        }
+
+        _signInConfirmOpen = true;
+    }
+
+    private async Task SaveWaitersCanSignInAsync(bool on)
+    {
+        if (_savingSignIn) return;
+
+        _savingSignIn = true;
+
+        try
+        {
+            var result = await SettingsAdmin.SetWaitersCanSignInAsync(on);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't save that. Try again."), Severity.Error);
+                return;
+            }
+
+            _waitersCanSignIn = on;
+            _signInConfirmOpen = false;
+
+            Snackbar.Add(
+                on ? "Waiters can sign in again" : "Waiter sign-in turned off. Waiters have been signed out.",
+                Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save waiter sign-in setting");
+            Snackbar.Add("Couldn't save that. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _savingSignIn = false;
         }
     }
 

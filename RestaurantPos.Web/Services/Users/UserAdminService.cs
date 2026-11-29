@@ -235,7 +235,161 @@ public partial class UserAdminService(
         return result;
     }
 
+    // ---- managers ----
+
+    /// <summary>
+    /// Creates a manager. Unlike a waiter, a manager signs in with a username and password on the
+    /// owner's sign-in page, so the password here is real.
+    /// </summary>
+    public async Task<IdentityResult> CreateManagerAsync(
+        string displayName, string userName, string password)
+    {
+        var name = displayName.Trim();
+        var login = userName.Trim();
+
+        if (ValidateManager(name, login) is { } invalid)
+        {
+            return invalid;
+        }
+
+        if (!IsValidPassword(password))
+        {
+            return Fail("InvalidPassword", "Password must be at least 6 characters.");
+        }
+
+        // Waiters sign in with their code as username, so a collision with one is possible and
+        // has to be caught before the unique index does.
+        if (await users.FindByNameAsync(login) is not null)
+        {
+            return Fail("DuplicateUserName", $"{login} is already taken.");
+        }
+
+        var user = new ApplicationUser
+        {
+            UserName = login,
+            // Same derivation as the owner's profile: nothing here sends mail.
+            Email = $"{login.ToLowerInvariant()}@localhost",
+            EmailConfirmed = true,
+            DisplayName = name
+        };
+
+        var result = await users.CreateAsync(user, password);
+        if (!result.Succeeded)
+        {
+            return result;
+        }
+
+        // Rolled back rather than left as an account with no role, which could sign in and
+        // reach nothing, and would block the username from being reused.
+        result = await users.AddToRoleAsync(user, Roles.Manager);
+        if (!result.Succeeded)
+        {
+            await users.DeleteAsync(user);
+            return result;
+        }
+
+        return IdentityResult.Success;
+    }
+
+    /// <summary>Renames a manager and/or changes their username.</summary>
+    public async Task<IdentityResult> UpdateManagerAsync(
+        string userId, string displayName, string userName)
+    {
+        var user = await users.FindByIdAsync(userId);
+        if (user is null)
+        {
+            return ManagerNotFound();
+        }
+
+        var name = displayName.Trim();
+        var login = userName.Trim();
+
+        if (ValidateManager(name, login) is { } invalid)
+        {
+            return invalid;
+        }
+
+        if (!string.Equals(login, user.UserName, StringComparison.OrdinalIgnoreCase))
+        {
+            var existing = await users.FindByNameAsync(login);
+            if (existing is not null && existing.Id != user.Id)
+            {
+                return Fail("DuplicateUserName", $"{login} is already taken.");
+            }
+
+            var renamed = await users.SetUserNameAsync(user, login);
+            if (!renamed.Succeeded)
+            {
+                return renamed;
+            }
+
+            // SetEmailAsync clears EmailConfirmed, and nothing here can send a
+            // confirmation link, so it goes straight back to true.
+            var mailed = await users.SetEmailAsync(user, $"{login.ToLowerInvariant()}@localhost");
+            if (!mailed.Succeeded)
+            {
+                return mailed;
+            }
+
+            user.EmailConfirmed = true;
+        }
+
+        user.DisplayName = name;
+
+        return await users.UpdateAsync(user);
+    }
+
+    /// <summary>Sets a new password for a manager, signing out any existing sessions.</summary>
+    public async Task<IdentityResult> ResetPasswordAsync(string userId, string password)
+    {
+        var user = await users.FindByIdAsync(userId);
+        if (user is null)
+        {
+            return ManagerNotFound();
+        }
+
+        if (!IsValidPassword(password))
+        {
+            return Fail("InvalidPassword", "Password must be at least 6 characters.");
+        }
+
+        // The owner is resetting it, so there is no old password to check against. A reset
+        // token is how Identity does that without one; nothing is emailed.
+        var token = await users.GeneratePasswordResetTokenAsync(user);
+        var result = await users.ResetPasswordAsync(user, token, password);
+
+        // ResetPasswordAsync already rotates the stamp; doing it explicitly keeps the guarantee
+        // visible here, as ResetPinAsync does.
+        if (result.Succeeded)
+        {
+            await users.UpdateSecurityStampAsync(user);
+        }
+
+        return result;
+    }
+
     // ---- helpers ----
+
+    private static bool IsValidPassword(string password) => password.Length >= 6;
+
+    private static IdentityResult? ValidateManager(string name, string login)
+    {
+        if (name.Length == 0)
+        {
+            return Fail("NameRequired", "Enter a name.");
+        }
+
+        if (!UserNamePattern().IsMatch(login))
+        {
+            return Fail("InvalidUserName",
+                "Username must be 3-32 characters: letters, numbers, dot, dash or underscore.");
+        }
+
+        return null;
+    }
+
+    private static IdentityResult ManagerNotFound() =>
+        Fail("UserNotFound", "That manager no longer exists.");
 
     [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9._-]{3,32}$")]
     private static partial System.Text.RegularExpressions.Regex UserNamePattern();

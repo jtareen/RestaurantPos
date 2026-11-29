@@ -68,7 +68,8 @@ public sealed class OrderStatusService(
                 o.OrderStageId = first.Id;
                 o.StageEnteredAtUtc = now;
             },
-            ct);
+            ct,
+            managerAllowed: true);
 
         if (!move.Succeeded) return (move, PrintResult.Ok());
 
@@ -88,7 +89,7 @@ public sealed class OrderStatusService(
     {
         var (userId, isOwner) = await currentUser.GetAsync();
 
-        if (userId is null || !isOwner)
+        if (userId is null || (!isOwner && !await currentUser.IsManagerAsync()))
         {
             return (OperationResult.Fail("Forbidden", "Only the owner can send items to the kitchen."),
                 new KotOutcome(false, 0, 0, 0, PrintResult.Ok()));
@@ -134,7 +135,8 @@ public sealed class OrderStatusService(
                 "BadTransition", "That order isn't in the workflow — refresh and try again."), null);
         }
 
-        if (!isOwner)
+        // A manager moves any order through the workflow, like the owner.
+        if (!isOwner && !await currentUser.IsManagerAsync())
         {
             if (order.TakenByUserId != userId)
             {
@@ -208,6 +210,13 @@ public sealed class OrderStatusService(
         var (userId, isOwner) = await currentUser.GetAsync();
 
         if (userId is null) return (OperationResult.Fail("Forbidden", "You're not signed in."), PrintResult.Ok());
+
+        // Refused outright, before the waiter rules below: a manager is not a waiter, and would
+        // otherwise be allowed to cancel early-stage orders they happened to take.
+        if (!isOwner && await currentUser.IsManagerAsync())
+        {
+            return (OperationResult.Fail("Forbidden", "Only the owner can cancel an order."), PrintResult.Ok());
+        }
 
         await using var db = await factory.CreateDbContextAsync(ct);
 
@@ -350,13 +359,17 @@ public sealed class OrderStatusService(
         bool ownerOnly,
         Action<CustomerOrder, DateTime> stamp,
         CancellationToken ct,
-        Func<CustomerOrder, OperationResult?>? guard = null)
+        Func<CustomerOrder, OperationResult?>? guard = null,
+        bool managerAllowed = false)
     {
         var (userId, isOwner) = await currentUser.GetAsync();
 
         if (userId is null) return OperationResult.Fail("Forbidden", "You're not signed in.");
 
-        if (ownerOnly && !isOwner)
+        // Only the transitions that opt in treat a manager like the owner. Payment does not.
+        var actsAsOwner = isOwner || (managerAllowed && await currentUser.IsManagerAsync());
+
+        if (ownerOnly && !actsAsOwner)
         {
             return OperationResult.Fail("Forbidden", "Only the owner can do that.");
         }
@@ -369,7 +382,7 @@ public sealed class OrderStatusService(
 
         if (order is null) return OperationResult.Fail("NotFound", "That order no longer exists.");
 
-        if (!isOwner && order.TakenByUserId != userId)
+        if (!actsAsOwner && order.TakenByUserId != userId)
         {
             return OperationResult.Fail("Forbidden", "That's another waiter's order.");
         }

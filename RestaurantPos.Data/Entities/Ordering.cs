@@ -58,6 +58,14 @@ public class RestaurantSettings
     /// </summary>
     public TaxMode? PurchaseTaxMode { get; set; }
 
+    // --- Staff sign-in ---
+
+    /// <summary>
+    /// When false, PIN sign-in is refused and signed-in waiters are signed out. Waiter accounts
+    /// are untouched. On by default, so an update changes nothing until the owner turns it off.
+    /// </summary>
+    public bool WaitersCanSignIn { get; set; } = true;
+
     public DateTime? UpdatedAtUtc { get; set; }
 }
 

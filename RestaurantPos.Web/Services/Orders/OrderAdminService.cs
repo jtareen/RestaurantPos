@@ -212,9 +212,11 @@ public sealed class OrderAdminService(
                 OperationResult.Fail("Closed", "That order is closed."), orderId, 0, 0, 0);
         }
 
+        var isManager = !isOwner && await currentUser.IsManagerAsync();
+
         // A waiter may edit their own orders throughout — a table asking for two more rotis
         // after the food arrives is completely normal, not an exception.
-        if (!isOwner && order.TakenByUserId != userId)
+        if (!isOwner && !isManager && order.TakenByUserId != userId)
         {
             return new SaveLinesOutcome(
                 OperationResult.Fail("Forbidden", "That's another waiter's order."), orderId, 0, 0, 0);
@@ -223,6 +225,24 @@ public sealed class OrderAdminService(
         var editable = order.Items
             .Where(l => l.KotPrintedAtUtc is null && !l.IsVoided && l.ParentOrderItemId is null)
             .ToList();
+
+        // A manager can add to any order but not take anything off it: once a line is saved,
+        // removing it or lowering its quantity is the owner's call. Checked before anything is
+        // changed, so a refused save leaves the order exactly as it was.
+        if (isManager)
+        {
+            var dropsLine = editable.Any(l => !cart.Any(c => c.OrderItemId == l.Id));
+            var lowersQuantity = cart.Any(c => c.OrderItemId is not null
+                && editable.FirstOrDefault(l => l.Id == c.OrderItemId) is { } existing
+                && c.Quantity < existing.Quantity);
+
+            if (dropsLine || lowersQuantity)
+            {
+                return new SaveLinesOutcome(
+                    OperationResult.Fail("Forbidden", "Only the owner can remove an item or reduce a quantity."),
+                    orderId, 0, 0, 0);
+            }
+        }
 
         // Licensing: once lapsed, an open order can still shrink (a fat-finger correction, a dish
         // the table no longer wants) but not grow. Checked before anything is changed, so a
@@ -467,7 +487,8 @@ public sealed class OrderAdminService(
     {
         var (userId, isOwner) = await currentUser.GetAsync();
 
-        if (userId is null || !isOwner)
+        // The manager may discount at the till; removing one is the same call with type None.
+        if (userId is null || (!isOwner && !await currentUser.IsManagerAsync()))
         {
             return OperationResult.Fail("Forbidden", "Only the owner can apply a discount.");
         }
@@ -553,7 +574,8 @@ public sealed class OrderAdminService(
             return OperationResult.Fail("Closed", "That order is closed.");
         }
 
-        if (!isOwner && order.TakenByUserId != userId)
+        // A manager moves any order, like the owner.
+        if (!isOwner && order.TakenByUserId != userId && !await currentUser.IsManagerAsync())
         {
             return OperationResult.Fail("Forbidden", "That's another waiter's order.");
         }

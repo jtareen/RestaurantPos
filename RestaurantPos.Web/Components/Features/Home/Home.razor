@@ -8,7 +8,7 @@
 @using RestaurantPos.Web.Services.Orders
 @using RestaurantPos.Web.Services.BusinessDays
 
-@attribute [Authorize(Roles = "Owner,Waiter")]
+@attribute [Authorize(Roles = "Owner,Waiter,Manager")]
 @rendermode InteractiveServer
 
 @inject DashboardService Dashboard
@@ -419,8 +419,9 @@
 
             if (!user.IsInRole("Owner"))
             {
+                // A manager is here only to be sent on: the till is the one page they have.
                 _leaving = true;
-                Nav.NavigateTo("/order", replace: true);
+                Nav.NavigateTo(user.IsInRole("Manager") ? "/pos" : "/order", replace: true);
                 return;
             }
         }

@@ -47,6 +47,11 @@
 
             </AuthorizeView>
 
+            <AuthorizeView Roles="Manager">
+                <div class="nav-section">Service</div>
+                <MudNavLink Href="/pos" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.PointOfSale">Point of sale</MudNavLink>
+            </AuthorizeView>
+
             <AuthorizeView Roles="Waiter">
                 <div class="nav-section">Service</div>
                 <MudNavLink Href="/order" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.AddShoppingCart">Take order</MudNavLink>
