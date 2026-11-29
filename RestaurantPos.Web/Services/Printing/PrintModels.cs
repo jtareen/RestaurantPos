@@ -22,6 +22,15 @@ public sealed record KotPrintModel
     public string? OrderNotes { get; init; }
 
     /// <summary>
+    /// The named kitchen this ticket is for. Null on the default kitchen's ticket, which keeps
+    /// the layout identical to a restaurant that has no kitchens at all.
+    /// </summary>
+    public string? KitchenName { get; init; }
+
+    /// <summary>Part of the file name, so two kitchens' tickets from one batch don't collide.</summary>
+    public int? KitchenStationId { get; init; }
+
+    /// <summary>
     /// True for the slip that prints when a printed line is voided. Same layout, inverted
     /// meaning, and the banner is what stops a cook reading it as a new order.
     /// </summary>

@@ -145,6 +145,13 @@ public sealed class PrintingOptions
     public string? BillPrinterId { get; set; }
 
     /// <summary>
+    /// Kitchen station id to printer id. A kitchen missing from here prints on
+    /// <see cref="KotPrinterId"/>, which is why an empty map is exactly how printing worked before
+    /// kitchens had printers of their own.
+    /// </summary>
+    public Dictionary<int, string> KitchenPrinterIds { get; set; } = [];
+
+    /// <summary>
     /// Which language leads on **item names**. Everything else on a ticket — labels, totals,
     /// banners, headers — is always English.
     ///
@@ -173,6 +180,12 @@ public interface IPrinterConfigProvider
 {
     /// <summary>Null when the role has no printer assigned, or the assigned one is missing.</summary>
     PrinterConfig? Resolve(PrintRole role);
+
+    /// <summary>
+    /// The printer for one kitchen's tickets. Null is the default kitchen. Anything without a
+    /// usable printer of its own resolves the same as <see cref="PrintRole.Kot"/>.
+    /// </summary>
+    PrinterConfig? ForKitchen(int? kitchenStationId);
 
     IReadOnlyList<PrinterConfig> All();
 
@@ -216,6 +229,18 @@ public sealed class OptionsPrinterConfigProvider : IPrinterConfigProvider
         }
 
         return ById(id);
+    }
+
+    public PrinterConfig? ForKitchen(int? kitchenStationId)
+    {
+        if (kitchenStationId is { } kitchenId
+            && Current.KitchenPrinterIds.TryGetValue(kitchenId, out var id)
+            && ById(id) is { Enabled: true } assigned)
+        {
+            return assigned;
+        }
+
+        return Resolve(PrintRole.Kot);
     }
 
     public PrintLanguage LanguageFor(PrintRole role) =>

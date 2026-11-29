@@ -39,6 +39,9 @@ public sealed class PrinterSetupForm
 
     public string BillPrinterId { get; set; } = StoredPrinterConfigProvider.PreviewId;
 
+    /// <summary>Kitchen id to printer id. A kitchen left out prints with the kitchen tickets.</summary>
+    public Dictionary<int, string> KitchenPrinterIds { get; set; } = [];
+
     public PrintLanguage KotLanguage { get; set; } = PrintLanguage.Urdu;
 
     public PrintLanguage BillLanguage { get; set; } = PrintLanguage.English;
@@ -77,6 +80,7 @@ public sealed class PrinterSetupService
         {
             KotPrinterId = settings.KotPrinterId ?? StoredPrinterConfigProvider.PreviewId,
             BillPrinterId = settings.BillPrinterId ?? StoredPrinterConfigProvider.PreviewId,
+            KitchenPrinterIds = new Dictionary<int, string>(settings.KitchenPrinterIds),
             KotLanguage = settings.KotLanguage,
             BillLanguage = settings.BillLanguage,
             KotShowSecondaryLanguage = settings.KotShowSecondaryLanguage,
@@ -189,15 +193,20 @@ public sealed class PrinterSetupService
     /// <summary>
     /// Writes the whole thing back. Only the printers a role points at are kept — the saved list
     /// is an assignment, not an inventory, and discovery rebuilds the inventory every time.
+    /// Kitchen printers count as assignments too, so they survive a change to the other roles.
     /// </summary>
     public async Task SaveAsync(
-        PrinterSetupForm form, PrinterConfig? kot, PrinterConfig? bill, CancellationToken ct = default)
+        PrinterSetupForm form,
+        PrinterConfig? kot,
+        PrinterConfig? bill,
+        IReadOnlyCollection<PrinterConfig>? kitchenPrinters = null,
+        CancellationToken ct = default)
     {
         var settings = _store.Current;
 
         var printers = new List<PrinterConfig>();
 
-        foreach (var config in new[] { kot, bill })
+        foreach (var config in new[] { kot, bill }.Concat(kitchenPrinters ?? []))
         {
             if (config is null) continue;
             if (printers.Any(p => string.Equals(p.Id, config.Id, StringComparison.OrdinalIgnoreCase))) continue;
@@ -209,6 +218,15 @@ public sealed class PrinterSetupService
 
         settings.KotPrinterId = Assigned(form.KotPrinterId, printers);
         settings.BillPrinterId = Assigned(form.BillPrinterId, printers);
+
+        // Only real choices are kept. "Same as kitchen tickets" is the absence of an entry, and
+        // the form only carries kitchens that still exist, so deleted kitchens drop out here.
+        // The preview is kept when chosen on purpose, unlike the roles, because leaving it out
+        // would quietly send that kitchen to the kitchen-ticket printer instead.
+        settings.KitchenPrinterIds = form.KitchenPrinterIds
+            .Where(e => string.Equals(e.Value, StoredPrinterConfigProvider.PreviewId, StringComparison.OrdinalIgnoreCase)
+                || Assigned(e.Value, printers) is not null)
+            .ToDictionary(e => e.Key, e => e.Value);
 
         settings.KotLanguage = form.KotLanguage;
         settings.BillLanguage = form.BillLanguage;

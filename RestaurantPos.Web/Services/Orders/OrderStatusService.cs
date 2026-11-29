@@ -45,7 +45,7 @@ public sealed class OrderStatusService(
     /// The status commits first and the KOT prints afterwards: if the kitchen printer is off,
     /// the order is still correctly in <c>preparing</c> and the reprint button works.
     /// </summary>
-    public async Task<(OperationResult Result, PrintResult Print)> ConfirmAsync(
+    public async Task<(OperationResult Result, KotOutcome Kot)> ConfirmAsync(
         int orderId, CancellationToken ct = default)
     {
         var first = await stages.FirstAsync(ct);
@@ -54,7 +54,7 @@ public sealed class OrderStatusService(
         {
             return (OperationResult.Fail(
                 "NoStages", "No workflow stages are set up. Add one in Settings first."),
-                PrintResult.Ok());
+                new KotOutcome(false, 0, 0, 0, PrintResult.Ok()));
         }
 
         var move = await TransitionAsync(
@@ -71,11 +71,11 @@ public sealed class OrderStatusService(
             ct,
             managerAllowed: true);
 
-        if (!move.Succeeded) return (move, PrintResult.Ok());
+        if (!move.Succeeded) return (move, new KotOutcome(false, 0, 0, 0, PrintResult.Ok()));
 
         var kot = await printing.PrintKotAsync(orderId, ct);
 
-        return (OperationResult.Success, kot.Print);
+        return (OperationResult.Success, kot);
     }
 
     /// <summary>
@@ -96,6 +96,26 @@ public sealed class OrderStatusService(
         }
 
         var kot = await printing.PrintKotAsync(orderId, ct);
+
+        return (OperationResult.Success, kot);
+    }
+
+    /// <summary>
+    /// Prints a batch again for just the kitchens whose ticket failed. The same people who may
+    /// send items to the kitchen may retry them.
+    /// </summary>
+    public async Task<(OperationResult Result, KotOutcome Kot)> RetryKotAsync(
+        int orderId, int batchNo, IReadOnlyCollection<int?> kitchens, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null || (!isOwner && !await currentUser.IsManagerAsync()))
+        {
+            return (OperationResult.Fail("Forbidden", "Only the owner can send items to the kitchen."),
+                new KotOutcome(false, 0, 0, 0, PrintResult.Ok()));
+        }
+
+        var kot = await printing.RetryKotAsync(orderId, batchNo, kitchens, ct);
 
         return (OperationResult.Success, kot);
     }
