@@ -15,8 +15,12 @@ namespace RestaurantPos.Web.Services.Orders;
 /// <paramref name="KitchenLineCount"/> is the subset that reached paper.
 /// </summary>
 public sealed record KotOutcome(
-    bool Stamped, int BatchNo, int LineCount, int KitchenLineCount, PrintResult Print)
+    bool Stamped, int BatchNo, int LineCount, int KitchenLineCount, PrintResult Print,
+    IReadOnlyList<KotKitchenFailure>? Failed = null)
 {
+    /// <summary>The kitchens whose ticket did not print, for the retry. Empty when all did.</summary>
+    public IReadOnlyList<KotKitchenFailure> Failures => Failed ?? [];
+
     /// <summary>Nothing new at all. Not a failure — everything is already dispatched.</summary>
     public bool NothingToPrint => Stamped && LineCount == 0;
 
@@ -26,6 +30,14 @@ public sealed record KotOutcome(
     /// rather than reporting a silent printer.
     /// </summary>
     public bool CounterOnly => Stamped && LineCount > 0 && KitchenLineCount == 0;
+}
+
+/// <summary>
+/// One kitchen's ticket that did not print. A null id is the default kitchen, which has no name.
+/// </summary>
+public sealed record KotKitchenFailure(int? KitchenStationId, string? KitchenName, string Error)
+{
+    public string Label => KitchenName ?? "Kitchen";
 }
 
 /// <summary>
@@ -123,12 +135,36 @@ public sealed class OrderPrintService(
             return new KotOutcome(true, batchNo, pending.Count, 0, PrintResult.Ok());
         }
 
-        var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
-        var model = BuildKot(order, forKitchen, batchNo, takenBy, isCancellation: false, isReprint: false);
+        // One ticket per kitchen. Stamping and stock above happened once for the whole send, so a
+        // kitchen whose printer fails is retried on its own and nothing is stamped or deducted twice.
+        var (print, failed) = await PrintByKitchenAsync(
+            db, order, forKitchen, batchNo, isCancellation: false, isReprint: false, only: null, ct);
 
-        var print = await PrintAsync(model, ct);
+        return new KotOutcome(true, batchNo, pending.Count, forKitchen.Count, print, failed);
+    }
 
-        return new KotOutcome(true, batchNo, pending.Count, forKitchen.Count, print);
+    /// <summary>
+    /// Prints a batch again for the kitchens whose ticket failed the first time. Printed as a
+    /// normal ticket, not a reprint: those kitchens never received it, and a REPRINT banner would
+    /// tell their cook it is already being made. Pure read — no stamping, no state change.
+    /// </summary>
+    public async Task<KotOutcome> RetryKotAsync(
+        int orderId, int batchNo, IReadOnlyCollection<int?> kitchens, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var order = await LoadForPrintAsync(db, orderId, ct);
+        if (order is null) return new KotOutcome(false, batchNo, 0, 0, PrintResult.Fail("That order no longer exists."));
+
+        var lines = order.Items
+            .Where(l => l.KotBatchNo == batchNo && !l.IsVoided && l.SendsToKitchen)
+            .OrderBy(l => l.LineNo)
+            .ToList();
+
+        var (print, failed) = await PrintByKitchenAsync(
+            db, order, lines, batchNo, isCancellation: false, isReprint: false, only: kitchens, ct);
+
+        return new KotOutcome(true, batchNo, lines.Count, lines.Count, print, failed);
     }
 
     /// <summary>
@@ -136,7 +172,7 @@ public sealed class OrderPrintService(
     /// twice. Pure read — no stamping, no state change.
     /// </summary>
     public async Task<PrintResult> ReprintKotAsync(
-        int orderId, int batchNo, CancellationToken ct = default)
+        int orderId, int batchNo, IReadOnlyCollection<int?>? kitchens = null, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
 
@@ -150,10 +186,10 @@ public sealed class OrderPrintService(
 
         if (lines.Count == 0) return PrintResult.Fail("There's nothing in that batch for the kitchen.");
 
-        var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
+        var (print, _) = await PrintByKitchenAsync(
+            db, order, lines, batchNo, isCancellation: false, isReprint: true, only: kitchens, ct);
 
-        return await PrintAsync(
-            BuildKot(order, lines, batchNo, takenBy, isCancellation: false, isReprint: true), ct);
+        return print;
     }
 
     /// <summary>
@@ -198,11 +234,14 @@ public sealed class OrderPrintService(
 
         if (lines.Count == 0) return PrintResult.Ok();
 
-        var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
         var batchNo = lines.Max(l => l.KotBatchNo) ?? 0;
 
-        return await PrintAsync(
-            BuildKot(order, lines, batchNo, takenBy, isCancellation: true, isReprint: false), ct);
+        // Each kitchen is told about its own items, on its own printer. One slip at the main
+        // printer would leave the grill cooking something the table already cancelled.
+        var (print, _) = await PrintByKitchenAsync(
+            db, order, lines, batchNo, isCancellation: true, isReprint: false, only: null, ct);
+
+        return print;
     }
 
     /// <summary>Cancelling a whole order after the kitchen has seen it.</summary>
@@ -340,22 +379,131 @@ public sealed class OrderPrintService(
 
     // ---- helpers ----
 
-    private async Task<PrintResult> PrintAsync(KotPrintModel model, CancellationToken ct)
+    private async Task<PrintResult> PrintAsync(
+        KotPrintModel model, PrinterConfig? target, CancellationToken ct)
     {
         var language = new PrintLanguageOptions(
             printerConfig.LanguageFor(PrintRole.Kot),
             printerConfig.ShowSecondaryLanguage(PrintRole.Kot));
 
-        var result = await printer.PrintAsync(KotDocumentBuilder.Build(model, language), ct);
+        var result = await printer.PrintAsync(KotDocumentBuilder.Build(model, language), target, ct);
 
         if (!result.Succeeded)
         {
             logger.LogWarning(
-                "KOT for order {OrderNum} batch {Batch} did not print: {Error}",
-                model.OrderNum, model.BatchNo, result.Error);
+                "KOT for order {OrderNum} batch {Batch} ({Kitchen}) did not print: {Error}",
+                model.OrderNum, model.BatchNo, model.KitchenName ?? "default kitchen", result.Error);
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// One ticket per kitchen, each on that kitchen's printer. Every kitchen is tried even when
+    /// an earlier one fails: a dead grill printer must not stop the tandoor getting its ticket.
+    ///
+    /// With no kitchens, or everything in the default kitchen, this is a single ticket with no
+    /// kitchen name on the KOT printer — exactly what printed before kitchens existed.
+    /// </summary>
+    /// <param name="only">Restricts printing to these kitchens (null is the default kitchen).</param>
+    private async Task<(PrintResult Print, IReadOnlyList<KotKitchenFailure> Failed)> PrintByKitchenAsync(
+        AppDbContext db,
+        CustomerOrder order,
+        IReadOnlyList<OrderItem> lines,
+        int batchNo,
+        bool isCancellation,
+        bool isReprint,
+        IReadOnlyCollection<int?>? only,
+        CancellationToken ct)
+    {
+        var groups = await GroupByKitchenAsync(db, lines, ct);
+
+        if (only is not null)
+        {
+            groups = groups.Where(g => only.Contains(g.KitchenStationId)).ToList();
+        }
+
+        if (groups.Count == 0) return (PrintResult.Ok(), []);
+
+        var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
+        var failed = new List<KotKitchenFailure>();
+
+        foreach (var group in groups)
+        {
+            var model = BuildKot(order, group.Lines, batchNo, takenBy, isCancellation, isReprint) with
+            {
+                KitchenName = group.KitchenName,
+                KitchenStationId = group.KitchenStationId
+            };
+
+            var result = await PrintAsync(model, printerConfig.ForKitchen(group.KitchenStationId), ct);
+
+            if (!result.Succeeded)
+            {
+                failed.Add(new KotKitchenFailure(
+                    group.KitchenStationId, group.KitchenName, result.Error ?? "The printer didn't answer."));
+            }
+        }
+
+        if (failed.Count == 0) return (PrintResult.Ok(), failed);
+
+        // A single unnamed failure reads exactly as it did with one printer. Otherwise the kitchens
+        // are named, so the counter knows which station is waiting on paper.
+        var error = failed.Count == 1 && failed[0].KitchenName is null
+            ? failed[0].Error
+            : string.Join(" ", failed.Select(f => $"{f.Label}: {f.Error}"));
+
+        return (PrintResult.Fail(error), failed);
+    }
+
+    private sealed record KitchenGroup(
+        int? KitchenStationId, string? KitchenName, IReadOnlyList<OrderItem> Lines);
+
+    /// <summary>
+    /// Read off the menu item at print time rather than snapshotted on the line. Menu items are
+    /// only ever soft-deleted, so the link always resolves; a line with no menu item (or one with
+    /// no kitchen) belongs to the default kitchen, which comes first.
+    /// </summary>
+    private static async Task<List<KitchenGroup>> GroupByKitchenAsync(
+        AppDbContext db, IReadOnlyList<OrderItem> lines, CancellationToken ct)
+    {
+        var menuItemIds = lines
+            .Where(l => l.MenuItemId is not null)
+            .Select(l => l.MenuItemId!.Value)
+            .Distinct()
+            .ToList();
+
+        var rows = await db.Set<MenuItem>().AsNoTracking()
+            .Where(i => menuItemIds.Contains(i.Id) && i.KitchenStationId != null)
+            .Select(i => new
+            {
+                MenuItemId = i.Id,
+                KitchenId = i.KitchenStationId!.Value,
+                i.KitchenStation!.Name,
+                i.KitchenStation.SortOrder
+            })
+            .ToListAsync(ct);
+
+        // Two lookups, so the grouping key is the kitchen id alone. Keying on a per-item row
+        // put every dish on its own ticket, and split a deal's components across tickets.
+        var kitchenOf = rows.ToDictionary(r => r.MenuItemId, r => r.KitchenId);
+
+        var kitchens = rows
+            .GroupBy(r => r.KitchenId)
+            .ToDictionary(g => g.Key, g => (g.First().Name, g.First().SortOrder));
+
+        return lines
+            .GroupBy(l => l.MenuItemId is { } id && kitchenOf.TryGetValue(id, out var kitchenId)
+                ? kitchenId
+                : (int?)null)
+            .OrderBy(g => g.Key is null ? 0 : 1)
+            .ThenBy(g => g.Key is { } id ? kitchens[id].SortOrder : 0)
+            .ThenBy(g => g.Key ?? 0)
+            .Select(g => new KitchenGroup(
+                g.Key,
+                g.Key is { } id ? kitchens[id].Name : null,
+                g.ToList()))
+            .ToList();
     }
 
     private static KotPrintModel BuildKot(

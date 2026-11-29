@@ -481,7 +481,7 @@
     private async Task ConfirmAsync(LiveOrderRow order) =>
         await RunAsync(order, async () =>
         {
-            var (result, print) = await Status.ConfirmAsync(order.Id);
+            var (result, kot) = await Status.ConfirmAsync(order.Id);
 
             if (!result.Succeeded) return result.FirstMessage("Couldn't confirm that order.");
 
@@ -489,9 +489,13 @@
 
             // The status is already committed. A silent printer is worth saying out loud but
             // must never undo the transition.
-            return print.Succeeded
-                ? null
-                : $"Confirmed, but the KOT didn't print — {print.Error} Use Print new items to retry.";
+            if (!kot.Print.Succeeded)
+            {
+                Snackbar.ShowKotFailure(Status, Logger, order.Id, kot,
+                    $"Confirmed, but the KOT didn't print — {kot.Print.Error}");
+            }
+
+            return null;
         });
 
     /// <summary>
@@ -525,9 +529,13 @@
             // silent printer is the only explanation left to reach for.
             if (kot.CounterOnly) return "Confirmed. Nothing on it for the kitchen.";
 
-            return kot.Print.Succeeded
-                ? null
-                : $"Couldn't reach the kitchen printer — {kot.Print.Error}";
+            if (!kot.Print.Succeeded)
+            {
+                Snackbar.ShowKotFailure(Status, Logger, order.Id, kot,
+                    $"Couldn't reach the kitchen printer — {kot.Print.Error}");
+            }
+
+            return null;
         });
 
     private async Task PrintBillAsync(LiveOrderRow order) =>

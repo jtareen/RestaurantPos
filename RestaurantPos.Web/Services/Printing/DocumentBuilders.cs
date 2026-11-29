@@ -107,6 +107,14 @@ public static class KotDocumentBuilder
             ? $"kot-{model.OrderNum}-cancel"
             : $"kot-{model.OrderNum}-b{model.BatchNo}";
 
+        // Only named kitchens add to these, so the default kitchen's ticket keeps the description
+        // and file name it has always had.
+        if (model.KitchenName is { Length: > 0 })
+        {
+            description += $" ({model.KitchenName})";
+            slug += $"-k{model.KitchenStationId}";
+        }
+
         var document = new PrintDocument(PrintRole.Kot, description, slug);
 
         if (model.IsCancellation)
@@ -119,6 +127,13 @@ public static class KotDocumentBuilder
         else if (model.IsReprint)
         {
             document.Text("-- REPRINT --", PrintAlign.Center, bold: true);
+        }
+
+        // Which kitchen the ticket belongs to, at the size of the bill number, so a ticket left
+        // at the wrong station is obvious from across the pass.
+        if (model.KitchenName is { Length: > 0 })
+        {
+            document.Text(model.KitchenName, PrintAlign.Center, bold: true, scale: TextScale.Large);
         }
 
         // Bill number and destination stacked and centred, both in the largest type the roll

@@ -197,6 +197,24 @@ public sealed class StoredPrinterConfigProvider : IPrinterConfigProvider
         return ById(id!) ?? PreviewPrinter;
     }
 
+    /// <summary>
+    /// A kitchen's own printer, or the kitchen-ticket printer when it has none. A disabled own
+    /// printer falls back too: skipping it would leave that kitchen with no ticket at all, which
+    /// is worse than the ticket arriving at the main kitchen printer.
+    /// </summary>
+    public PrinterConfig? ForKitchen(int? kitchenStationId)
+    {
+        if (kitchenStationId is { } kitchenId
+            && Current.KitchenPrinterIds.TryGetValue(kitchenId, out var id)
+            && !string.IsNullOrWhiteSpace(id)
+            && ById(id) is { Enabled: true } assigned)
+        {
+            return assigned;
+        }
+
+        return Resolve(PrintRole.Kot);
+    }
+
     public PrintLanguage LanguageFor(PrintRole role) =>
         role == PrintRole.Kot ? Current.KotLanguage : Current.BillLanguage;
 

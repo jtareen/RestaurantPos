@@ -711,17 +711,20 @@ else
 
         // No pending step at the counter: the owner is the person who would confirm it, so the
         // order is created and sent in one press.
-        var (confirmed, print) = await StatusService.ConfirmAsync(orderId);
+        var (confirmed, kot) = await StatusService.ConfirmAsync(orderId);
 
         if (!confirmed.Succeeded)
         {
             Snackbar.Add(confirmed.FirstMessage("Order placed, but couldn't send it to the kitchen."), Severity.Warning);
         }
+        else if (kot.Print.Succeeded)
+        {
+            Snackbar.Add("Order sent to the kitchen.", Severity.Success);
+        }
         else
         {
-            Snackbar.Add(
-                print.Succeeded ? "Order sent to the kitchen." : $"Order placed, but the KOT didn't print — {print.Error}",
-                print.Succeeded ? Severity.Success : Severity.Warning);
+            Snackbar.ShowKotFailure(StatusService, Logger, orderId, kot,
+                $"Order placed, but the KOT didn't print — {kot.Print.Error}");
         }
 
         Notifier.NotifyBoardChanged();
@@ -756,25 +759,38 @@ else
 
         if (_detail.Status == OrderStatus.Pending)
         {
-            var (result, print) = await StatusService.ConfirmAsync(_detail.Id);
+            var (result, kot) = await StatusService.ConfirmAsync(_detail.Id);
 
-            Snackbar.Add(
-                !result.Succeeded ? result.FirstMessage("Couldn't confirm that order.")
-                : print.Succeeded ? "Sent to the kitchen."
-                : $"Confirmed, but the KOT didn't print — {print.Error}",
-                !result.Succeeded ? Severity.Error : print.Succeeded ? Severity.Success : Severity.Warning);
+            if (result.Succeeded && !kot.Print.Succeeded)
+            {
+                Snackbar.ShowKotFailure(StatusService, Logger, _detail.Id, kot,
+                    $"Confirmed, but the KOT didn't print — {kot.Print.Error}");
+            }
+            else
+            {
+                Snackbar.Add(
+                    !result.Succeeded ? result.FirstMessage("Couldn't confirm that order.") : "Sent to the kitchen.",
+                    !result.Succeeded ? Severity.Error : Severity.Success);
+            }
         }
         else
         {
             var (result, kot) = await StatusService.PrintNewItemsAsync(_detail.Id);
 
-            Snackbar.Add(
-                !result.Succeeded ? result.FirstMessage("Couldn't send those to the kitchen.")
-                : kot.NothingToPrint ? "The kitchen already has everything on this order."
-                : kot.CounterOnly ? "Confirmed. Nothing on it for the kitchen."
-                : kot.Print.Succeeded ? "New items sent to the kitchen."
-                : $"Couldn't reach the kitchen printer — {kot.Print.Error}",
-                !result.Succeeded ? Severity.Error : kot.Print.Succeeded ? Severity.Success : Severity.Warning);
+            if (result.Succeeded && !kot.Print.Succeeded)
+            {
+                Snackbar.ShowKotFailure(StatusService, Logger, _detail.Id, kot,
+                    $"Couldn't reach the kitchen printer — {kot.Print.Error}");
+            }
+            else
+            {
+                Snackbar.Add(
+                    !result.Succeeded ? result.FirstMessage("Couldn't send those to the kitchen.")
+                    : kot.NothingToPrint ? "The kitchen already has everything on this order."
+                    : kot.CounterOnly ? "Confirmed. Nothing on it for the kitchen."
+                    : "New items sent to the kitchen.",
+                    !result.Succeeded ? Severity.Error : Severity.Success);
+            }
         }
 
         Notifier.NotifyBoardChanged();
