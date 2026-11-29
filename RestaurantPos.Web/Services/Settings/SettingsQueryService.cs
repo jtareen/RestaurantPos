@@ -20,7 +20,8 @@ public sealed record RestaurantSettingsRow(
     ChargeType TaxType,
     decimal? TaxRate,
     int? TaxAmountPaisa,
-    DateTime? UpdatedAtUtc);
+    DateTime? UpdatedAtUtc,
+    bool WaitersCanSignIn);
 
 public sealed class SettingsQueryService(IDbContextFactory<AppDbContext> factory)
 {
@@ -46,7 +47,8 @@ public sealed class SettingsQueryService(IDbContextFactory<AppDbContext> factory
                 s.TaxType,
                 s.TaxRate,
                 s.TaxAmountPaisa,
-                s.UpdatedAtUtc))
+                s.UpdatedAtUtc,
+                s.WaitersCanSignIn))
             .FirstOrDefaultAsync(ct);
     }
 }

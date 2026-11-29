@@ -80,6 +80,10 @@ public class RestaurantSettingsConfig : IEntityTypeConfiguration<RestaurantSetti
         b.Property(x => x.PurchaseTaxMode)
             .HasConversion(new SnakeCaseEnumConverter<TaxMode>())
             .HasMaxLength(10);
+
+        // Default true for existing rows. The sentinel matches the CLR default, so EF still sends
+        // an explicit false on insert instead of leaving it to the column default.
+        b.Property(x => x.WaitersCanSignIn).IsRequired().HasDefaultValue(true).HasSentinel(true);
     }
 }
 

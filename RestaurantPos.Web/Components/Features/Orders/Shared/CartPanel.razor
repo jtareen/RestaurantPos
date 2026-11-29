@@ -122,6 +122,7 @@
                             {
                                 <QuantityStepper Value="@line.Quantity"
                                                  ValueChanged="q => SetQuantity(line, q)"
+                                                 Min="@MinQuantity(line)"
                                                  Disabled="@Disabled" />
                             }
                         </div>
@@ -145,7 +146,7 @@
                                                    OnClick="() => OnVoidLine.InvokeAsync(line)" />
                                 }
                             }
-                            else
+                            else if (!(LockSavedLines && line.OrderItemId is not null))
                             {
                                 <MudIconButton Icon="@Icons.Material.Outlined.Delete"
                                                Size="Size.Small" Color="Color.Default"
@@ -210,6 +211,12 @@
     /// </summary>
     [Parameter] public bool CanVoid { get; set; } = true;
 
+    /// <summary>
+    /// Lines already saved on the order can't be removed or lowered, only raised. The manager's
+    /// POS passes true; the service refuses the save regardless.
+    /// </summary>
+    [Parameter] public bool LockSavedLines { get; set; }
+
     /// <summary>True when charges will be added later, so this figure is not the final total.</summary>
     [Parameter] public bool ShowSubtotalLabel { get; set; } = true;
 
@@ -227,6 +234,19 @@
     // Which deals are showing their contents. Keyed rather than a flag on CartLine, because a
     // cart is reloaded from the server after every save and a flag would be wiped each time.
     private readonly HashSet<string> _openDeals = [];
+
+    // What each saved line held when the cart last matched the order. Read while the cart is
+    // clean — straight after a load or a save — so edits since then can't move the floor.
+    private readonly Dictionary<int, int> _savedQuantities = [];
+
+    private int MinQuantity(CartLine line)
+    {
+        if (!LockSavedLines || line.OrderItemId is not { } id) return 1;
+
+        if (!Cart.IsDirty) _savedQuantities[id] = line.Quantity;
+
+        return _savedQuantities.GetValueOrDefault(id, line.Quantity);
+    }
 
     /// <summary>Urdu only when there is an Urdu name to show. A blank row helps nobody.</summary>
     private bool UseUrdu(string? nameUr) =>

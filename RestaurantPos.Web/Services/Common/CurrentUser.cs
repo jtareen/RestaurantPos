@@ -11,4 +11,14 @@ public class CurrentUser(AuthenticationStateProvider auth)
         return (user.FindFirst(ClaimTypes.NameIdentifier)?.Value,
                 user.IsInRole("Owner"));
     }
+
+    /// <summary>
+    /// A manager runs the till without the owner's money-out powers. Kept apart from
+    /// <see cref="GetAsync"/> so every existing owner/waiter gate reads exactly as before.
+    /// </summary>
+    public async Task<bool> IsManagerAsync()
+    {
+        var user = (await auth.GetAuthenticationStateAsync()).User;
+        return user.IsInRole("Manager") && !user.IsInRole("Owner");
+    }
 }

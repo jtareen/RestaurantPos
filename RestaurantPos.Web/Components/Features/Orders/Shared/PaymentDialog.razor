@@ -14,6 +14,7 @@
            Subtitle="@(Detail?.PlacementLabel ?? "")"
            ConfirmText="Confirm payment"
            BusyText="Taking payment" Busy="@Busy"
+           HideActions="@(!AllowPayment)" ShowCloseButton="@(!AllowPayment)"
            OnConfirm="() => OnConfirm.InvokeAsync()" OnCancel="CloseAsync">
     @if (Visible)
     {
@@ -136,6 +137,12 @@
 
     [Parameter] public int? OrderId { get; set; }
     [Parameter] public bool Busy { get; set; }
+
+    /// <summary>
+    /// False for the manager: the bill and the discount box, but no payment button. The service
+    /// refuses a manager's payment regardless.
+    /// </summary>
+    [Parameter] public bool AllowPayment { get; set; } = true;
 
     /// <summary>Raised when the owner confirms. The page completes the order and prints.</summary>
     [Parameter] public EventCallback OnConfirm { get; set; }

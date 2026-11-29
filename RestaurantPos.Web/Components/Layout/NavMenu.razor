@@ -11,7 +11,7 @@
 
                 <div class="nav-section">Service</div>
                 <MudNavLink Href="/orders" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.ViewKanban">Live orders</MudNavLink>
-                <MudNavLink Href="/pos" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.PointOfSale">Point of sale</MudNavLink>
+                <MudNavLink Href="/pos" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Outlined.PointOfSale">Point of sale</MudNavLink>
                 <MudNavLink Href="/orders/history" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.History">History</MudNavLink>
 
                 <div class="nav-divider"></div>
@@ -45,6 +45,11 @@
                 <MudNavLink Href="/settings/printers" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Print">Printers</MudNavLink>
                 <MudNavLink Href="/settings/backup" Match="NavLinkMatch.All" Icon="@Icons.Material.Outlined.Backup">Backup</MudNavLink>
 
+            </AuthorizeView>
+
+            <AuthorizeView Roles="Manager">
+                <div class="nav-section">Service</div>
+                <MudNavLink Href="/pos" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Outlined.PointOfSale">Point of sale</MudNavLink>
             </AuthorizeView>
 
             <AuthorizeView Roles="Waiter">

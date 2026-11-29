@@ -3,7 +3,7 @@
 @using RestaurantPos.Web.Components.Features.Orders.Shared
 
 @rendermode InteractiveServer
-@attribute [Authorize(Roles = "Owner")]
+@attribute [Authorize(Roles = "Owner,Manager")]
 @implements IDisposable
 @inject OrderQueryService OrderQuery
 @inject UserPreferenceService Preferences
@@ -33,9 +33,13 @@
                        StartIcon="@Icons.Material.Outlined.Visibility"
                        OnClick="@(() => _punchedOpen = true)">In the kitchen</MudButton>
 
-            <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
-                       StartIcon="@Icons.Material.Outlined.ViewKanban"
-                       OnClick="@(() => Nav.NavigateTo("/orders"))">Live orders</MudButton>
+            @* The board is owner-only. "In the kitchen" above is the manager's way into an order. *@
+            @if (!_isManager)
+            {
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                           StartIcon="@Icons.Material.Outlined.ViewKanban"
+                           OnClick="@(() => Nav.NavigateTo("/orders"))">Live orders</MudButton>
+            }
         </Actions>
 
         <ChildContent>
@@ -88,6 +92,8 @@ else
             <CartPanel Cart="_cart" AsSheet="false"
                        Title="@PlacementLabel" Language="@_language"
                        Disabled="@_busy"
+                       CanVoid="@(!_isManager)"
+                       LockSavedLines="@_isManager"
                        OnChanged="OnCartChangedAsync"
                        OnVoidLine="RequestVoidAsync">
 
@@ -171,7 +177,7 @@ else
                                    Disabled="@(_busy || !CanPrimary)"
                                    OnClick="PrimaryAsync">@PrimaryLabel</MudButton>
 
-                        @if (_detail is not null)
+                        @if (_detail is not null && !_isManager)
                         {
                             <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small"
                                        Disabled="@_busy"
@@ -224,6 +230,7 @@ else
 
 <PaymentDialog Visible="@_payOpen" VisibleChanged="v => { if (!v) _payOpen = false; }"
                OrderId="@_detail?.Id" Busy="@_busy"
+               AllowPayment="@(!_isManager)"
                OnConfirm="ConfirmPaymentAsync"
                OnDiscountChanged="ReloadDetailAsync" />
 
@@ -310,6 +317,11 @@ else
 
     private bool _busy;
 
+    // Read once on open. Hides what the manager can't do; the services refuse it regardless.
+    private bool _isManager;
+
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
     private string _search = "";
 
     private bool _pickerOpen;
@@ -352,16 +364,18 @@ else
         // Named after where it goes, so the till and the board say the same word. At the end of
         // the workflow there is nowhere left to go, and the next step is money.
         : NextStage is { } next ? $"Move to {next.Name}"
+        // The manager runs the till but doesn't take the money.
+        : _isManager ? "Owner takes payment"
         : "Take payment";
 
     private string PrimaryIcon =>
-        PrimaryLabel.StartsWith("Take") ? Icons.Material.Outlined.Payments
+        PrimaryLabel.StartsWith("Take") || PrimaryLabel.StartsWith("Owner") ? Icons.Material.Outlined.Payments
         : PrimaryLabel.StartsWith("Move to") ? Icons.Material.Outlined.ArrowForward
         : Icons.Material.Outlined.Print;
 
     private Color PrimaryColour => PrimaryLabel.StartsWith("Take") ? Color.Success : Color.Primary;
 
-    private bool CanPrimary => _detail is not null || !_cart.IsEmpty;
+    private bool CanPrimary => (_detail is not null || !_cart.IsEmpty) && !PrimaryLabel.StartsWith("Owner");
 
     /// <summary>
     /// Nothing to clear when a new cart is empty, or when a saved order has no unsaved edits —
@@ -374,6 +388,12 @@ else
     protected override async Task OnInitializedAsync()
     {
         Notifier.BoardChanged += OnBoardChanged;
+
+        if (AuthState is not null)
+        {
+            var user = (await AuthState).User;
+            _isManager = user.IsInRole("Manager") && !user.IsInRole("Owner");
+        }
 
         try
         {
@@ -462,7 +482,7 @@ else
             if (detail is null || !detail.IsLive)
             {
                 Snackbar.Add("That order is closed.", Severity.Info);
-                Nav.NavigateTo("/orders");
+                Nav.NavigateTo(_isManager ? "/pos" : "/orders");
                 return;
             }
 
