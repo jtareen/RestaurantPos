@@ -3,10 +3,12 @@
 @using System.ComponentModel.DataAnnotations
 @using Microsoft.AspNetCore.Identity
 @using RestaurantPos.Data.Identity
+@using RestaurantPos.Web.Services.Users
 
 @inject SignInManager<ApplicationUser> SignInManager
 @inject ILogger<Login> Logger
 @inject IdentityRedirectManager RedirectManager
+@inject WaiterSignInGate WaiterSignIn
 
 @layout EmptyLayout
 
@@ -57,7 +59,12 @@
             <button type="submit" class="btn-solid">Sign in</button>
         </EditForm>
 
-        <a href="/Account/Login/Waiter" class="auth-alt">Waiter sign in &rarr;</a>
+        @* Hidden while the owner has waiter sign-in off. The PIN page still refuses on its own
+           if its URL is opened directly. *@
+        @if (WaiterSignIn.WaitersCanSignIn)
+        {
+            <a href="/Account/Login/Waiter" class="auth-alt">Waiter sign in &rarr;</a>
+        }
     </div>
 </div>
 
