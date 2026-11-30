@@ -38,7 +38,13 @@ function onKeyDown(event) {
     // Alt+F4 closes the window.
     if (event.ctrlKey || event.altKey || event.metaKey) return;
 
-    const isFunctionKey = functionKeys.includes(event.key);
+    // Shift+Insert pastes on Windows. Any other Shift combination is still a key of its own here:
+    // Shift+= is how a main-row + is typed.
+    if (event.shiftKey && event.key === 'Insert') return;
+
+    // Insert flips dine-in and take-away in counter mode. Browsers give it no job of their own,
+    // but it is kept from them anyway, like the function keys, whatever the page does with it.
+    const isFunctionKey = functionKeys.includes(event.key) || event.key === 'Insert';
 
     if (isFunctionKey) event.preventDefault();
 
@@ -76,8 +82,10 @@ function onKeyDown(event) {
             key = event.key;
             break;
 
-        // The main-row and numpad keys both arrive as these.
+        // The main-row and numpad keys both arrive as these. = is the unshifted key under the
+        // main-row +, so the counter can add one without reaching for Shift.
         case '+':
+        case '=':
             key = 'Plus';
             break;
 

@@ -89,7 +89,8 @@
 
             @* Take-away has no table to leave, and the service refuses the move anyway — so
                the action is hidden rather than offered and then denied. *@
-            @if (Order.OrderType == OrderType.DineIn)
+            @* A counter-mode order has no area either, so there is nowhere for it to move from. *@
+            @if (Order.OrderType == OrderType.DineIn && Order.AreaId is not null)
             {
                 <MudIconButton Icon="@Icons.Material.Outlined.SwapHoriz"
                                Size="Size.Small" Disabled="@Disabled"

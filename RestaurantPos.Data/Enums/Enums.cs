@@ -210,3 +210,17 @@ public enum ReceiptPrintMode
     Ask,
     Never
 }
+
+/// <summary>
+/// tables | counter
+///
+/// How the till takes orders. Tables is first so the CLR default is the behaviour every
+/// restaurant had before this setting existed: pick a table, an area or take-away first. Counter
+/// skips that step — orders carry no table or area, only dine-in or take-away — and the till goes
+/// back to an empty menu after each KOT. Areas and tables are kept, just unused.
+/// </summary>
+public enum ServiceMode
+{
+    Tables,
+    Counter
+}

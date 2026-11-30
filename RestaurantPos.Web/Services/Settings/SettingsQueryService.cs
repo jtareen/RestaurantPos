@@ -23,7 +23,8 @@ public sealed record RestaurantSettingsRow(
     DateTime? UpdatedAtUtc,
     bool WaitersCanSignIn,
     ReceiptPrintMode ReceiptPrintMode,
-    bool AssignWaiterToOrders);
+    bool AssignWaiterToOrders,
+    ServiceMode ServiceMode);
 
 public sealed class SettingsQueryService(IDbContextFactory<AppDbContext> factory)
 {
@@ -52,7 +53,8 @@ public sealed class SettingsQueryService(IDbContextFactory<AppDbContext> factory
                 s.UpdatedAtUtc,
                 s.WaitersCanSignIn,
                 s.ReceiptPrintMode,
-                s.AssignWaiterToOrders))
+                s.AssignWaiterToOrders,
+                s.ServiceMode))
             .FirstOrDefaultAsync(ct);
     }
 
@@ -83,5 +85,19 @@ public sealed class SettingsQueryService(IDbContextFactory<AppDbContext> factory
             .Where(s => s.Id == 1)
             .Select(s => (bool?)s.AssignWaiterToOrders)
             .FirstOrDefaultAsync(ct) ?? false;
+    }
+
+    /// <summary>
+    /// Whether the order pages start on the table picker or straight on the menu. Read when a
+    /// page opens. Falls back to Tables, today's behaviour, if the row is missing.
+    /// </summary>
+    public async Task<ServiceMode> GetServiceModeAsync(CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => (ServiceMode?)s.ServiceMode)
+            .FirstOrDefaultAsync(ct) ?? ServiceMode.Tables;
     }
 }

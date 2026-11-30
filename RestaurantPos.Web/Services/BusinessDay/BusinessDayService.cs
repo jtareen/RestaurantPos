@@ -86,7 +86,7 @@ public sealed class BusinessDayService(
                     ? "Take-away"
                     : o.DiningTable != null
                         ? o.DiningTable.Area.Prefix + o.DiningTable.Name
-                        : o.Area!.Name))
+                        : o.Area != null ? o.Area.Name : "Dine-in"))
             .ToListAsync(ct);
     }
 

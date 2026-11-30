@@ -667,7 +667,7 @@ namespace RestaurantPos.Data.Migrations
                         {
                             t.HasCheckConstraint("ck_order_amounts_non_negative", "subtotal_paisa >= 0 AND discount_paisa >= 0 AND service_charge_paisa >= 0\r\nAND tax_paisa >= 0 AND total_paisa >= 0");
 
-                            t.HasCheckConstraint("ck_order_area_by_type", "(order_type = 'dine_in' AND area_id IS NOT NULL)\r\nOR (order_type = 'take_away' AND area_id IS NULL AND dining_table_id IS NULL)");
+                            t.HasCheckConstraint("ck_order_area_by_type", "(order_type = 'dine_in' AND area_id IS NOT NULL)\r\nOR (area_id IS NULL AND dining_table_id IS NULL)");
 
                             t.HasCheckConstraint("ck_order_cancelled_shape", "(status = 'cancelled' AND cancelled_at_utc IS NOT NULL AND cancelled_by_user_id IS NOT NULL)\r\nOR (status <> 'cancelled' AND cancelled_at_utc IS NULL AND cancelled_by_user_id IS NULL)");
 
@@ -2274,6 +2274,14 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("character varying(10)")
                         .HasColumnName("service_charge_type");
 
+                    b.Property<string>("ServiceMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("tables")
+                        .HasColumnName("service_mode");
+
                     b.Property<int?>("TaxAmountPaisa")
                         .HasColumnType("integer")
                         .HasColumnName("tax_amount_paisa");
@@ -2319,6 +2327,8 @@ namespace RestaurantPos.Data.Migrations
                             t.HasCheckConstraint("ck_settings_purchase_tax_shape", "(purchase_tax_enabled AND purchase_tax_rate IS NOT NULL AND purchase_tax_mode IS NOT NULL)\r\nOR (NOT purchase_tax_enabled AND purchase_tax_rate IS NULL AND purchase_tax_mode IS NULL)");
 
                             t.HasCheckConstraint("ck_settings_receipt_print_mode", "receipt_print_mode IN ('always', 'ask', 'never')");
+
+                            t.HasCheckConstraint("ck_settings_service_mode", "service_mode IN ('tables', 'counter')");
 
                             t.HasCheckConstraint("ck_settings_singleton", "id = 1");
 

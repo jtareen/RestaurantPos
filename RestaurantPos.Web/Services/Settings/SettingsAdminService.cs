@@ -207,6 +207,40 @@ public sealed class SettingsAdminService(
         return OperationResult.Success;
     }
 
+    /// <summary>
+    /// Tables or Counter. Read by the order pages when they open and by order creation, so it
+    /// takes effect on the next order. Owner only. Live orders are left as they are either way.
+    /// </summary>
+    public async Task<OperationResult> SetServiceModeAsync(
+        ServiceMode mode, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null || !isOwner)
+        {
+            return OperationResult.Fail("Forbidden", "Only the owner can change this.");
+        }
+
+        // Same reason as the receipt print mode: an undefined value would reach the check
+        // constraint as a database error instead of a message.
+        if (!Enum.IsDefined(mode))
+        {
+            return OperationResult.Fail("InvalidServiceMode", "Choose one of the options.");
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var settings = await LoadAsync(db, ct);
+        if (settings is null) return Missing;
+
+        settings.ServiceMode = mode;
+        settings.UpdatedAtUtc = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+
+        return OperationResult.Success;
+    }
+
     // ---- helpers ----
 
     private static OperationResult Missing =>

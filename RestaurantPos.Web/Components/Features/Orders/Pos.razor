@@ -57,8 +57,12 @@ else
     <div class="pos page-fill">
         <div class="pos-menu">
             <div class="pos-bar">
-                <MudIconButton Icon="@Icons.Material.Outlined.ArrowBack" Size="Size.Medium"
-                               Disabled="@_busy" title="@(_detail is null ? "Back" : "Back (F3)")" OnClick="Back" />
+                @* A new counter order is the POS's home, so there is nothing to go back to. *@
+                @if (!(_counterMode && _detail is null))
+                {
+                    <MudIconButton Icon="@Icons.Material.Outlined.ArrowBack" Size="Size.Medium"
+                                   Disabled="@_busy" title="@(_detail is null ? "Back" : "Back (F3)")" OnClick="Back" />
+                }
 
                 <div class="pos-where">
                     <span class="pos-place">@PlacementLabel</span>
@@ -79,6 +83,13 @@ else
                 <MudIconButton Icon="@Icons.Material.Outlined.Visibility" Size="Size.Small"
                                Disabled="@_busy" title="See what's in the kitchen (F2)"
                                OnClick="@(() => _punchedOpen = true)" />
+
+                @* Counter mode only, and only before the order exists: its type is fixed after. *@
+                @if (_counterMode && _detail is null)
+                {
+                    <OrderTypeToggle Value="@_counterType" ValueChanged="SetCounterType"
+                                     Disabled="@_busy" ShowKeyHint="true" />
+                }
 
                 <MenuLanguageToggle Value="@_language" ValueChanged="OnLanguageChangedAsync"
                                     Disabled="@_busy" />
@@ -166,8 +177,9 @@ else
                                    Disabled="@(_busy || _detail is null)"
                                    OnClick="PrintBillAsync">Print bill<span class="pos-key">F8</span></MudButton>
 
-                        @* Dine-in only: take-away has no table to leave. *@
-                        @if (_detail is { OrderType: OrderType.DineIn })
+                        @* Dine-in only: take-away has no table to leave. Nor has a counter order,
+                           which has no area either. *@
+                        @if (_detail is { OrderType: OrderType.DineIn, AreaId: not null })
                         {
                             <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
                                        StartIcon="@Icons.Material.Outlined.SwapHoriz"
@@ -392,6 +404,14 @@ else
         _pickerOpen || _clearOpen || _punchedOpen || _waiterPickOpen || _moveOpen
         || _payOpen || _voidOpen || _cancelOpen;
 
+    // Counter mode: no table picker, and every new order is dine-in or take-away with no table.
+    // Read once on open, like the code box, so a change in Settings reaches the next visit.
+    private bool _counterMode;
+
+    // What the next counter order will be. Back to dine-in after every send, because most
+    // counter orders are eaten in and a take-away left switched on would pack the next table's food.
+    private OrderType _counterType = OrderType.DineIn;
+
     // Waiter assignment. The setting is read on open for the Waiter button, and again at the
     // moment of sending so a change in Settings reaches the next order without a reload.
     private bool _assignWaiters, _waiterPickOpen, _waiterPickChange;
@@ -408,6 +428,7 @@ else
     private string PlacementLabel =>
         _detail?.PlacementLabel
         ?? (_placement?.OrderType == OrderType.TakeAway ? "Take-away"
+            : _placement is { AreaId: null } ? "Dine-in"
             : _placement?.TableId is not null ? "Table"
             : "Area order");
 
@@ -498,6 +519,16 @@ else
             // No box is today's till; tiles and search still add everything.
             Logger.LogError(ex, "Failed to check for menu codes");
         }
+
+        try
+        {
+            _counterMode = await SettingsQuery.GetServiceModeAsync() == ServiceMode.Counter;
+        }
+        catch (Exception ex)
+        {
+            // Tables is today's till, so it is the safe fallback.
+            Logger.LogError(ex, "Failed to read the service mode");
+        }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -550,6 +581,10 @@ else
 
         if (OrderId is { } id)
         {
+            // Opening an order leaves whatever new counter order was being built, so the next
+            // one starts from dine-in again.
+            _counterType = OrderType.DineIn;
+
             if (_detail?.Id != id) await LoadOrderAsync(id);
             return;
         }
@@ -569,6 +604,9 @@ else
 
     private OrderPlacement? PlacementFromQuery()
     {
+        // Counter mode has one placement and no picker: whatever the toggle says, no table.
+        if (_counterMode) return new OrderPlacement(_counterType, null, null);
+
         if (AwayQuery == true) return OrderPlacement.TakeAway;
 
         if (AreaQuery is not { } areaId) return null;
@@ -602,6 +640,33 @@ else
         placement.OrderType == OrderType.TakeAway ? "/pos?away=true"
         : placement.TableId is { } tableId ? $"/pos?area={placement.AreaId}&table={tableId}"
         : $"/pos?area={placement.AreaId}";
+
+    /// <summary>
+    /// The toggle and Insert. Changes only what the next order will be: the cart stays as it is,
+    /// which is why this sets the placement directly rather than going through the address.
+    /// </summary>
+    private void SetCounterType(OrderType type)
+    {
+        if (!_counterMode || _detail is not null || _busy) return;
+
+        _counterType = type;
+        _placement = new OrderPlacement(type, null, null);
+        _refocus = true;
+    }
+
+    /// <summary>
+    /// Counter mode after a send: straight back to an empty menu for the next customer, still on
+    /// /pos, so there is no address to change.
+    /// </summary>
+    private void StartNextCounterOrder()
+    {
+        _cart.Clear();
+        _detail = null;
+        _selected = null;
+        _counterType = OrderType.DineIn;
+        _placement = new OrderPlacement(_counterType, null, null);
+        _menu?.Refresh();
+    }
 
     private Task OpenExistingAsync(int orderId)
     {
@@ -984,6 +1049,14 @@ else
 
         Notifier.NotifyBoardChanged();
 
+        // The counter does not stay on the order it just sent. It is reopened from "In the
+        // kitchen" when it needs more items or its bill.
+        if (_counterMode)
+        {
+            StartNextCounterOrder();
+            return;
+        }
+
         // Replaces the "new order at table 5" entry rather than stacking on it. That table is
         // occupied now, and browser-back onto a screen that would try to seat it again is a
         // dead end.
@@ -1283,6 +1356,11 @@ else
 
         switch (key)
         {
+            case "Insert":
+                if (!_counterMode || _detail is not null || _busy) return;
+                SetCounterType(_counterType == OrderType.DineIn ? OrderType.TakeAway : OrderType.DineIn);
+                break;
+
             case "F3":
                 if (_busy || _detail is null) return;
 
