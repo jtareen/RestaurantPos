@@ -107,6 +107,7 @@ builder.Services.AddSingleton<WaiterSignInGate>();
 builder.Services.AddScoped<UserPreferenceService>();
 
 builder.Services.AddSingleton<OrderNotifier>();
+builder.Services.AddSingleton<HeldCartStore>();
 
 // Dashboard Service
 builder.Services.AddScoped<DashboardService>();

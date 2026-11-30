@@ -334,6 +334,98 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             .FirstOrDefaultAsync(ct);
     }
 
+    // ---- held carts ----
+
+    /// <summary>
+    /// The name a held cart is listed under: the table code, the area, or the order type. Worked
+    /// out the way order history names a placement, so the two read alike.
+    /// </summary>
+    public async Task<string> PlacementLabelAsync(OrderPlacement placement, CancellationToken ct = default)
+    {
+        if (placement.OrderType == OrderType.TakeAway) return "Take-away";
+        if (placement.AreaId is null) return "Dine-in";
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        if (placement.TableId is { } tableId)
+        {
+            var table = await db.Set<DiningTable>().AsNoTracking()
+                .Where(t => t.Id == tableId)
+                .Select(t => t.Area.Prefix + t.Name)
+                .FirstOrDefaultAsync(ct);
+
+            if (table is not null) return table;
+        }
+
+        return await db.Set<Area>().AsNoTracking()
+            .Where(a => a.Id == placement.AreaId)
+            .Select(a => a.Name)
+            .FirstOrDefaultAsync(ct) ?? "Dine-in";
+    }
+
+    /// <summary>
+    /// Checks a held cart against the menu as it is now, by the same rules sending an order
+    /// applies, so a restored cart can never offer what sending would refuse. Each line comes back
+    /// with today's price, or with the reason it can't be sold.
+    /// </summary>
+    public async Task<IReadOnlyList<HeldLineCheck>> CheckHeldLinesAsync(
+        IReadOnlyList<HeldCartLine> lines, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var variantIds = lines.Where(l => l.Kind == CartLineKind.Item && l.VariantId is not null)
+            .Select(l => l.VariantId!.Value).Distinct().ToList();
+
+        var dealIds = lines.Where(l => l.Kind == CartLineKind.Deal && l.DealId is not null)
+            .Select(l => l.DealId!.Value).Distinct().ToList();
+
+        var variants = await db.Set<MenuItemVariant>().AsNoTracking()
+            .Where(v => variantIds.Contains(v.Id))
+            .Select(v => new
+            {
+                v.Id,
+                v.PricePaisa,
+                Sellable = v.IsAvailable && v.MenuItem.IsActive && v.MenuItem.IsAvailable
+            })
+            .ToDictionaryAsync(v => v.Id, ct);
+
+        var deals = await db.Set<Deal>().AsNoTracking()
+            .Where(d => dealIds.Contains(d.Id))
+            .Select(d => new
+            {
+                d.Id,
+                d.PricePaisa,
+                Sellable = d.IsAvailable && d.DealItems.Any()
+            })
+            .ToDictionaryAsync(d => d.Id, ct);
+
+        return lines
+            .Select(line =>
+            {
+                if (line.Kind == CartLineKind.Item)
+                {
+                    if (line.VariantId is null || !variants.TryGetValue(line.VariantId.Value, out var v))
+                    {
+                        return new HeldLineCheck(line, null, "no longer on the menu");
+                    }
+
+                    return v.Sellable
+                        ? new HeldLineCheck(line, v.PricePaisa, null)
+                        : new HeldLineCheck(line, null, "not available");
+                }
+
+                if (line.DealId is null || !deals.TryGetValue(line.DealId.Value, out var d))
+                {
+                    return new HeldLineCheck(line, null, "no longer on the menu");
+                }
+
+                return d.Sellable
+                    ? new HeldLineCheck(line, d.PricePaisa, null)
+                    : new HeldLineCheck(line, null, "not available");
+            })
+            .ToList();
+    }
+
     // ---- menu, as the order pad sees it ----
 
     /// <summary>

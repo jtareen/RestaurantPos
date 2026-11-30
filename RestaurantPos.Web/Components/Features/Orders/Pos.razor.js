@@ -11,8 +11,10 @@
 let dotnet = null;
 
 // Always kept from the browser on this page, even when the page has nothing for them to do, so
-// a press at the wrong moment never opens find, help or the address bar instead.
-const functionKeys = ['F2', 'F3', 'F4', 'F8', 'F9'];
+// a press at the wrong moment never opens find, help or the address bar instead. PageUp and
+// PageDown open the Held list and hold the cart; they would otherwise only scroll, and the menu
+// and cart still scroll by wheel, touch and scrollbar.
+const functionKeys = ['F2', 'F3', 'F4', 'F8', 'F9', 'PageUp', 'PageDown'];
 
 export function attach(reference) {
     dotnet = reference;
