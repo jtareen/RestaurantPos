@@ -69,13 +69,6 @@ else
                     <span class="pos-meta">@(_detail is null ? "New order" : $"Order #{_detail.OrderNum}")</span>
                 </div>
 
-                @* Counter mode only, and only before the order exists: its type is fixed after. *@
-                @if (_counterMode && _detail is null)
-                {
-                    <OrderTypeToggle Value="@_counterType" ValueChanged="SetCounterType"
-                                     Disabled="@_busy" ShowKeyHint="true" />
-                }
-
                 @* Only for a restaurant that uses codes. Everyone else's bar is unchanged. *@
                 @if (_hasCodes)
                 {
@@ -90,6 +83,13 @@ else
                 <MudIconButton Icon="@Icons.Material.Outlined.Visibility" Size="Size.Small"
                                Disabled="@_busy" title="See what's in the kitchen (F2)"
                                OnClick="@(() => _punchedOpen = true)" />
+
+                @* Counter mode only, and only before the order exists: its type is fixed after. *@
+                @if (_counterMode && _detail is null)
+                {
+                    <OrderTypeToggle Value="@_counterType" ValueChanged="SetCounterType"
+                                     Disabled="@_busy" ShowKeyHint="true" />
+                }
 
                 <MenuLanguageToggle Value="@_language" ValueChanged="OnLanguageChangedAsync"
                                     Disabled="@_busy" />

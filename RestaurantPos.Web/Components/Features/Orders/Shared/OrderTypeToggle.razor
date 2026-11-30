@@ -4,27 +4,20 @@
    printing "Take-away" on those would have the kitchen pack food that is going to a table. Only
    a new order shows it: order type cannot change once the order exists. *@
 
-<div class="otype-wrap">
-    <div class="otype" role="group" aria-label="Order type">
-        <button type="button" class="otype-btn @(Value == OrderType.DineIn ? "is-on" : null)"
-                disabled="@Disabled"
-                title="Eaten here"
-                @onclick="() => SetAsync(OrderType.DineIn)">
-            Dine-in
-        </button>
+@* The key is named in the tooltip, as on the eye button beside it in the POS bar. *@
+<div class="otype" role="group" aria-label="Order type"
+     title="@(ShowKeyHint ? "Dine-in / Take-away (Insert)" : "Dine-in / Take-away")">
+    <button type="button" class="otype-btn @(Value == OrderType.DineIn ? "is-on" : null)"
+            disabled="@Disabled"
+            @onclick="() => SetAsync(OrderType.DineIn)">
+        Dine-in
+    </button>
 
-        <button type="button" class="otype-btn @(Value == OrderType.TakeAway ? "is-on" : null)"
-                disabled="@Disabled"
-                title="Packed to take away"
-                @onclick="() => SetAsync(OrderType.TakeAway)">
-            Take-away
-        </button>
-    </div>
-
-    @if (ShowKeyHint)
-    {
-        <span class="otype-key" title="Insert switches between them">Ins</span>
-    }
+    <button type="button" class="otype-btn @(Value == OrderType.TakeAway ? "is-on" : null)"
+            disabled="@Disabled"
+            @onclick="() => SetAsync(OrderType.TakeAway)">
+        Take-away
+    </button>
 </div>
 
 @code {
@@ -33,7 +26,7 @@
 
     [Parameter] public bool Disabled { get; set; }
 
-    /// <summary>The counter POS only. A phone has no Insert key.</summary>
+    /// <summary>Names Insert in the tooltip. The counter POS only: a phone has no Insert key.</summary>
     [Parameter] public bool ShowKeyHint { get; set; }
 
     private async Task SetAsync(OrderType type)
