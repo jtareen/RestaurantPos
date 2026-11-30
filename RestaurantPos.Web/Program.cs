@@ -164,6 +164,8 @@ builder.Services.AddScoped<OrderAdminService>();
 builder.Services.AddScoped<OrderPrintService>();
 builder.Services.AddScoped<OrderStageService>();
 builder.Services.AddScoped<WaiterPickMemory>();
+builder.Services.AddScoped<SettlementQueryService>();
+builder.Services.AddScoped<SettlementAdminService>();
 
 // Inventory Module
 builder.Services.AddScoped<StockService>();

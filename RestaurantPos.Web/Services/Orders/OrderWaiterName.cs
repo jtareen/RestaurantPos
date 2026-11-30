@@ -31,6 +31,23 @@ public static class OrderWaiterName
     }
 
     /// <summary>
+    /// Who <see cref="For"/> names, as a user rather than a name: the waiter or counter that
+    /// answers for the order's money. Used by waiter settlement and the day report's waiter
+    /// figures. The two methods must stay in step: change a branch in one and change it in the
+    /// other, or the settlement page will group orders under a different name from the one on
+    /// their KOT and bill.
+    /// </summary>
+    public static SettlementGroupKey GroupKeyFor(
+        string? assignedId, string creatorId, bool creatorIsWaiter, bool assignOn)
+    {
+        if (assignedId is not null) return new(assignedId, false);
+
+        if (!assignOn || creatorIsWaiter) return new(creatorId, false);
+
+        return new(creatorId, true);
+    }
+
+    /// <summary>
     /// Which of these users hold the Waiter role. Deactivated waiters count too: their old orders
     /// stay theirs.
     /// </summary>

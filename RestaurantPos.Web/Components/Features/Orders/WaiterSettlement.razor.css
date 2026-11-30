@@ -1,0 +1,146 @@
+.ws-list {
+    list-style: none;
+    margin: 0;
+    padding: 0.75rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+    gap: 0.625rem;
+    align-items: start;
+}
+
+.ws-card {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: start;
+    gap: 0.25rem 0.5rem;
+    padding: 0.75rem;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.75rem;
+    background: var(--mud-palette-surface);
+}
+
+    /* Only a group with cash still to hand over earns the accent; a settled one can fade back. */
+    .ws-card.is-owing {
+        border-color: var(--mud-palette-primary);
+        box-shadow: inset 3px 0 0 0 var(--mud-palette-primary);
+    }
+
+    /* An open group takes the whole row, so its order table has room to read. */
+    .ws-card.is-expanded {
+        grid-column: 1 / -1;
+    }
+
+.ws-head {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.ws-name {
+    font-size: 1rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.ws-meta {
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.ws-side {
+    display: flex;
+    align-items: center;
+    gap: 0.125rem;
+}
+
+.ws-figures {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+    margin-top: 0.25rem;
+}
+
+.ws-figure {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+}
+
+.ws-label {
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--mud-palette-text-secondary);
+}
+
+.ws-value {
+    font-size: 1.375rem;
+    font-weight: 700;
+    line-height: 1.2;
+    font-variant-numeric: tabular-nums;
+}
+
+    .ws-value.is-muted {
+        font-size: 1rem;
+        color: var(--mud-palette-text-secondary);
+    }
+
+.ws-note {
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.ws-orders {
+    grid-column: 1 / -1;
+    margin-top: 0.375rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.ws-num {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.ws-time {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.ws-total {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+    /* Struck, not hidden. The sale happened; it was reversed afterwards. */
+    .ws-total.is-void {
+        color: var(--mud-palette-text-secondary);
+        text-decoration: line-through;
+    }
+
+.ws-status {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    flex-wrap: wrap;
+}
+
+.ws-actions {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    flex-wrap: wrap;
+    margin-top: 0.5rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.ws-pending {
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+}

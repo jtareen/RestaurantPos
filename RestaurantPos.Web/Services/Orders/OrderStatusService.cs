@@ -268,16 +268,7 @@ public sealed class OrderStatusService(
     public async Task<(OperationResult Result, PrintResult Print, bool ReceiptPrinted)> CompleteAsync(
         int orderId, bool printReceipt = true, CancellationToken ct = default)
     {
-        var move = await TransitionAsync(
-            orderId,
-            from: [OrderStatus.InProgress],
-            to: OrderStatus.Completed,
-            ownerOnly: true,
-            stamp: (o, now) => o.CompletedAtUtc = now,
-            ct,
-            guard: order => order.Items.Any(l => !l.IsVoided)
-                ? null
-                : OperationResult.Fail("Empty", "There's nothing left on this order to pay for."));
+        var move = await MarkPaidAsync(orderId, ct);
 
         if (!move.Succeeded) return (move, PrintResult.Ok(), false);
 
@@ -298,6 +289,23 @@ public sealed class OrderStatusService(
 
         return (OperationResult.Success, print, true);
     }
+
+    /// <summary>
+    /// The payment itself, without the receipt. <see cref="CompleteAsync"/> and waiter settlement
+    /// both go through here, so there is one set of rules for marking an order paid; settlement
+    /// only leaves out the receipt, because the customer has long gone.
+    /// </summary>
+    public async Task<OperationResult> MarkPaidAsync(int orderId, CancellationToken ct = default) =>
+        await TransitionAsync(
+            orderId,
+            from: [OrderStatus.InProgress],
+            to: OrderStatus.Completed,
+            ownerOnly: true,
+            stamp: (o, now) => o.CompletedAtUtc = now,
+            ct,
+            guard: order => order.Items.Any(l => !l.IsVoided)
+                ? null
+                : OperationResult.Fail("Empty", "There's nothing left on this order to pay for."));
 
     /// <summary>
     /// Cancels a live order. No money ever changed hands, so it is excluded from every sales
