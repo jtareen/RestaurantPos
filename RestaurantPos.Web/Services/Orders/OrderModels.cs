@@ -299,5 +299,21 @@ public sealed record VariantChoice(
     public string PriceText => Money.Format(PricePaisa);
 }
 
+/// <summary>
+/// What a POS code resolved to: one exact size, or a deal. Carries everything a cart line needs,
+/// so adding by code is the same line a tap would have made.
+/// </summary>
+public sealed record CodeMatch(
+    CartLineKind Kind,
+    int? VariantId,
+    int? MenuItemId,
+    int? DealId,
+    string NameEng,
+    string? NameUr,
+    string? VariantName,
+    int PricePaisa,
+    IReadOnlyList<string> ComponentLabels,
+    bool IsSellable);
+
 /// <summary>A row in the waiter picker: an active waiter account.</summary>
 public sealed record AssignableWaiter(string UserId, string DisplayName, string? WaiterCode);

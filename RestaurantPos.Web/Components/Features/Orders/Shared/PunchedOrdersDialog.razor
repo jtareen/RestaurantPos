@@ -1,5 +1,7 @@
 ﻿@inject OrderQueryService OrderQuery
 @inject NavigationManager Nav
+@inject IJSRuntime JS
+@implements IAsyncDisposable
 
 @* A glance at what is already cooking, without leaving the till.
 
@@ -11,7 +13,11 @@
    to open the order.
 
    Medium width rather than Small, because three tiles across a 400px dialog leaves each one too
-   narrow for a table code and a total without wrapping. *@
+   narrow for a table code and a total without wrapping.
+
+   On a keyboard device it opens with the search focused and the first tile highlighted, however
+   it was opened; the arrows move through the tiles in reading order and Enter opens the
+   highlighted one, the way the waiter picker works. *@
 
 <AppDialog Visible="@Visible" VisibleChanged="@VisibleChanged"
            Title="Orders in the kitchen"
@@ -22,8 +28,22 @@
 
     @if (Visible)
     {
-        <div class="field">
-            <SearchBox @bind-Value="_search" Placeholder="Table, order number or waiter" />
+        @* SearchBox's own field, plus the key handler SearchBox has no slot for. *@
+        <div class="field" id="@_searchId">
+            <MudTextField T="string"
+                          Value="@_search"
+                          ValueChanged="OnSearchChanged"
+                          Placeholder="Table, order number or waiter"
+                          Variant="Variant.Outlined"
+                          Margin="Margin.Dense"
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Outlined.Search"
+                          Immediate="true"
+                          Clearable="true"
+                          OnClearButtonClick="@(() => OnSearchChanged(""))"
+                          OnKeyDown="OnKeyDown"
+                          Class="panel-search"
+                          aria-label="Table, order number or waiter" />
         </div>
 
         @if (_loading)
@@ -43,7 +63,7 @@
             <div class="pod-grid">
                 @foreach (var order in Rows)
                 {
-                    <button type="button" class="pod-tile" @key="order.Id"
+                    <button type="button" class="pod-tile @(order.Id == _highlightId ? "is-on" : null)" @key="order.Id"
                             @onclick="() => Open(order)">
                         <span class="pod-place">@order.PlacementLabel</span>
 
@@ -66,6 +86,15 @@
 @code {
     [Parameter] public bool Visible { get; set; }
     [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    // The tile Enter opens. A touch screen never shows it (see the .razor.css) and never gets the
+    // cursor (see the .razor.js), so a tablet sees the dialog exactly as before.
+    private int? _highlightId;
+
+    // The search field's wrapper, found by id because the dialog renders it elsewhere in the page.
+    private readonly string _searchId = $"pod{Guid.NewGuid():N}"[..11];
+    private bool _focusPending, _revealPending;
+    private IJSObjectReference? _module;
 
     private IReadOnlyList<LiveOrderRow> _orders = [];
     private string _search = "";
@@ -101,6 +130,7 @@
             // a stale one is worse than a half-second wait.
             _loaded = false;
             _search = "";
+            _highlightId = null;
             return;
         }
 
@@ -108,6 +138,7 @@
 
         _loaded = true;
         _loading = true;
+        _focusPending = true;
 
         try
         {
@@ -119,6 +150,85 @@
         finally
         {
             _loading = false;
+        }
+
+        _highlightId = Rows.FirstOrDefault()?.Id;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!Visible || (!_focusPending && !_revealPending)) return;
+
+        try
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./Components/Features/Orders/Shared/PunchedOrdersDialog.razor.js");
+
+            // Once per open, so the second and later opens get the cursor too.
+            if (_focusPending)
+            {
+                _focusPending = false;
+                await _module.InvokeVoidAsync("focusSearch", _searchId);
+            }
+
+            if (_revealPending)
+            {
+                _revealPending = false;
+                await _module.InvokeVoidAsync("revealHighlighted");
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is null) return;
+
+        try
+        {
+            await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    private void OnSearchChanged(string? value)
+    {
+        _search = value ?? "";
+
+        // Keep the highlight while it is still on screen, otherwise move it to the first match,
+        // so Enter always opens something visible.
+        var rows = Rows;
+
+        if (rows.All(r => r.Id != _highlightId)) _highlightId = rows.FirstOrDefault()?.Id;
+    }
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        var rows = Rows;
+
+        if (rows.Count == 0) return;
+
+        var index = rows.FindIndex(r => r.Id == _highlightId);
+
+        switch (e.Key)
+        {
+            case "ArrowDown":
+                _highlightId = rows[Math.Min(index + 1, rows.Count - 1)].Id;
+                _revealPending = true;
+                break;
+
+            case "ArrowUp":
+                _highlightId = rows[Math.Max(index - 1, 0)].Id;
+                _revealPending = true;
+                break;
+
+            case "Enter":
+                if (index >= 0) Open(rows[index]);
+                break;
         }
     }
 

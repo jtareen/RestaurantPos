@@ -43,7 +43,7 @@
             <ul class="cart-list">
                 @foreach (var line in Cart.Lines)
                 {
-                    <li class="cart-row @(line.IsPrinted ? "is-locked" : null)" @key="RowKey(line)">
+                    <li class="cart-row @(line.IsPrinted ? "is-locked" : null) @(ReferenceEquals(line, SelectedLine) ? "is-selected" : null)" @key="RowKey(line)">
 
                         <div class="cart-main">
                             @* One name, matching whatever the menu tiles are showing. A waiter
@@ -151,7 +151,7 @@
                                 <MudIconButton Icon="@Icons.Material.Outlined.Delete"
                                                Size="Size.Small" Color="Color.Default"
                                                Disabled="@Disabled"
-                                               title="Remove"
+                                               title="@(ShowKeyHints ? "Remove (Delete)" : "Remove")"
                                                OnClick="() => Remove(line)" />
                             }
                         </div>
@@ -231,6 +231,15 @@
 
     [Parameter] public EventCallback<CartLine> OnVoidLine { get; set; }
 
+    /// <summary>
+    /// The line the keyboard acts on at the counter. Null everywhere else, which draws the cart
+    /// exactly as before.
+    /// </summary>
+    [Parameter] public CartLine? SelectedLine { get; set; }
+
+    /// <summary>Names the key in the remove button's tooltip. The counter POS only.</summary>
+    [Parameter] public bool ShowKeyHints { get; set; }
+
     // Which deals are showing their contents. Keyed rather than a flag on CartLine, because a
     // cart is reloaded from the server after every save and a flag would be wiped each time.
     private readonly HashSet<string> _openDeals = [];
@@ -271,5 +280,48 @@
     {
         Cart.Remove(line);
         await OnChanged.InvokeAsync();
+    }
+
+    // ---- keyboard ----
+
+    // Both refusals below are worded the way the service refuses the same save, so a key and a
+    // click can never be told two different things.
+    private const string InKitchenStep = "That's in the kitchen. Only a cancel can change it.";
+    private const string OwnerOnly = "Only the owner can remove an item or reduce a quantity.";
+
+    /// <summary>
+    /// Raises or lowers a line the way its stepper would: the same floor, the same lock on
+    /// printed lines. Returns why nothing changed, or null when it did.
+    /// </summary>
+    public async Task<string?> TryStepAsync(CartLine line, int delta)
+    {
+        if (line.IsPrinted) return InKitchenStep;
+
+        var target = line.Quantity + delta;
+        var floor = MinQuantity(line);
+
+        if (target < floor)
+        {
+            // At one, an unsaved line simply stays put, as the stepper does. Only a manager's
+            // saved floor is worth explaining.
+            return floor > 1 ? OwnerOnly : null;
+        }
+
+        await SetQuantity(line, target);
+        return null;
+    }
+
+    /// <summary>
+    /// Removes a line only where the row offers its remove button. Returns why not, or null when
+    /// it was removed.
+    /// </summary>
+    public async Task<string?> TryRemoveAsync(CartLine line)
+    {
+        if (line.IsPrinted) return "That's in the kitchen. Use cancel on the line.";
+
+        if (LockSavedLines && line.OrderItemId is not null) return OwnerOnly;
+
+        await Remove(line);
+        return null;
     }
 }

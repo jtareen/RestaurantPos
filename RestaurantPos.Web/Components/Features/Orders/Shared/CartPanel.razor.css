@@ -106,6 +106,16 @@
         background: var(--mud-palette-background-gray);
     }
 
+    /* The line the counter keyboard acts on. Drawn like the waiter picker's highlighted row, so
+       "this one" looks the same everywhere on the till. Touch screens have no keyboard to act
+       with, so they never show it. */
+    @media (pointer: fine) {
+        .cart-row.is-selected {
+            background: color-mix(in srgb, var(--mud-palette-primary) 8%, transparent);
+            box-shadow: inset 3px 0 0 0 var(--mud-palette-primary);
+        }
+    }
+
 .cart-main {
     display: flex;
     flex-direction: column;

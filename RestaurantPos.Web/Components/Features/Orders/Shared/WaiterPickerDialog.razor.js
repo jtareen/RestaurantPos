@@ -32,3 +32,8 @@ export function focusSearch(hostId) {
 
     requestAnimationFrame(tick);
 }
+
+// Keeps the highlighted row in view once the arrows have moved past the list's visible rows.
+export function revealHighlighted() {
+    document.querySelector('.wp-row.is-on')?.scrollIntoView({ block: 'nearest' });
+}
