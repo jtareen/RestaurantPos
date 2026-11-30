@@ -12,7 +12,7 @@ let dotnet = null;
 
 // Always kept from the browser on this page, even when the page has nothing for them to do, so
 // a press at the wrong moment never opens find, help or the address bar instead.
-const functionKeys = ['F2', 'F3', 'F4', 'F8', 'F9'];
+const functionKeys = ['F2', 'F3', 'F4', 'F7', 'F8', 'F9'];
 
 export function attach(reference) {
     dotnet = reference;

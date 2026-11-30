@@ -115,7 +115,8 @@
                                            OnPay="OpenPayment"
                                            OnCancel="RequestCancel"
                                            OnPrintBill="PrintBillAsync"
-                                           OnPrintNewItems="PrintNewItemsAsync" />
+                                           OnPrintNewItems="PrintNewItemsAsync"
+                                           OnReprintKot="RequestReprint" />
                         }
                     </div>
                 }
@@ -164,7 +165,8 @@
                                                        OnPay="OpenPayment"
                                                        OnCancel="RequestCancel"
                                                        OnPrintBill="PrintBillAsync"
-                                                       OnPrintNewItems="PrintNewItemsAsync" />
+                                                       OnPrintNewItems="PrintNewItemsAsync"
+                                                       OnReprintKot="RequestReprint" />
                                     }
                                 }
                             </div>
@@ -182,6 +184,10 @@
                  CurrentTableId="@_moveTarget?.TableId"
                  CurrentLabel="@_moveTarget?.PlacementLabel"
                  OnMoved="OnMovedAsync" />
+
+<ReprintKotDialog Visible="@_reprintOpen" VisibleChanged="v => { if (!v) _reprintOpen = false; }"
+                  OrderId="@(_reprintTarget?.Id ?? 0)"
+                  Subtitle="@(_reprintTarget is { } r ? $"#{r.OrderNum} · {r.PlacementLabel}" : null)" />
 
 <WaiterPickerDialog Visible="@_waiterPickOpen" VisibleChanged="v => _waiterPickOpen = v"
                     Subtitle="@(_waiterPickTarget is { } t ? $"#{t.OrderNum} · {t.PlacementLabel}" : null)"
@@ -347,6 +353,9 @@
     private bool _moveOpen;
     private LiveOrderRow? _moveTarget;
 
+    private bool _reprintOpen;
+    private LiveOrderRow? _reprintTarget;
+
     private bool _waiterPickOpen;
     private LiveOrderRow? _waiterPickTarget;
 
@@ -444,6 +453,14 @@
 
         _moveTarget = order;
         _moveOpen = true;
+    }
+
+    private void RequestReprint(LiveOrderRow order)
+    {
+        if (_busy) return;
+
+        _reprintTarget = order;
+        _reprintOpen = true;
     }
 
     private async Task OnMovedAsync()

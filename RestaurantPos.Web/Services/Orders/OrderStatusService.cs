@@ -188,6 +188,71 @@ public sealed class OrderStatusService(
     }
 
     /// <summary>
+    /// Prints earlier batches again, marked DUPLICATE. The same people who may send items to the
+    /// kitchen may reprint them, and only while the order is live: a closed order has nothing
+    /// left for the kitchen to make.
+    /// </summary>
+    /// <param name="batchNo">One batch, or null for every batch, oldest first.</param>
+    /// <param name="kitchens">Only these kitchens (null is the default kitchen), or null for all.</param>
+    public async Task<(OperationResult Result, PrintResult Print)> ReprintKotAsync(
+        int orderId, int? batchNo, IReadOnlyCollection<int?>? kitchens, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null || (!isOwner && !await currentUser.IsManagerAsync()))
+        {
+            return (OperationResult.Fail("Forbidden", "Only the owner can reprint a KOT."), PrintResult.Ok());
+        }
+
+        await using (var db = await factory.CreateDbContextAsync(ct))
+        {
+            var status = await db.Set<CustomerOrder>().AsNoTracking()
+                .Where(o => o.Id == orderId)
+                .Select(o => (OrderStatus?)o.Status)
+                .FirstOrDefaultAsync(ct);
+
+            if (status is null)
+            {
+                return (OperationResult.Fail("NotFound", "That order no longer exists."), PrintResult.Ok());
+            }
+
+            if (!IsLive(status.Value))
+            {
+                return (OperationResult.Fail("Closed", "That order is closed."), PrintResult.Ok());
+            }
+        }
+
+        var batches = (await printing.ListKotBatchesAsync(orderId, ct))
+            .Where(b => batchNo is null || b.BatchNo == batchNo)
+            .Where(b => kitchens is null || b.Kitchens.Any(k => kitchens.Contains(k.KitchenStationId)))
+            .ToList();
+
+        if (batches.Count == 0)
+        {
+            return (OperationResult.Fail("Empty", "There's nothing in that batch for the kitchen."),
+                PrintResult.Ok());
+        }
+
+        var errors = new List<string>();
+
+        // Every batch is tried even when one fails, as every kitchen is within a batch.
+        foreach (var batch in batches)
+        {
+            var print = await printing.ReprintKotAsync(orderId, batch.BatchNo, kitchens, ct);
+
+            if (!print.Succeeded)
+            {
+                errors.Add(batches.Count == 1
+                    ? print.Error ?? "The printer didn't answer."
+                    : $"Batch {batch.BatchNo}: {print.Error}");
+            }
+        }
+
+        return (OperationResult.Success,
+            errors.Count == 0 ? PrintResult.Ok() : PrintResult.Fail(string.Join(" ", errors)));
+    }
+
+    /// <summary>
     /// Moves the order to the next stage.
     ///
     /// Replaces MarkReadyAsync and MarkServedAsync, which named two specific steps. There is no

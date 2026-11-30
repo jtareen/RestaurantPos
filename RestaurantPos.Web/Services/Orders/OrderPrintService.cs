@@ -40,6 +40,16 @@ public sealed record KotKitchenFailure(int? KitchenStationId, string? KitchenNam
     public string Label => KitchenName ?? "Kitchen";
 }
 
+/// <summary>One batch the kitchen has had, with the kitchens it went to. What the reprint picker offers.</summary>
+public sealed record KotBatchOption(
+    int BatchNo, DateTime PrintedAtUtc, IReadOnlyList<KotKitchenOption> Kitchens);
+
+/// <summary>A kitchen a batch went to. A null id is the default kitchen, which has no name.</summary>
+public sealed record KotKitchenOption(int? KitchenStationId, string? KitchenName)
+{
+    public string Label => KitchenName ?? "Kitchen";
+}
+
 /// <summary>
 /// Turns orders into tickets.
 ///
@@ -193,6 +203,39 @@ public sealed class OrderPrintService(
     }
 
     /// <summary>
+    /// The batches that could be reprinted, oldest first, each with the kitchens that would get a
+    /// ticket. Uses the same line filter and kitchen grouping as the reprint itself, so the picker
+    /// never offers a kitchen that would print nothing.
+    /// </summary>
+    public async Task<IReadOnlyList<KotBatchOption>> ListKotBatchesAsync(
+        int orderId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var order = await LoadForPrintAsync(db, orderId, ct);
+        if (order is null) return [];
+
+        var batches = order.Items
+            .Where(l => l.KotBatchNo is not null && !l.IsVoided && l.SendsToKitchen)
+            .GroupBy(l => l.KotBatchNo!.Value)
+            .OrderBy(g => g.Key);
+
+        var result = new List<KotBatchOption>();
+
+        foreach (var batch in batches)
+        {
+            var groups = await GroupByKitchenAsync(db, batch.ToList(), ct);
+
+            result.Add(new KotBatchOption(
+                batch.Key,
+                batch.Min(l => l.KotPrintedAtUtc ?? DateTime.UtcNow),
+                groups.Select(g => new KotKitchenOption(g.KitchenStationId, g.KitchenName)).ToList()));
+        }
+
+        return result;
+    }
+
+    /// <summary>
     /// The cancellation slip. This is the step people forget, and it is the difference between
     /// the software working and the food still arriving at a table that cancelled it.
     /// </summary>
@@ -307,30 +350,44 @@ public sealed class OrderPrintService(
                         .ToList())
             : [];
 
-        var entries = order.Items
-            .Where(l => l.LineType != LineType.DealComponent)
-            .OrderBy(l => l.LineNo)
-            .Select(l => new BillPrintEntry
+        // The same dish sent in two batches is one thing to the customer, so repeats print as one
+        // entry. Only what prints changes: every total below comes from the order itself.
+        var entries = MergeRepeats(
+                order.Items
+                    .Where(l => l.LineType != LineType.DealComponent)
+                    .OrderBy(l => l.LineNo)
+                    .ToList(),
+                order.Items)
+            .Select(group =>
             {
-                Quantity = l.Quantity,
+                var l = group[0];
 
-                // Snapshots, always. A reprint carries the name the bill was printed with, even
-                // after the dish has been renamed or the size deleted.
-                Name = l.LineType == LineType.DealHeader
-                    ? l.DealNameSnapshot ?? ""
-                    : l.ItemNameSnapshot ?? "",
-                NameUr = l.LineType == LineType.DealHeader
-                    ? l.DealNameUrSnapshot
-                    : l.ItemNameUrSnapshot,
-                VariantName = l.LineType == LineType.DealHeader ? null : l.VariantNameSnapshot,
-                VariantNameUr = l.LineType == LineType.DealHeader ? null : l.VariantNameUrSnapshot,
-                UnitPricePaisa = l.UnitPricePaisa,
-                LineTotalPaisa = l.TotalPricePaisa,
-                Components = l.LineType == LineType.DealHeader
-                    ? components.GetValueOrDefault(l.Id, [])
-                    : [],
-                IsVoided = l.IsVoided,
-                VoidedQuantity = l.VoidedQuantity
+                return new BillPrintEntry
+                {
+                    Quantity = group.Sum(g => g.Quantity),
+
+                    // Snapshots, always. A reprint carries the name the bill was printed with, even
+                    // after the dish has been renamed or the size deleted.
+                    Name = l.LineType == LineType.DealHeader
+                        ? l.DealNameSnapshot ?? ""
+                        : l.ItemNameSnapshot ?? "",
+                    NameUr = l.LineType == LineType.DealHeader
+                        ? l.DealNameUrSnapshot
+                        : l.ItemNameUrSnapshot,
+                    VariantName = l.LineType == LineType.DealHeader ? null : l.VariantNameSnapshot,
+                    VariantNameUr = l.LineType == LineType.DealHeader ? null : l.VariantNameUrSnapshot,
+                    UnitPricePaisa = l.UnitPricePaisa,
+
+                    // What is still charged for, by the helper the subtotal is summed with, so the
+                    // lines on the paper add up to the subtotal under them. TotalPricePaisa keeps
+                    // the full ordered amount after a partial cancel.
+                    LineTotalPaisa = group.Sum(OrderTotals.Billable),
+                    Components = l.LineType == LineType.DealHeader
+                        ? MergeComponents(group, components)
+                        : [],
+                    IsVoided = l.IsVoided,
+                    VoidedQuantity = l.VoidedQuantity
+                };
             })
             .ToList();
 
@@ -376,6 +433,95 @@ public sealed class OrderPrintService(
     /// they got. Flip to false for a terser receipt.
     /// </summary>
     private const bool ShowComponents = true;
+
+    /// <summary>
+    /// Groups bill lines that are the same thing at the same price, keeping each group where its
+    /// first line was entered. A line with anything cancelled stays on its own, so its "[VOID]" or
+    /// "(N cancelled)" still reads against the line it belongs to.
+    /// </summary>
+    private static List<List<OrderItem>> MergeRepeats(
+        IReadOnlyList<OrderItem> lines, ICollection<OrderItem> all)
+    {
+        var groups = new List<List<OrderItem>>();
+
+        foreach (var line in lines)
+        {
+            var match = Mergeable(line)
+                ? groups.FirstOrDefault(g => Mergeable(g[0]) && SameLine(g[0], line, all))
+                : null;
+
+            if (match is null)
+            {
+                groups.Add([line]);
+            }
+            else
+            {
+                match.Add(line);
+            }
+        }
+
+        return groups;
+    }
+
+    private static bool Mergeable(OrderItem line) => !line.IsVoided && line.VoidedQuantity == 0;
+
+    private static bool SameLine(OrderItem a, OrderItem b, ICollection<OrderItem> all) =>
+        a.LineType == b.LineType
+        && a.MenuItemId == b.MenuItemId
+        && a.MenuItemVariantId == b.MenuItemVariantId
+        && a.DealId == b.DealId
+        && a.ItemNameSnapshot == b.ItemNameSnapshot
+        && a.ItemNameUrSnapshot == b.ItemNameUrSnapshot
+        && a.VariantNameSnapshot == b.VariantNameSnapshot
+        && a.VariantNameUrSnapshot == b.VariantNameUrSnapshot
+        && a.DealNameSnapshot == b.DealNameSnapshot
+        && a.DealNameUrSnapshot == b.DealNameUrSnapshot
+        && a.UnitPricePaisa == b.UnitPricePaisa
+        && (a.Notes?.Trim() ?? "") == (b.Notes?.Trim() ?? "")
+        && (a.LineType != LineType.DealHeader || SameComponents(a, b, all));
+
+    /// <summary>
+    /// Components are stored multiplied by the deal's quantity, so they are compared per deal:
+    /// a deal x1 and a deal x2 with the same contents are the same deal.
+    /// </summary>
+    private static bool SameComponents(OrderItem a, OrderItem b, ICollection<OrderItem> all)
+    {
+        var left = ComponentsOf(a, all);
+        var right = ComponentsOf(b, all);
+
+        return left.Count == right.Count
+            && left.Zip(right).All(p =>
+                Mergeable(p.First) && Mergeable(p.Second)
+                && p.First.MenuItemId == p.Second.MenuItemId
+                && p.First.MenuItemVariantId == p.Second.MenuItemVariantId
+                && p.First.ItemNameSnapshot == p.Second.ItemNameSnapshot
+                && p.First.ItemNameUrSnapshot == p.Second.ItemNameUrSnapshot
+                && p.First.VariantNameSnapshot == p.Second.VariantNameSnapshot
+                && p.First.VariantNameUrSnapshot == p.Second.VariantNameUrSnapshot
+                && p.First.Quantity * b.Quantity == p.Second.Quantity * a.Quantity);
+    }
+
+    private static List<OrderItem> ComponentsOf(OrderItem header, ICollection<OrderItem> all) =>
+        all.Where(c => c.LineType == LineType.DealComponent && c.ParentOrderItemId == header.Id)
+            .OrderBy(c => c.LineNo)
+            .ToList();
+
+    /// <summary>A merged deal lists its contents once, with each component's quantities added up.</summary>
+    private static IReadOnlyList<BillPrintComponent> MergeComponents(
+        IReadOnlyList<OrderItem> headers,
+        IReadOnlyDictionary<int, IReadOnlyList<BillPrintComponent>> components)
+    {
+        var first = components.GetValueOrDefault(headers[0].Id, []);
+
+        if (headers.Count == 1) return first;
+
+        return first
+            .Select((c, i) => c with
+            {
+                Quantity = headers.Sum(h => components.GetValueOrDefault(h.Id, [])[i].Quantity)
+            })
+            .ToList();
+    }
 
     // ---- helpers ----
 
