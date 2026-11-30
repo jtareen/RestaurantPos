@@ -88,6 +88,9 @@ public class RestaurantSettingsConfig : IEntityTypeConfiguration<RestaurantSetti
         // an explicit false on insert instead of leaving it to the column default.
         b.Property(x => x.WaitersCanSignIn).IsRequired().HasDefaultValue(true).HasSentinel(true);
 
+        // Default false for existing rows: today's behaviour, no waiter picker.
+        b.Property(x => x.AssignWaiterToOrders).IsRequired().HasDefaultValue(false);
+
         // Default 'always' for existing rows: today's behaviour. Always is also the CLR default
         // and the sentinel, so a new row left at Always takes the column default — the same value.
         b.Property(x => x.ReceiptPrintMode)
@@ -240,6 +243,7 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
             .IsRequired().HasMaxLength(20);
 
         b.Property(x => x.TakenByUserId).IsRequired().HasMaxLength(450);
+        b.Property(x => x.AssignedWaiterUserId).HasMaxLength(450);
         b.Property(x => x.CancelledByUserId).HasMaxLength(450);
         b.Property(x => x.VoidedByUserId).HasMaxLength(450);
 
@@ -287,6 +291,9 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
 
         b.HasIndex(x => x.TakenByUserId).HasDatabaseName("ix_order_taken_by");
 
+        // Per-waiter settlement and the history filter look orders up by their waiter.
+        b.HasIndex(x => x.AssignedWaiterUserId).HasDatabaseName("ix_order_assigned_waiter");
+
         // The board groups live orders by stage, so this is the second half of the same query
         // ix_order_status serves.
         b.HasIndex(x => x.OrderStageId)
@@ -329,6 +336,11 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
         b.HasOne<ApplicationUser>()
             .WithMany()
             .HasForeignKey(x => x.TakenByUserId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        b.HasOne<ApplicationUser>()
+            .WithMany()
+            .HasForeignKey(x => x.AssignedWaiterUserId)
             .OnDelete(DeleteBehavior.Restrict);
 
         b.HasOne<ApplicationUser>()

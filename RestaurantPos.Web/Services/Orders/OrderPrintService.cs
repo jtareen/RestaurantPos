@@ -283,7 +283,7 @@ public sealed class OrderPrintService(
         var day = await db.Set<BusinessDay>().AsNoTracking()
             .FirstOrDefaultAsync(d => d.Id == order.BusinessDayId, ct);
 
-        var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
+        var takenBy = await WaiterNameAsync(db, order, ct);
 
         // Components hang off their deal rather than sitting beside it as sibling rows, so the
         // bundle's price can print underneath the things it bought — which is the order a
@@ -425,7 +425,7 @@ public sealed class OrderPrintService(
 
         if (groups.Count == 0) return (PrintResult.Ok(), []);
 
-        var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
+        var takenBy = await WaiterNameAsync(db, order, ct);
         var failed = new List<KotKitchenFailure>();
 
         foreach (var group in groups)
@@ -665,4 +665,28 @@ public sealed class OrderPrintService(
             .Where(u => u.Id == userId)
             .Select(u => u.UserName)
             .FirstOrDefaultAsync(ct) ?? "";
+
+    /// <summary>
+    /// The name the KOT and bill print, by the rule in <see cref="OrderWaiterName"/>. The setting
+    /// is read at print time, so a reprint follows it as it is now.
+    /// </summary>
+    private static async Task<string> WaiterNameAsync(
+        AppDbContext db, CustomerOrder order, CancellationToken ct)
+    {
+        var creator = await ResolveNameAsync(db, order.TakenByUserId, ct);
+
+        var assigned = order.AssignedWaiterUserId is { } waiterId
+            ? await ResolveNameAsync(db, waiterId, ct)
+            : null;
+
+        var assignOn = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
+
+        var creatorIsWaiter = (await OrderWaiterName.WaiterIdsAsync(db, [order.TakenByUserId], ct))
+            .Contains(order.TakenByUserId);
+
+        return OrderWaiterName.For(assigned, creator, creatorIsWaiter, assignOn);
+    }
 }

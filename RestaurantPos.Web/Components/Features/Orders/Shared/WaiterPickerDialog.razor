@@ -1,0 +1,267 @@
+@inject OrderQueryService OrderQuery
+@inject WaiterPickMemory Memory
+@inject ILogger<WaiterPickerDialog> Logger
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+@* Which waiter is serving this order. Opens before a new order goes to the kitchen when waiter
+   assignment is on, and from the till's Waiter button to correct a pick.
+
+   Built for the keyboard at the counter: the search box has focus, typing narrows the list, the
+   arrows move, Enter picks. The last pick comes up highlighted, so a run of orders for one
+   waiter is one Enter each. A tap on a row picks it straight away, for the tablet.
+
+   Counter is a row like any other rather than a separate button, so it is reachable from the
+   keyboard the same way. Esc closes through AppDialog and nothing is sent. *@
+
+<AppDialog Visible="@Visible" VisibleChanged="OnVisibleChanged"
+           Title="@Title"
+           Subtitle="@Subtitle"
+           ShowCloseButton="true"
+           HideActions="true">
+
+    @if (Visible)
+    {
+        <div class="field" id="@_searchId">
+            <MudTextField T="string"
+                          Value="@_search"
+                          ValueChanged="OnSearchChanged"
+                          Placeholder="Search waiters"
+                          Variant="Variant.Outlined"
+                          Margin="Margin.Dense"
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Outlined.Search"
+                          Immediate="true"
+                          OnKeyDown="OnKeyDownAsync"
+                          Class="panel-search"
+                          aria-label="Search waiters" />
+        </div>
+
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (Rows.Count == 0)
+        {
+            <p class="field-hint">Nothing matches that.</p>
+        }
+        else
+        {
+            <ul class="wp-list" role="listbox">
+                @foreach (var row in Rows)
+                {
+                    var on = row.Key == _highlightKey;
+
+                    <li @key="row.Key">
+                        <button type="button" class="wp-row @(on ? "is-on" : null)"
+                                role="option" aria-selected="@(on ? "true" : "false")"
+                                @onclick="() => PickAsync(row)">
+                            <span class="wp-name">@row.Label</span>
+
+                            @if (!string.IsNullOrWhiteSpace(row.Detail))
+                            {
+                                <span class="wp-detail">@row.Detail</span>
+                            }
+                        </button>
+                    </li>
+                }
+            </ul>
+        }
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    [Parameter] public string Title { get; set; } = "Who's serving this?";
+    [Parameter] public string? Subtitle { get; set; }
+
+    /// <summary>
+    /// Correcting an existing order: highlight its current waiter instead of the last pick.
+    /// </summary>
+    [Parameter] public bool ChangeMode { get; set; }
+
+    /// <summary>The order's current waiter in change mode. Null is the counter.</summary>
+    [Parameter] public string? CurrentWaiterUserId { get; set; }
+
+    /// <summary>The pick. Null is the counter.</summary>
+    [Parameter] public EventCallback<string?> OnPicked { get; set; }
+
+    /// <summary>
+    /// False hides the Counter row: a waiter's own order can go to another waiter, not to the
+    /// counter.
+    /// </summary>
+    [Parameter] public bool AllowCounter { get; set; } = true;
+
+    private sealed record PickRow(string Key, string? UserId, string Label, string? Detail);
+
+    // Counter has no user id, so rows are keyed on a string that cannot collide with one.
+    private const string CounterKey = "";
+
+    private static readonly PickRow CounterRow = new(CounterKey, null, "Counter (no waiter)", null);
+
+    private IReadOnlyList<PickRow> _all = [CounterRow];
+    private string _search = "";
+    private string _highlightKey = CounterKey;
+    private bool _loading;
+    private bool _loaded;
+    private bool _picking;
+
+    // The search field's wrapper, found by id because the dialog renders it elsewhere in the page.
+    private readonly string _searchId = $"wp{Guid.NewGuid():N}"[..10];
+    private bool _focusPending;
+    private IJSObjectReference? _module;
+
+    private List<PickRow> Rows
+    {
+        get
+        {
+            var term = _search.Trim();
+
+            return term.Length == 0
+                ? _all.ToList()
+                : _all.Where(r =>
+                    r.Label.Contains(term, StringComparison.OrdinalIgnoreCase)
+                    || (r.Detail ?? "").Contains(term, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible)
+        {
+            // Reloaded on each open: a waiter added or deactivated a minute ago should show.
+            _loaded = false;
+            _search = "";
+            _picking = false;
+            return;
+        }
+
+        if (_loaded) return;
+
+        _loaded = true;
+        _loading = true;
+        _focusPending = true;
+
+        // Counter first when it is offered, so it sits where the keyboard starts.
+        PickRow[] lead = AllowCounter ? [CounterRow] : [];
+
+        try
+        {
+            var waiters = await OrderQuery.ListAssignableWaitersAsync();
+
+            _all = lead
+                .Concat(waiters.Select(w => new PickRow(w.UserId, w.UserId, w.DisplayName, w.WaiterCode)))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load waiters for the picker");
+            _all = lead;
+        }
+        finally
+        {
+            _loading = false;
+        }
+
+        var preferred = ChangeMode
+            ? CurrentWaiterUserId
+            : Memory.HasPick ? Memory.LastWaiterUserId : null;
+
+        // A remembered waiter who has since been deactivated is not in the list; fall back to
+        // the first row (Counter, when offered) rather than highlighting nothing.
+        _highlightKey = _all.Any(r => r.Key == (preferred ?? CounterKey))
+            ? preferred ?? CounterKey
+            : _all.FirstOrDefault()?.Key ?? CounterKey;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Once per open, so the second and later opens get the cursor too.
+        if (!_focusPending || !Visible) return;
+
+        _focusPending = false;
+
+        try
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./Components/Features/Orders/Shared/WaiterPickerDialog.razor.js");
+
+            await _module.InvokeVoidAsync("focusSearch", _searchId);
+        }
+        catch (JSDisconnectedException)
+        {
+            // Circuit went away mid-import. Nothing to clean up and nothing worth logging.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is null) return;
+
+        try
+        {
+            await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    private void OnSearchChanged(string? value)
+    {
+        _search = value ?? "";
+
+        // Keep the highlight while it is still on screen, otherwise move it to the first match,
+        // so Enter always picks something visible.
+        var rows = Rows;
+
+        if (rows.All(r => r.Key != _highlightKey))
+        {
+            _highlightKey = rows.FirstOrDefault()?.Key ?? CounterKey;
+        }
+    }
+
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        var rows = Rows;
+
+        if (rows.Count == 0) return;
+
+        var index = rows.FindIndex(r => r.Key == _highlightKey);
+
+        switch (e.Key)
+        {
+            case "ArrowDown":
+                _highlightKey = rows[Math.Min(index + 1, rows.Count - 1)].Key;
+                break;
+
+            case "ArrowUp":
+                _highlightKey = rows[Math.Max(index - 1, 0)].Key;
+                break;
+
+            case "Enter":
+                if (index >= 0) await PickAsync(rows[index]);
+                break;
+        }
+    }
+
+    private async Task PickAsync(PickRow row)
+    {
+        // A second Enter while the first is still closing the dialog must not send twice.
+        if (_picking) return;
+
+        _picking = true;
+
+        Memory.Remember(row.UserId);
+
+        // Closed first, so the dialog is gone while the caller creates and prints.
+        await VisibleChanged.InvokeAsync(false);
+        await OnPicked.InvokeAsync(row.UserId);
+    }
+
+    private Task OnVisibleChanged(bool visible) =>
+        visible ? Task.CompletedTask : VisibleChanged.InvokeAsync(false);
+}

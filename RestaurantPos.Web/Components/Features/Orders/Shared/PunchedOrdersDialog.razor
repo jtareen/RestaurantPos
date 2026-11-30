@@ -52,7 +52,7 @@
                         <span class="pod-total">@order.TotalText</span>
 
                         <span class="pod-meta">
-                            #@order.OrderNum · @order.TakenByName
+                            #@order.OrderNum · @(order.WaiterName ?? order.TakenByName)
                         </span>
 
                         <span class="pod-meta">@Ago(order.CreatedAtUtc)</span>
@@ -87,7 +87,7 @@
                     o.OrderNum.ToString().Contains(term, StringComparison.OrdinalIgnoreCase)
                     || (o.TableCode ?? "").Contains(term, StringComparison.OrdinalIgnoreCase)
                     || (o.AreaName ?? "").Contains(term, StringComparison.OrdinalIgnoreCase)
-                    || o.TakenByName.Contains(term, StringComparison.OrdinalIgnoreCase));
+                    || (o.WaiterName ?? o.TakenByName).Contains(term, StringComparison.OrdinalIgnoreCase));
 
             return rows.OrderBy(o => o.CreatedAtUtc).ToList();
         }
@@ -112,7 +112,7 @@
         try
         {
             var rows = await OrderQuery.ListLiveAsync();
-            rows = await OrderQuery.WithNamesAsync(rows);
+            rows = await OrderQuery.WithWaiterNamesAsync(rows);
 
             _orders = rows.Where(o => o.Status == OrderStatus.InProgress).ToList();
         }

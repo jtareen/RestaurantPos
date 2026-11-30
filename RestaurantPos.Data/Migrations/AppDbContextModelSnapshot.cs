@@ -464,6 +464,11 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("area_id");
 
+                    b.Property<string>("AssignedWaiterUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)")
+                        .HasColumnName("assigned_waiter_user_id");
+
                     b.Property<int>("BusinessDayId")
                         .HasColumnType("integer")
                         .HasColumnName("business_day_id");
@@ -619,6 +624,9 @@ namespace RestaurantPos.Data.Migrations
 
                     b.HasIndex("AreaId")
                         .HasDatabaseName("ix_customer_order_area_id");
+
+                    b.HasIndex("AssignedWaiterUserId")
+                        .HasDatabaseName("ix_order_assigned_waiter");
 
                     b.HasIndex("BusinessDayId")
                         .HasDatabaseName("ix_order_business_day");
@@ -2205,6 +2213,12 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("character varying(300)")
                         .HasColumnName("address");
 
+                    b.Property<bool>("AssignWaiterToOrders")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("assign_waiter_to_orders");
+
                     b.Property<string>("LogoPath")
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)")
@@ -3240,6 +3254,12 @@ namespace RestaurantPos.Data.Migrations
                         .HasForeignKey("AreaId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_customer_order_area_area_id");
+
+                    b.HasOne("RestaurantPos.Data.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("AssignedWaiterUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_customer_order_asp_net_users_assigned_waiter_user_id");
 
                     b.HasOne("RestaurantPos.Data.Entities.BusinessDay", "BusinessDay")
                         .WithMany("Orders")

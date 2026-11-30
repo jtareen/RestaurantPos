@@ -318,6 +318,31 @@ else
                     </ChildContent>
                 </TablePanel>
             </div>
+
+            @* ---------------- order waiter ---------------- *@
+
+            <div style="margin-top: 16px;">
+                <TablePanel Title="Order waiter" Subtitle="Who is serving each order">
+
+                    <ChildContent>
+                        <div class="set-body">
+                            @* Saves on the switch. No confirm either way: turning it on or off
+                               removes nothing, it only changes what the next order asks. *@
+                            <MudSwitch T="bool" Color="Color.Primary" Size="Size.Small"
+                                       Label="Assign a waiter to each order"
+                                       Disabled="@_savingAssign"
+                                       Value="@_assignWaiterToOrders"
+                                       ValueChanged="SaveAssignWaiterToOrdersAsync" />
+
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="set-note">
+                                When on, sending a new order to the kitchen asks which waiter is
+                                serving it. Their name prints on the KOT and bill. Waiters' own
+                                orders are assigned to them automatically.
+                            </MudAlert>
+                        </div>
+                    </ChildContent>
+                </TablePanel>
+            </div>
         </div>
     </div>
 }
@@ -346,6 +371,7 @@ else
     private bool _savingIdentity, _savingCharges;
     private bool _savingSignIn, _signInConfirmOpen, _waitersCanSignIn = true;
     private bool _savingPayment;
+    private bool _savingAssign, _assignWaiterToOrders;
 
     private IdentityModel _identity = new();
     private ChargesModel _charges = new();
@@ -460,6 +486,7 @@ else
         if (_settings is null) return;
 
         _waitersCanSignIn = _settings.WaitersCanSignIn;
+        _assignWaiterToOrders = _settings.AssignWaiterToOrders;
 
         _identity = new IdentityModel
         {
@@ -653,6 +680,39 @@ else
         finally
         {
             _savingSignIn = false;
+        }
+    }
+
+    private async Task SaveAssignWaiterToOrdersAsync(bool on)
+    {
+        if (_savingAssign) return;
+
+        _savingAssign = true;
+
+        try
+        {
+            var result = await SettingsAdmin.SetAssignWaiterToOrdersAsync(on);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't save that. Try again."), Severity.Error);
+                return;
+            }
+
+            _assignWaiterToOrders = on;
+
+            Snackbar.Add(
+                on ? "New orders will ask for a waiter" : "Waiter assignment turned off",
+                Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save waiter assignment setting");
+            Snackbar.Add("Couldn't save that. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _savingAssign = false;
         }
     }
 

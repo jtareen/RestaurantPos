@@ -9,6 +9,7 @@
 @inject OrderStageService Stages
 @inject OrderPrintService Printing
 @inject OrderNotifier Notifier
+@inject SettingsQueryService SettingsQuery
 @inject NavigationManager Nav
 @inject ISnackbar Snackbar
 @inject ILogger<LiveOrders> Logger
@@ -182,6 +183,10 @@
                  CurrentLabel="@_moveTarget?.PlacementLabel"
                  OnMoved="OnMovedAsync" />
 
+<WaiterPickerDialog Visible="@_waiterPickOpen" VisibleChanged="v => _waiterPickOpen = v"
+                    Subtitle="@(_waiterPickTarget is { } t ? $"#{t.OrderNum} · {t.PlacementLabel}" : null)"
+                    OnPicked="OnWaiterPickedAsync" />
+
 <PaymentDialog Visible="@_payOpen" VisibleChanged="v => { if (!v) ClosePayment(); }"
                OrderId="@_payTarget?.Id" Busy="@_busy"
                OnConfirm="ConfirmPaymentAsync"
@@ -342,6 +347,9 @@
     private bool _moveOpen;
     private LiveOrderRow? _moveTarget;
 
+    private bool _waiterPickOpen;
+    private LiveOrderRow? _waiterPickTarget;
+
     private bool _cancelOpen;
     private LiveOrderRow? _cancelTarget;
     private string? _cancelReason;
@@ -478,10 +486,52 @@
 
     // ---- transitions ----
 
-    private async Task ConfirmAsync(LiveOrderRow order) =>
+    /// <summary>
+    /// With waiter assignment on, asks who is serving the order first, unless a waiter took it on
+    /// their pad and it is already theirs. Esc on the picker sends nothing.
+    /// </summary>
+    private async Task ConfirmAsync(LiveOrderRow order)
+    {
+        if (_busy) return;
+
+        bool assign;
+
+        try
+        {
+            assign = order.AssignedWaiterUserId is null
+                && await SettingsQuery.GetAssignWaiterToOrdersAsync()
+                && !await OrderQuery.IsWaiterAsync(order.TakenByUserId);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to read the waiter assignment setting");
+            Snackbar.Add("That didn't work. Try again.", Severity.Error);
+            return;
+        }
+
+        if (assign)
+        {
+            _waiterPickTarget = order;
+            _waiterPickOpen = true;
+            return;
+        }
+
+        await ConfirmAsync(order, null);
+    }
+
+    private async Task OnWaiterPickedAsync(string? waiterUserId)
+    {
+        if (_waiterPickTarget is not { } order) return;
+
+        _waiterPickTarget = null;
+
+        await ConfirmAsync(order, waiterUserId);
+    }
+
+    private async Task ConfirmAsync(LiveOrderRow order, string? waiterUserId) =>
         await RunAsync(order, async () =>
         {
-            var (result, kot) = await Status.ConfirmAsync(order.Id);
+            var (result, kot) = await Status.ConfirmAsync(order.Id, waiterUserId);
 
             if (!result.Succeeded) return result.FirstMessage("Couldn't confirm that order.");
 
