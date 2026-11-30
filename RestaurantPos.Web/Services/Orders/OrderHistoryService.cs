@@ -92,7 +92,7 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
                     ? "Take-away"
                     : o.DiningTable != null
                         ? o.DiningTable.Area.Prefix + o.DiningTable.Name
-                        : o.Area!.Name,
+                        : o.Area != null ? o.Area.Name : "Dine-in",
                 o.TakenByUserId,
                 o.AssignedWaiterUserId,
                 LineCount = o.Items.Count(l => !l.IsVoided && l.LineType != LineType.DealComponent),
@@ -177,7 +177,7 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
                     ? "Take-away"
                     : o.DiningTable != null
                         ? o.DiningTable.Area.Prefix + o.DiningTable.Name
-                        : o.Area!.Name,
+                        : o.Area != null ? o.Area.Name : "Dine-in",
                 o.TakenByUserId,
                 o.AssignedWaiterUserId,
                 LineCount = o.Items.Count(l => !l.IsVoided && l.LineType != LineType.DealComponent),

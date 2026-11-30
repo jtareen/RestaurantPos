@@ -119,6 +119,45 @@ else
                     </ChildContent>
                 </TablePanel>
             </div>
+
+            @* ---------------- service mode ---------------- *@
+
+            <div style="margin-top: 16px;">
+                <TablePanel Title="Service mode" Subtitle="How the till takes orders">
+
+                    <Actions>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Outlined.Save"
+                                   Disabled="@(_savingService || !ServiceChanged)"
+                                   OnClick="SaveServiceAsync">
+                            @(_savingService ? "Saving" : "Save")
+                        </MudButton>
+                    </Actions>
+
+                    <ChildContent>
+                        <div class="set-body">
+                            @if (_serviceCtx is not null)
+                            {
+                                <EditForm EditContext="_serviceCtx" OnValidSubmit="SaveServiceAsync">
+                                    <FormRadioGroup T="ServiceMode" Label="Orders are taken"
+                                                    Disabled="@_savingService"
+                                                    Options="ServiceModeOptions"
+                                                    @bind-Value="_service.ServiceMode"
+                                                    For="@(() => _service.ServiceMode)" />
+
+                                    <EnterSubmit />
+                                </EditForm>
+                            }
+
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="set-note">
+                                Counter skips the table picker. Orders are dine-in or take-away with
+                                no table, and the till goes back to an empty menu after each KOT.
+                                Your areas and tables are kept.
+                            </MudAlert>
+                        </div>
+                    </ChildContent>
+                </TablePanel>
+            </div>
         </div>
 
         @* ---------------- charges ---------------- *@
@@ -372,23 +411,33 @@ else
     private bool _savingSignIn, _signInConfirmOpen, _waitersCanSignIn = true;
     private bool _savingPayment;
     private bool _savingAssign, _assignWaiterToOrders;
+    private bool _savingService;
 
     private IdentityModel _identity = new();
     private ChargesModel _charges = new();
     private PaymentModel _payment = new();
+    private ServiceModel _service = new();
 
     private EditContext? _identityCtx;
     private EditContext? _chargesCtx;
     private EditContext? _paymentCtx;
+    private EditContext? _serviceCtx;
     private ValidationMessageStore? _identityErrors;
     private ValidationMessageStore? _chargesErrors;
     private ValidationMessageStore? _paymentErrors;
+    private ValidationMessageStore? _serviceErrors;
 
     private static readonly IReadOnlyList<FormRadioOption<ReceiptPrintMode>> ReceiptPrintModeOptions =
     [
         new(ReceiptPrintMode.Always, "Always"),
         new(ReceiptPrintMode.Ask, "Ask each time"),
         new(ReceiptPrintMode.Never, "Never")
+    ];
+
+    private static readonly IReadOnlyList<FormRadioOption<ServiceMode>> ServiceModeOptions =
+    [
+        new(ServiceMode.Tables, "Tables"),
+        new(ServiceMode.Counter, "Counter")
     ];
 
     /// <summary>Round number for the worked example. Rs 1,000 in paisa.</summary>
@@ -418,6 +467,9 @@ else
 
     private bool PaymentChanged =>
         _settings is not null && _payment.ReceiptPrintMode != _settings.ReceiptPrintMode;
+
+    private bool ServiceChanged =>
+        _settings is not null && _service.ServiceMode != _settings.ServiceMode;
 
     // Both charges are worked out on the items total here. Whether tax should instead apply to
     // the items plus service charge is an ordering rule the order module will settle; when it
@@ -510,9 +562,15 @@ else
             ReceiptPrintMode = _settings.ReceiptPrintMode
         };
 
+        _service = new ServiceModel
+        {
+            ServiceMode = _settings.ServiceMode
+        };
+
         _identityCtx = StartForm(_identity, store => _identityErrors = store);
         _chargesCtx = StartForm(_charges, store => _chargesErrors = store);
         _paymentCtx = StartForm(_payment, store => _paymentErrors = store);
+        _serviceCtx = StartForm(_service, store => _serviceErrors = store);
     }
 
     /// <summary>Whichever of the two columns the type says is in use, as the text the box shows.</summary>
@@ -635,6 +693,36 @@ else
         finally
         {
             _savingPayment = false;
+        }
+    }
+
+    private async Task SaveServiceAsync()
+    {
+        if (_savingService || !ServiceChanged || _serviceCtx is null || !_serviceCtx.Validate()) return;
+
+        _savingService = true;
+
+        try
+        {
+            var result = await SettingsAdmin.SetServiceModeAsync(_service.ServiceMode);
+
+            if (!result.Succeeded)
+            {
+                ApplyServerErrors(_serviceCtx, _serviceErrors, result, ServiceFieldMap);
+                return;
+            }
+
+            Snackbar.Add("Service mode saved", Severity.Success);
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save service mode");
+            Snackbar.Add("Couldn't save that. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _savingService = false;
         }
     }
 
@@ -763,6 +851,11 @@ else
         ["InvalidReceiptPrintMode"] = nameof(PaymentModel.ReceiptPrintMode)
     };
 
+    private static readonly Dictionary<string, string> ServiceFieldMap = new()
+    {
+        ["InvalidServiceMode"] = nameof(ServiceModel.ServiceMode)
+    };
+
     // ---- form models ----
 
     public sealed class IdentityModel
@@ -784,6 +877,11 @@ else
     public sealed class PaymentModel
     {
         public ReceiptPrintMode ReceiptPrintMode { get; set; } = ReceiptPrintMode.Always;
+    }
+
+    public sealed class ServiceModel
+    {
+        public ServiceMode ServiceMode { get; set; } = ServiceMode.Tables;
     }
 
     public sealed class ChargesModel : IValidatableObject

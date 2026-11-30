@@ -58,6 +58,9 @@ public class RestaurantSettingsConfig : IEntityTypeConfiguration<RestaurantSetti
 
             t.HasCheckConstraint("ck_settings_receipt_print_mode",
                 EnumSql.In<ReceiptPrintMode>("receipt_print_mode"));
+
+            t.HasCheckConstraint("ck_settings_service_mode",
+                EnumSql.In<ServiceMode>("service_mode"));
         });
 
         b.HasKey(x => x.Id);
@@ -97,6 +100,13 @@ public class RestaurantSettingsConfig : IEntityTypeConfiguration<RestaurantSetti
             .HasConversion(new SnakeCaseEnumConverter<ReceiptPrintMode>())
             .IsRequired().HasMaxLength(10)
             .HasDefaultValue(ReceiptPrintMode.Always).HasSentinel(ReceiptPrintMode.Always);
+
+        // Default 'tables' for existing rows: today's till. Same default-and-sentinel pairing as
+        // the receipt print mode above.
+        b.Property(x => x.ServiceMode)
+            .HasConversion(new SnakeCaseEnumConverter<ServiceMode>())
+            .IsRequired().HasMaxLength(10)
+            .HasDefaultValue(ServiceMode.Tables).HasSentinel(ServiceMode.Tables);
     }
 }
 
@@ -169,9 +179,13 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
             // Postgres composite FKs default to MATCH SIMPLE, which skips enforcement
             // entirely when any column is NULL. Without this, a take-away order could
             // carry a stray dining_table_id and the FK would not object.
+            //
+            // No placement at all is valid for either type: that is a counter-mode order, eaten
+            // in or taken away. A table still never comes without its area, and take-away still
+            // never has either.
             t.HasCheckConstraint("ck_order_area_by_type", """
                 (order_type = 'dine_in' AND area_id IS NOT NULL)
-                OR (order_type = 'take_away' AND area_id IS NULL AND dining_table_id IS NULL)
+                OR (area_id IS NULL AND dining_table_id IS NULL)
                 """);
 
             t.HasCheckConstraint("ck_order_cancelled_shape", """

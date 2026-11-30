@@ -706,6 +706,13 @@ public sealed class OrderAdminService(
 
         if (placement.AreaId is null)
         {
+            // Counter mode: dine-in with no table and no area, carried out by the waiter. Only
+            // allowed while the restaurant is in that mode, so Tables mode still insists on an area.
+            if (placement.TableId is null && await IsCounterModeAsync(db, ct))
+            {
+                return OperationResult.Success;
+            }
+
             return OperationResult.Fail("BadPlacement", "Pick an area first.");
         }
 
@@ -739,6 +746,12 @@ public sealed class OrderAdminService(
             ? OperationResult.Fail("TableOccupied", "That table already has an open order.")
             : OperationResult.Success;
     }
+
+    private static async Task<bool> IsCounterModeAsync(AppDbContext db, CancellationToken ct) =>
+        await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.ServiceMode)
+            .FirstOrDefaultAsync(ct) == ServiceMode.Counter;
 
     /// <summary>
     /// Turns cart drafts into ledger rows, snapshotting every field the row will ever need.

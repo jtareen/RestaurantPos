@@ -82,6 +82,14 @@ public class RestaurantSettings
     /// </summary>
     public ReceiptPrintMode ReceiptPrintMode { get; set; } = ReceiptPrintMode.Always;
 
+    // --- Service ---
+
+    /// <summary>
+    /// Whether the till starts on the table picker or straight on the menu. Tables by default, so
+    /// an update changes nothing until the owner picks Counter.
+    /// </summary>
+    public ServiceMode ServiceMode { get; set; } = ServiceMode.Tables;
+
     public DateTime? UpdatedAtUtc { get; set; }
 }
 
@@ -141,7 +149,10 @@ public class CustomerOrder
 
     // --- Placement. Both mutable: an order can be moved between tables and areas. ---
 
-    /// <summary>Required for dine-in, null for take-away.</summary>
+    /// <summary>
+    /// Required for dine-in in Tables mode, null for take-away. Null on a counter-mode dine-in
+    /// order too, which has no table or area at all.
+    /// </summary>
     public int? AreaId { get; set; }
 
     /// <summary>Null for area-level overflow orders and all take-away.</summary>
