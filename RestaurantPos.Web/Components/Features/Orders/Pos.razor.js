@@ -48,13 +48,23 @@ function onKeyDown(event) {
 
     if (isFunctionKey) event.preventDefault();
 
-    // A dialog owns the keyboard while it is open. The one exception is the clear confirmation,
-    // where Enter accepts; Esc already cancels every dialog.
+    // A dialog owns the keyboard while it is open. The exception is a confirmation carrying the
+    // marker, where Enter accepts; Esc already cancels every dialog. A confirmation inside a
+    // dialog that must stay open (a remove armed in the Held list) says so with data-esc-cancels,
+    // and then Esc backs out of it instead of closing the whole dialog.
     if (document.querySelector('.mud-dialog')) {
-        if (event.key === 'Enter' && !event.repeat && document.querySelector('.pos-enter-confirms')) {
-            event.preventDefault();
-            event.stopPropagation();
-            dotnet?.invokeMethodAsync('OnConfirmClearKeyAsync').catch(() => { });
+        const marker = document.querySelector('.pos-enter-confirms');
+
+        if (marker && !event.repeat) {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                event.stopPropagation();
+                dotnet?.invokeMethodAsync('OnConfirmKeyAsync').catch(() => { });
+            } else if (event.key === 'Escape' && marker.dataset.escCancels === 'true') {
+                event.preventDefault();
+                event.stopPropagation();
+                dotnet?.invokeMethodAsync('OnCancelKeyAsync').catch(() => { });
+            }
         }
 
         return;
@@ -91,6 +101,19 @@ function onKeyDown(event) {
 
         case '-':
             key = 'Minus';
+            break;
+
+        // Brackets hold the cart and open the Held list. Never part of a code, which is letters,
+        // digits and *, so in the code box they are always a shortcut; in any other field they
+        // were already left alone above, so a note can still contain one.
+        case '[':
+            if (event.repeat) return;
+            key = 'Hold';
+            break;
+
+        case ']':
+            if (event.repeat) return;
+            key = 'HeldList';
             break;
 
         case 'Delete':

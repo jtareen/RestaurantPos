@@ -1,0 +1,297 @@
+@inject HeldCartStore Store
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+@* Carts parked at either counter, waiting for their customer to decide.
+
+   Built like "In the kitchen": a search, a grid of tiles, the arrows move through them and Enter
+   brings the highlighted one back. Picking one is all this does — the till decides where it goes
+   and checks it against the menu.
+
+   Live while open: a cart held or picked up at the other counter appears or vanishes here
+   without a reload, so two people can't reach for the same customer. *@
+
+<AppDialog Visible="@Visible" VisibleChanged="@VisibleChanged"
+           Title="Held carts"
+           Subtitle="@Subtitle"
+           ShowCloseButton="true"
+           HideActions="true"
+           MaxWidth="MaxWidth.Medium">
+
+    @if (Visible)
+    {
+        @* SearchBox's own field, plus the key handler SearchBox has no slot for. *@
+        <div class="field" id="@_searchId">
+            <MudTextField T="string"
+                          Value="@_search"
+                          ValueChanged="OnSearchChanged"
+                          Placeholder="Note or table"
+                          Variant="Variant.Outlined"
+                          Margin="Margin.Dense"
+                          Adornment="Adornment.Start"
+                          AdornmentIcon="@Icons.Material.Outlined.Search"
+                          Immediate="true"
+                          Clearable="true"
+                          OnClearButtonClick="@(() => OnSearchChanged(""))"
+                          OnKeyDown="OnKeyDown"
+                          Class="panel-search"
+                          aria-label="Note or table" />
+        </div>
+
+        @if (Rows.Count == 0)
+        {
+            <p class="field-hint">
+                @(_search.Length > 0 ? "Nothing matches that." : "Nothing is held.")
+            </p>
+        }
+        else
+        {
+            <div class="hcd-grid">
+                @foreach (var cart in Rows)
+                {
+                    var arming = _removeArmed == cart.Id;
+
+                    <div class="hcd-tile @(cart.Id == _highlightId ? "is-on" : null)" @key="cart.Id">
+                        <button type="button" class="hcd-main" @onclick="() => Restore(cart)">
+                            <span class="hcd-place">@cart.PlacementLabel</span>
+
+                            @if (!string.IsNullOrWhiteSpace(cart.Note))
+                            {
+                                <span class="hcd-note">@cart.Note</span>
+                            }
+
+                            <span class="hcd-total">@cart.TotalText</span>
+
+                            <span class="hcd-meta">
+                                @cart.ItemCount @(cart.ItemCount == 1 ? "item" : "items") · @Ago(cart.HeldAtUtc)
+                            </span>
+
+                            @if (!string.IsNullOrWhiteSpace(cart.HeldBy))
+                            {
+                                <span class="hcd-meta">by @cart.HeldBy</span>
+                            }
+                        </button>
+
+                        @* Two presses, so a stray tap on a tablet can't throw a customer's cart
+                           away. *@
+                        @if (arming)
+                        {
+                            @* Tells the till's shortcut script that Enter removes and Esc backs
+                               out, rather than closing the whole list. *@
+                            <span class="pos-enter-confirms" data-esc-cancels="true" hidden></span>
+
+                            <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small"
+                                       Class="hcd-remove"
+                                       OnClick="() => Remove(cart)">Remove?</MudButton>
+                        }
+                        else
+                        {
+                            <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small"
+                                           Class="hcd-remove" title="Remove from the list"
+                                           OnClick="() => _removeArmed = cart.Id" />
+                        }
+                    </div>
+                }
+            </div>
+        }
+
+        <p class="field-hint hcd-foot">Held carts are lost if the app restarts.</p>
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    /// <summary>The cart picked. The till takes it from the store and decides where it goes.</summary>
+    [Parameter] public EventCallback<Guid> OnRestore { get; set; }
+
+    // The tile Enter restores. A touch screen never shows it (see the .razor.css) and never gets
+    // the cursor (see the .razor.js), so a tablet sees plain tiles.
+    private Guid? _highlightId;
+    private Guid? _removeArmed;
+
+    // The search field's wrapper, found by id because the dialog renders it elsewhere in the page.
+    private readonly string _searchId = $"hcd{Guid.NewGuid():N}"[..11];
+    private bool _wasVisible, _focusPending, _revealPending;
+    private IJSObjectReference? _module;
+
+    private IReadOnlyList<HeldCart> _carts = [];
+    private string _search = "";
+
+    private string Subtitle => _carts.Count == 0 ? "" : $"{_carts.Count} held";
+
+    private List<HeldCart> Rows
+    {
+        get
+        {
+            var term = _search.Trim();
+
+            return (term.Length == 0
+                    ? _carts
+                    : _carts.Where(c =>
+                        (c.Note ?? "").Contains(term, StringComparison.OrdinalIgnoreCase)
+                        || c.PlacementLabel.Contains(term, StringComparison.OrdinalIgnoreCase)))
+                .ToList();
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        Store.Changed += OnStoreChanged;
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (!Visible)
+        {
+            _wasVisible = false;
+            _search = "";
+            _highlightId = null;
+            _removeArmed = null;
+            return;
+        }
+
+        if (_wasVisible) return;
+
+        _wasVisible = true;
+        _focusPending = true;
+        _carts = Store.List();
+        _highlightId = Rows.FirstOrDefault()?.Id;
+    }
+
+    // Handlers run on the thread of whoever changed the store, so everything comes back through
+    // InvokeAsync. Closed, there is nothing on screen to update.
+    private void OnStoreChanged() => InvokeAsync(() =>
+    {
+        if (!Visible) return;
+
+        _carts = Store.List();
+
+        var rows = Rows;
+
+        if (rows.All(r => r.Id != _highlightId)) _highlightId = rows.FirstOrDefault()?.Id;
+        if (rows.All(r => r.Id != _removeArmed)) _removeArmed = null;
+
+        StateHasChanged();
+    });
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!Visible || (!_focusPending && !_revealPending)) return;
+
+        try
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./Components/Features/Orders/Shared/HeldCartsDialog.razor.js");
+
+            if (_focusPending)
+            {
+                _focusPending = false;
+                await _module.InvokeVoidAsync("focusSearch", _searchId);
+            }
+
+            if (_revealPending)
+            {
+                _revealPending = false;
+                await _module.InvokeVoidAsync("revealHighlighted");
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    private void OnSearchChanged(string? value)
+    {
+        _search = value ?? "";
+
+        // Keep the highlight while it is still on screen, otherwise move it to the first match,
+        // so Enter always brings back something visible.
+        var rows = Rows;
+
+        if (rows.All(r => r.Id != _highlightId)) _highlightId = rows.FirstOrDefault()?.Id;
+    }
+
+    private async Task OnKeyDown(KeyboardEventArgs e)
+    {
+        var rows = Rows;
+
+        if (rows.Count == 0) return;
+
+        var index = rows.FindIndex(r => r.Id == _highlightId);
+
+        switch (e.Key)
+        {
+            case "ArrowDown":
+                _highlightId = rows[Math.Min(index + 1, rows.Count - 1)].Id;
+                _revealPending = true;
+                break;
+
+            case "ArrowUp":
+                _highlightId = rows[Math.Max(index - 1, 0)].Id;
+                _revealPending = true;
+                break;
+
+            case "Enter":
+                if (index >= 0) await Restore(rows[index]);
+                break;
+        }
+    }
+
+    private Task Restore(HeldCart cart) => OnRestore.InvokeAsync(cart.Id);
+
+    private void Remove(HeldCart cart)
+    {
+        _removeArmed = null;
+        _focusPending = true;
+
+        // Already gone is fine: the other counter got there first, and the live refresh drops it.
+        Store.Remove(cart.Id);
+    }
+
+    /// <summary>Enter while a remove is armed, from the till's shortcut script.</summary>
+    public void ConfirmArmedRemove()
+    {
+        if (_removeArmed is not { } id) return;
+
+        _removeArmed = null;
+        _focusPending = true;
+        Store.Remove(id);
+        StateHasChanged();
+    }
+
+    /// <summary>Esc while a remove is armed: back out, keep the list open, cursor back in the search.</summary>
+    public void CancelArmedRemove()
+    {
+        if (_removeArmed is null) return;
+
+        _removeArmed = null;
+        _focusPending = true;
+        StateHasChanged();
+    }
+
+    private static string Ago(DateTime utc)
+    {
+        var span = DateTime.UtcNow - utc;
+
+        return span.TotalMinutes < 1 ? "just now"
+            : span.TotalHours < 1 ? $"{(int)span.TotalMinutes} min ago"
+            : $"{(int)span.TotalHours} hr ago";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Store.Changed -= OnStoreChanged;
+
+        if (_module is null) return;
+
+        try
+        {
+            await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+}

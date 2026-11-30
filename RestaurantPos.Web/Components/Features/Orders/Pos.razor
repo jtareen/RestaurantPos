@@ -12,6 +12,7 @@
 @inject OrderStageService Stages
 @inject OrderPrintService Printing
 @inject OrderNotifier Notifier
+@inject HeldCartStore HeldCarts
 @inject SettingsQueryService SettingsQuery
 @inject NavigationManager Nav
 @inject ISnackbar Snackbar
@@ -34,6 +35,11 @@
             <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
                        StartIcon="@Icons.Material.Outlined.Visibility"
                        OnClick="@(() => _punchedOpen = true)">In the kitchen<span class="pos-key">F2</span></MudButton>
+
+            @* The count is always on show, so a parked customer is never forgotten. *@
+            <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
+                       StartIcon="@Icons.Material.Outlined.PauseCircle"
+                       OnClick="OpenHeld">Held · @_heldCount<span class="pos-key">]</span></MudButton>
 
             @* The board is owner-only. "In the kitchen" above is the manager's way into an order. *@
             @if (!_isManager)
@@ -83,6 +89,13 @@ else
                 <MudIconButton Icon="@Icons.Material.Outlined.Visibility" Size="Size.Small"
                                Disabled="@_busy" title="See what's in the kitchen (F2)"
                                OnClick="@(() => _punchedOpen = true)" />
+
+                <MudBadge Content="@_heldCount" Visible="@(_heldCount > 0)" Overlap="true" Bordered="true"
+                          Color="Color.Primary">
+                    <MudIconButton Icon="@Icons.Material.Outlined.PauseCircle" Size="Size.Small"
+                                   Disabled="@_busy" title="Held carts (key: ])"
+                                   OnClick="OpenHeld" />
+                </MudBadge>
 
                 @* Counter mode only, and only before the order exists: its type is fixed after. *@
                 @if (_counterMode && _detail is null)
@@ -196,6 +209,23 @@ else
                                        Disabled="@_busy"
                                        OnClick="OpenWaiterChange">Waiter</MudButton>
                         }
+
+                        @* One cell, two jobs. A new cart can be parked; an order that exists is
+                           already safe, so the next move from it is a fresh one. *@
+                        @if (_detail is null)
+                        {
+                            <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
+                                       StartIcon="@Icons.Material.Outlined.PauseCircle"
+                                       Disabled="@(_busy || _cart.IsEmpty)"
+                                       OnClick="RequestHold">Hold<span class="pos-key">[</span></MudButton>
+                        }
+                        else
+                        {
+                            <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
+                                       StartIcon="@Icons.Material.Outlined.AddShoppingCart"
+                                       Disabled="@_busy"
+                                       OnClick="NewOrder">New order<span class="pos-key">F3</span></MudButton>
+                        }
                     </div>
 
                     @* Cancel sits beside the primary rather than under it. Under it, the last
@@ -254,6 +284,29 @@ else
 </AppDialog>
 
 <PunchedOrdersDialog Visible="@_punchedOpen" VisibleChanged="v => _punchedOpen = v" />
+
+<HoldCartDialog Visible="@_holdOpen" VisibleChanged="v => _holdOpen = v"
+                ItemCount="@_cart.ItemCount" TotalPaisa="@_cart.SubtotalPaisa" Busy="@_busy"
+                OnHold="ConfirmHoldAsync" />
+
+<HeldCartsDialog @ref="_heldDialog" Visible="@_heldOpen" VisibleChanged="v => _heldOpen = v"
+                 OnRestore="OnRestoreRequestedAsync" />
+
+<AppDialog Visible="@_swapOpen" VisibleChanged="v => { if (!v) CloseSwap(); }"
+           Title="Swap carts?"
+           Subtitle="@PlacementLabel"
+           ConfirmText="Swap" Busy="@_busy" BusyText="Swapping"
+           OnConfirm="ConfirmSwapAsync" OnCancel="CloseSwap">
+    @if (_swapOpen)
+    {
+        @* Tells the shortcut script that Enter accepts here, as in the clear confirmation. *@
+        <span class="pos-enter-confirms" hidden></span>
+
+        <MudText Typo="Typo.body2">
+            The cart you're building will be held, and the one you picked brought back.
+        </MudText>
+    }
+</AppDialog>
 
 <WaiterPickerDialog Visible="@_waiterPickOpen" VisibleChanged="v => _waiterPickOpen = v"
                     Title="@(_waiterPickChange ? "Change waiter" : "Who's serving this?")"
@@ -372,6 +425,28 @@ else
 
     private bool _payOpen, _voidOpen, _cancelOpen, _moveOpen, _punchedOpen, _clearOpen;
 
+    // ---- held carts ----
+
+    private bool _holdOpen, _heldOpen, _swapOpen;
+    private Guid? _swapTargetId;
+    private HeldCartsDialog? _heldDialog;
+
+    // Shown on the Held button. Kept in step by the store's event, so a cart held at the other
+    // counter shows up here too.
+    private int _heldCount;
+
+    // Who holds a cart, for the list. The sign-in name the auth state already carries.
+    private string _userName = "";
+
+    /// <summary>
+    /// A held cart taken from the store and checked, waiting for the screen it belongs on: the
+    /// address has to change first, and changing it empties the cart. Put back in the store if
+    /// that screen never arrives.
+    /// </summary>
+    private sealed record PendingRestore(HeldCart Cart, IReadOnlyList<CartLine> Lines, string? Warning);
+
+    private PendingRestore? _pendingRestore;
+
     // ---- keyboard ----
 
     // Read once on open: the code box appears only for a restaurant that has set codes.
@@ -402,7 +477,7 @@ else
 
     private bool AnyDialogOpen =>
         _pickerOpen || _clearOpen || _punchedOpen || _waiterPickOpen || _moveOpen
-        || _payOpen || _voidOpen || _cancelOpen;
+        || _payOpen || _voidOpen || _cancelOpen || _holdOpen || _heldOpen || _swapOpen;
 
     // Counter mode: no table picker, and every new order is dine-in or take-away with no table.
     // Read once on open, like the code box, so a change in Settings reaches the next visit.
@@ -481,11 +556,14 @@ else
     protected override async Task OnInitializedAsync()
     {
         Notifier.BoardChanged += OnBoardChanged;
+        HeldCarts.Changed += OnHeldChanged;
+        _heldCount = HeldCarts.Count;
 
         if (AuthState is not null)
         {
             var user = (await AuthState).User;
             _isManager = user.IsInRole("Manager") && !user.IsInRole("Owner");
+            _userName = user.Identity?.Name ?? "";
         }
 
         try
@@ -581,6 +659,10 @@ else
 
         if (OrderId is { } id)
         {
+            // An existing order was opened (a busy table tapped on the picker) while a held cart
+            // was waiting for its table. It goes back to the list rather than onto this order.
+            ReturnPendingRestore(tell: true);
+
             // Opening an order leaves whatever new counter order was being built, so the next
             // one starts from dine-in again.
             _counterType = OrderType.DineIn;
@@ -599,6 +681,13 @@ else
             _detail = null;
             _placement = placement;
             _cart.Load([]);
+        }
+
+        // A restored cart lands here, after the reset above, once its screen has arrived.
+        if (_pendingRestore is { } pending && _placement is not null)
+        {
+            _pendingRestore = null;
+            ApplyRestore(pending);
         }
     }
 
@@ -727,6 +816,357 @@ else
     /// on how the page was reached.
     /// </summary>
     private void Back() => Nav.NavigateTo("/pos");
+
+    /// <summary>
+    /// The New order button and F3: the table picker, or an empty menu in counter mode. Refused
+    /// while there are unsent changes, which leaving would silently drop.
+    /// </summary>
+    private void NewOrder()
+    {
+        if (_busy || _detail is null) return;
+
+        if (_cart.IsDirty)
+        {
+            Snackbar.Add("Send or undo the changes first.", Severity.Info);
+            return;
+        }
+
+        Back();
+    }
+
+    // ---- held carts ----
+
+    private void OnHeldChanged() => InvokeAsync(() =>
+    {
+        _heldCount = HeldCarts.Count;
+        StateHasChanged();
+    });
+
+    private void OpenHeld()
+    {
+        if (_busy) return;
+
+        _heldOpen = true;
+    }
+
+    /// <summary>The Hold button and the [ key. Only a cart nobody has sent yet can be parked.</summary>
+    private void RequestHold()
+    {
+        if (_busy) return;
+
+        if (_detail is not null)
+        {
+            Snackbar.Add("Only a new order can be held. Send or undo the changes instead.", Severity.Info);
+            return;
+        }
+
+        if (_cart.IsEmpty)
+        {
+            Snackbar.Add("Nothing to hold.", Severity.Info);
+            return;
+        }
+
+        _holdOpen = true;
+    }
+
+    private async Task ConfirmHoldAsync(string? note)
+    {
+        if (_busy || _detail is not null || _cart.IsEmpty || _placement is null) return;
+
+        _busy = true;
+
+        try
+        {
+            await HoldCurrentAsync(note);
+
+            _holdOpen = false;
+            Snackbar.Add("Cart held.", Severity.Success);
+
+            ClearForNextCustomer();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to hold the cart");
+            Snackbar.Add("Couldn't hold that cart. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+            _refocus = true;
+        }
+    }
+
+    /// <summary>Copies the cart into the shared store. Nothing is created, printed or deducted.</summary>
+    private async Task HoldCurrentAsync(string? note)
+    {
+        var label = await OrderQuery.PlacementLabelAsync(_placement!);
+
+        HeldCarts.Hold(new HeldCart(
+            Guid.NewGuid(),
+            _placement!,
+            label,
+            note,
+            DateTime.UtcNow,
+            _userName,
+            _cart.Lines.Select(HeldCartLine.From).ToList()));
+    }
+
+    /// <summary>
+    /// The counter is free for the next customer: an empty menu in counter mode, the table picker
+    /// otherwise, because the next customer needs a table of their own.
+    /// </summary>
+    private void ClearForNextCustomer()
+    {
+        if (_counterMode)
+        {
+            StartNextCounterOrder();
+            return;
+        }
+
+        _cart.Clear();
+        _selected = null;
+        Nav.NavigateTo("/pos");
+    }
+
+    private async Task OnRestoreRequestedAsync(Guid id)
+    {
+        if (_busy) return;
+
+        _heldOpen = false;
+
+        if (_detail is not null && _cart.IsDirty)
+        {
+            Snackbar.Add("Send or undo the changes first.", Severity.Info);
+            return;
+        }
+
+        // Someone is mid-way through another customer. Asked rather than thrown away.
+        if (_detail is null && !_cart.IsEmpty)
+        {
+            _swapTargetId = id;
+            _swapOpen = true;
+            return;
+        }
+
+        await RestoreAsync(id, swap: false);
+    }
+
+    private void CloseSwap()
+    {
+        _swapOpen = false;
+        _swapTargetId = null;
+    }
+
+    private async Task ConfirmSwapAsync()
+    {
+        if (_swapTargetId is not { } id || _busy) return;
+
+        CloseSwap();
+        await RestoreAsync(id, swap: true);
+    }
+
+    /// <summary>
+    /// Takes a held cart back, checks every line against the menu as it is now, and sends it to
+    /// the screen it belongs on.
+    /// </summary>
+    /// <param name="swap">Hold the cart being built first, so nothing is lost.</param>
+    private async Task RestoreAsync(Guid id, bool swap)
+    {
+        _busy = true;
+
+        // One cart may still be waiting for a table to be picked. Picking another instead puts
+        // that one back in the list rather than dropping it.
+        ReturnPendingRestore(tell: false);
+
+        // Taken first, so a swap with a cart the other counter already picked up leaves the cart
+        // on screen exactly where it was.
+        var cart = HeldCarts.TryTake(id);
+
+        if (cart is null)
+        {
+            Snackbar.Add("Someone else has already picked that cart up.", Severity.Info);
+            _busy = false;
+            return;
+        }
+
+        var placed = false;
+
+        try
+        {
+            if (swap && _detail is null && !_cart.IsEmpty && _placement is not null)
+            {
+                await HoldCurrentAsync(null);
+                _cart.Clear();
+                _selected = null;
+            }
+
+            var checks = await OrderQuery.CheckHeldLinesAsync(cart.Lines);
+
+            // Never silently sold: a line the menu no longer offers is left out and named.
+            var kept = checks.Where(c => c.Problem is null).ToList();
+
+            if (kept.Count == 0)
+            {
+                placed = true;
+                Snackbar.Add("Nothing in that cart is on the menu any more.", Severity.Warning);
+                return;
+            }
+
+            var lines = kept
+                .Select(c => new CartLine
+                {
+                    Kind = c.Line.Kind,
+                    VariantId = c.Line.VariantId,
+                    MenuItemId = c.Line.MenuItemId,
+                    DealId = c.Line.DealId,
+                    DisplayName = c.Line.DisplayName,
+                    NameUr = c.Line.NameUr,
+                    VariantName = c.Line.VariantName,
+                    // Today's price. Sending prices from the menu anyway; showing the old one
+                    // would only make the cart disagree with the bill.
+                    UnitPricePaisa = c.CurrentPricePaisa!.Value,
+                    Quantity = c.Line.Quantity,
+                    Notes = c.Line.Notes,
+                    ComponentLabels = c.Line.ComponentLabels
+                })
+                .ToList();
+
+            var pending = new PendingRestore(cart, lines, RestoreWarning(checks));
+
+            await PlaceRestoreAsync(pending);
+            placed = true;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to bring back a held cart");
+            Snackbar.Add("Couldn't bring that cart back. It's still in the Held list.", Severity.Error);
+        }
+        finally
+        {
+            // Anything short of reaching a screen puts the cart back, so a failure never loses it.
+            if (!placed) HeldCarts.Hold(cart);
+
+            _busy = false;
+            _refocus = true;
+        }
+    }
+
+    /// <summary>Sends a checked cart to its placement, or to the picker when that is no longer free.</summary>
+    private async Task PlaceRestoreAsync(PendingRestore pending)
+    {
+        var held = pending.Cart.Placement;
+        var onNewOrder = _detail is null && OrderId is null && _placement is not null;
+
+        if (_counterMode)
+        {
+            // Counter mode has no tables: the held choice of dine-in or take-away is all there is.
+            _counterType = held.OrderType;
+
+            if (onNewOrder)
+            {
+                _placement = new OrderPlacement(held.OrderType, null, null);
+                ApplyRestore(pending);
+                return;
+            }
+
+            _pendingRestore = pending;
+            Nav.NavigateTo("/pos");
+            return;
+        }
+
+        string? repick = null;
+
+        if (held.OrderType == OrderType.DineIn && held.AreaId is null)
+        {
+            repick = "This cart was held at the counter. Pick where it goes.";
+        }
+        else if (held.TableId is { } tableId && await OrderQuery.FindLiveOrderForTableAsync(tableId) is not null)
+        {
+            repick = $"{pending.Cart.PlacementLabel} has an open order now. Pick where this one goes.";
+        }
+
+        if (repick is not null)
+        {
+            // Loaded onto whichever table or area is picked next.
+            _pendingRestore = pending;
+            Snackbar.Add(repick, Severity.Info);
+
+            if (_placement is not null || OrderId is not null) Nav.NavigateTo("/pos");
+            return;
+        }
+
+        if (onNewOrder && _placement == held)
+        {
+            ApplyRestore(pending);
+            return;
+        }
+
+        _pendingRestore = pending;
+        Nav.NavigateTo(UrlFor(held));
+    }
+
+    private void ApplyRestore(PendingRestore pending)
+    {
+        _cart.Clear();
+
+        foreach (var line in pending.Lines) _cart.Add(line);
+
+        _selected = null;
+        _revealSelected = true;
+        _refocus = true;
+        _menu?.Refresh();
+
+        if (pending.Warning is null)
+        {
+            Snackbar.Add("Cart brought back.", Severity.Success);
+        }
+        else
+        {
+            // Stays until dismissed: a price change or a missing dish is something to tell the
+            // customer, not a toast to miss.
+            Snackbar.Add(pending.Warning, Severity.Warning, o => o.RequireInteraction = true);
+        }
+    }
+
+    /// <summary>Null when the cart came back exactly as it was held.</summary>
+    private static string? RestoreWarning(IReadOnlyList<HeldLineCheck> checks)
+    {
+        var leftOut = checks.Where(c => c.Problem is not null).ToList();
+        var repriced = checks
+            .Where(c => c.Problem is null && c.CurrentPricePaisa != c.Line.UnitPricePaisa)
+            .ToList();
+
+        if (leftOut.Count == 0 && repriced.Count == 0) return null;
+
+        var parts = new List<string> { "Brought back." };
+
+        if (leftOut.Count > 0)
+        {
+            parts.Add("Left out: "
+                + string.Join("; ", leftOut.Select(c => $"{c.Line.Label}, {c.Problem}")) + ".");
+        }
+
+        if (repriced.Count > 0)
+        {
+            parts.Add("New price: "
+                + string.Join("; ", repriced.Select(c =>
+                    $"{c.Line.Label} {Money.Format(c.Line.UnitPricePaisa)} → {Money.Format(c.CurrentPricePaisa!.Value)}"))
+                + ".");
+        }
+
+        return string.Join(" ", parts);
+    }
+
+    /// <summary>A cart that never reached its screen goes back to the list rather than vanishing.</summary>
+    private void ReturnPendingRestore(bool tell)
+    {
+        if (_pendingRestore is not { } pending) return;
+
+        _pendingRestore = null;
+        HeldCarts.Hold(pending.Cart);
+
+        if (tell) Snackbar.Add("The held cart is back in the Held list.", Severity.Info);
+    }
 
     // ---- adding ----
 
@@ -1351,6 +1791,15 @@ else
             return;
         }
 
+        // The Held list opens from the table picker too: that is where a Tables-mode counter
+        // lands after holding a cart.
+        if (key == "HeldList")
+        {
+            OpenHeld();
+            StateHasChanged();
+            return;
+        }
+
         // Everything else acts on an order, so the table picker has nothing for it.
         if (_placement is null && OrderId is null) return;
 
@@ -1362,16 +1811,12 @@ else
                 break;
 
             case "F3":
-                if (_busy || _detail is null) return;
-
-                if (_cart.IsDirty)
-                {
-                    Snackbar.Add("Send or undo the changes first.", Severity.Info);
-                    return;
-                }
-
-                Back();
+                NewOrder();
                 return;
+
+            case "Hold":
+                RequestHold();
+                break;
 
             case "F4":
                 if (_busy || !CanClear) return;
@@ -1417,14 +1862,36 @@ else
         StateHasChanged();
     });
 
-    /// <summary>Enter in the clear confirmation, which the script spots by its marker.</summary>
+    /// <summary>
+    /// Enter in a confirmation, which the script spots by its marker: the clear, the swap, or a
+    /// remove armed in the Held list. Each goes through the same method its button calls.
+    /// </summary>
     [JSInvokable]
-    public Task OnConfirmClearKeyAsync() => InvokeAsync(async () =>
+    public Task OnConfirmKeyAsync() => InvokeAsync(async () =>
     {
-        if (!_clearOpen || _busy) return;
+        if (_busy) return;
 
-        await ConfirmClearAsync();
+        if (_clearOpen)
+        {
+            await ConfirmClearAsync();
+        }
+        else if (_swapOpen)
+        {
+            await ConfirmSwapAsync();
+        }
+        else if (_heldOpen)
+        {
+            _heldDialog?.ConfirmArmedRemove();
+        }
+
         StateHasChanged();
+    });
+
+    /// <summary>Esc in a confirmation that sits inside a dialog which stays open.</summary>
+    [JSInvokable]
+    public Task OnCancelKeyAsync() => InvokeAsync(() =>
+    {
+        if (_heldOpen) _heldDialog?.CancelArmedRemove();
     });
 
     private void MoveSelection(int step)
@@ -1471,6 +1938,10 @@ else
     public async ValueTask DisposeAsync()
     {
         Notifier.BoardChanged -= OnBoardChanged;
+        HeldCarts.Changed -= OnHeldChanged;
+
+        // Left the POS while a restored cart was still waiting for its table.
+        ReturnPendingRestore(tell: false);
 
         if (_keysModule is not null)
         {

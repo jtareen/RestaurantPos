@@ -18,9 +18,13 @@
         @* No longer d-md-none. On a desktop this collapses the drawer to an icon rail rather
            than hiding it: the till and the board want the width, and a rail keeps every
            destination one click away instead of two. *@
-        <MudIconButton Icon="@Icons.Material.Outlined.Menu" Edge="Edge.Start"
-                       Title="@(_drawer ? "Collapse the menu" : "Expand the menu")"
-                       OnClick="@(() => _drawer = !_drawer)" />
+        @* Not for a manager: there is no sidebar to open. *@
+        @if (!_isManager)
+        {
+            <MudIconButton Icon="@Icons.Material.Outlined.Menu" Edge="Edge.Start"
+                           Title="@(_drawer ? "Collapse the menu" : "Expand the menu")"
+                           OnClick="@(() => _drawer = !_drawer)" />
+        }
 
         <div class="app-brand">
             <div class="app-brand-mark">
@@ -54,38 +58,46 @@
     @* Mini rather than Responsive: closing it on a desktop leaves a 64px rail of icons instead
        of nothing at all. Below the breakpoint MudBlazor falls back to the usual overlay, which
        is the right behaviour on a phone where a permanent rail would be a third of the width. *@
-    <MudDrawer @bind-Open="_drawer" Elevation="0"
-               Variant="DrawerVariant.Mini"
-               Width="256px"
-               MiniWidth="64px"
-               Breakpoint="Breakpoint.Md"
-               ClipMode="DrawerClipMode.Always"
-               Style="border-right:1px solid #E3E7EC;">
-        <NavMenu />
-    </MudDrawer>
+    @* Left out entirely for a manager rather than closed: MudLayout only reserves the drawer's
+       width while a drawer is rendered, so the till gets the full width. *@
+    @if (!_isManager)
+    {
+        <MudDrawer @bind-Open="_drawer" Elevation="0"
+                   Variant="DrawerVariant.Mini"
+                   Width="256px"
+                   MiniWidth="64px"
+                   Breakpoint="Breakpoint.Md"
+                   ClipMode="DrawerClipMode.Always"
+                   Style="border-right:1px solid #E3E7EC;">
+            <NavMenu />
+        </MudDrawer>
+    }
 
     <MudMainContent>
         <div class="app-content">
-            <nav class="page-crumbs" aria-label="Breadcrumb">
-                @for (var i = 0; i < _crumbs.Count; i++)
-                {
-                    var crumb = _crumbs[i];
+            @if (!_isManager)
+            {
+                <nav class="page-crumbs" aria-label="Breadcrumb">
+                    @for (var i = 0; i < _crumbs.Count; i++)
+                    {
+                        var crumb = _crumbs[i];
 
-                    if (i > 0)
-                    {
-                        <span class="crumb-sep" aria-hidden="true">/</span>
-                    }
+                        if (i > 0)
+                        {
+                            <span class="crumb-sep" aria-hidden="true">/</span>
+                        }
 
-                    if (crumb.Href is null)
-                    {
-                        <span class="crumb crumb-current" aria-current="page">@crumb.Label</span>
+                        if (crumb.Href is null)
+                        {
+                            <span class="crumb crumb-current" aria-current="page">@crumb.Label</span>
+                        }
+                        else
+                        {
+                            <a class="crumb" href="@crumb.Href">@crumb.Label</a>
+                        }
                     }
-                    else
-                    {
-                        <a class="crumb" href="@crumb.Href">@crumb.Label</a>
-                    }
-                }
-            </nav>
+                </nav>
+            }
 
             <LicenseBanner />
 
@@ -99,6 +111,10 @@
 
     private bool _drawer = true;
     private bool _isOwner;
+
+    // A manager only ever uses the till, so the layout drops everything that leads elsewhere:
+    // the sidebar, its toggle and the breadcrumbs. Same rule the POS uses to tell a manager apart.
+    private bool _isManager;
 
     private sealed record Crumb(string Label, string? Href = null);
 
@@ -154,6 +170,7 @@
         {
             var state = await AuthState;
             _isOwner = state.User.IsInRole("Owner");
+            _isManager = state.User.IsInRole("Manager") && !state.User.IsInRole("Owner");
         }
 
         Notifier.OrderPlaced += OnOrderPlaced;

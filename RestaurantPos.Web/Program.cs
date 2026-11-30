@@ -107,6 +107,7 @@ builder.Services.AddSingleton<WaiterSignInGate>();
 builder.Services.AddScoped<UserPreferenceService>();
 
 builder.Services.AddSingleton<OrderNotifier>();
+builder.Services.AddSingleton<HeldCartStore>();
 
 // Dashboard Service
 builder.Services.AddScoped<DashboardService>();
@@ -164,6 +165,8 @@ builder.Services.AddScoped<OrderAdminService>();
 builder.Services.AddScoped<OrderPrintService>();
 builder.Services.AddScoped<OrderStageService>();
 builder.Services.AddScoped<WaiterPickMemory>();
+builder.Services.AddScoped<SettlementQueryService>();
+builder.Services.AddScoped<SettlementAdminService>();
 
 // Inventory Module
 builder.Services.AddScoped<StockService>();

@@ -1,0 +1,112 @@
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+@* Parking a new order's cart while its customer decides, so the counter can serve the next one.
+
+   One optional note — "blue shirt", "back in 5" — because at two counters the total alone does
+   not say whose cart it is. Enter in the note holds, so a keyboard user never leaves the keys. *@
+
+<AppDialog Visible="@Visible" VisibleChanged="@VisibleChanged"
+           Title="Hold this cart?"
+           Subtitle="@Subtitle"
+           ConfirmText="Hold" BusyText="Holding" Busy="@Busy"
+           OnConfirm="HoldAsync" OnCancel="@(() => VisibleChanged.InvokeAsync(false))">
+    @if (Visible)
+    {
+        <EditForm Model="_form" OnValidSubmit="HoldAsync">
+            <DataAnnotationsValidator />
+
+            <div id="@_noteId">
+                <FormInput Label="Note" Placeholder="Optional, e.g. blue shirt" MaxLength="40"
+                           Disabled="@Busy" Autocomplete="off"
+                           @bind-Value="_form.Note" For="@(() => _form.Note)" />
+            </div>
+
+            <p class="field-hint">
+                Nothing is sent or printed. It waits in the Held list for either counter to pick up.
+            </p>
+
+            <EnterSubmit />
+        </EditForm>
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    [Parameter] public int ItemCount { get; set; }
+    [Parameter] public int TotalPaisa { get; set; }
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>Raised with the note, trimmed, or null when it was left empty.</summary>
+    [Parameter] public EventCallback<string?> OnHold { get; set; }
+
+    private HoldForm _form = new();
+
+    // The note's wrapper, found by id because the dialog renders it elsewhere in the page.
+    private readonly string _noteId = $"hold{Guid.NewGuid():N}"[..12];
+    private bool _wasVisible, _focusPending;
+    private IJSObjectReference? _module;
+
+    private string Subtitle =>
+        $"{ItemCount} {(ItemCount == 1 ? "item" : "items")} · {Money.Format(TotalPaisa)}";
+
+    protected override void OnParametersSet()
+    {
+        // A fresh note each time it opens.
+        if (Visible && !_wasVisible)
+        {
+            _form = new HoldForm();
+            _focusPending = true;
+        }
+
+        _wasVisible = Visible;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!Visible || !_focusPending) return;
+
+        _focusPending = false;
+
+        try
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./Components/Features/Orders/Shared/HoldCartDialog.razor.js");
+
+            await _module.InvokeVoidAsync("focusNote", _noteId);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    private Task HoldAsync()
+    {
+        if (Busy) return Task.CompletedTask;
+
+        var note = string.IsNullOrWhiteSpace(_form.Note) ? null : _form.Note.Trim();
+
+        return OnHold.InvokeAsync(note);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is null) return;
+
+        try
+        {
+            await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    private sealed class HoldForm
+    {
+        [MaxLength(40, ErrorMessage = "Keep it under 40 characters.")]
+        public string? Note { get; set; }
+    }
+}

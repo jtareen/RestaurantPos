@@ -1,0 +1,370 @@
+@page "/orders/settlement"
+@using RestaurantPos.Web.Components.Features.Orders.Shared
+
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@implements IDisposable
+@inject SettlementQueryService SettlementQuery
+@inject SettlementAdminService SettlementAdmin
+@inject OrderStageService Stages
+@inject OrderNotifier Notifier
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+@inject ILogger<WaiterSettlement> Logger
+
+@* End of the day: each waiter brings the cash for their orders, and the owner closes them all in
+   one go.
+
+   Grouped by who answers for the money, by the same rule the KOT and bill use to name a waiter,
+   so the group a waiter is told to settle is the name already printed on their tickets. *@
+
+<TablePanel Title="Waiter settlement" Subtitle="@Subtitle">
+
+    <Actions>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.ViewKanban"
+                   OnClick="@(() => Nav.NavigateTo("/orders"))">Live orders</MudButton>
+    </Actions>
+
+    <ChildContent>
+        @if (_loading && _board is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (_board is null || _board.Groups.Count == 0)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.Payments"
+                        Title="No orders yet today"
+                        Description="Orders taken today will appear here, grouped by waiter." />
+        }
+        else
+        {
+            <ul class="ws-list">
+                @foreach (var group in _board.Groups)
+                {
+                    var expanded = _expanded.Contains(group.Key);
+
+                    <li class="ws-card @(group.UnpaidCount > 0 ? "is-owing" : null) @(expanded ? "is-expanded" : null)"
+                        @key="group.Key">
+
+                        <div class="ws-head">
+                            <span class="ws-name">@group.Name</span>
+                            <span class="ws-meta">
+                                @group.Orders.Count @(group.Orders.Count == 1 ? "order" : "orders")
+                                · @group.PaidCount paid
+                            </span>
+                        </div>
+
+                        <div class="ws-side">
+                            <MudIconButton Icon="@(expanded ? Icons.Material.Outlined.ExpandLess : Icons.Material.Outlined.ExpandMore)"
+                                           Size="Size.Small"
+                                           title="@(expanded ? "Hide orders" : "Show orders")"
+                                           OnClick="() => Toggle(group.Key)" />
+                        </div>
+
+                        <div class="ws-figures">
+                            <div class="ws-figure">
+                                <span class="ws-label">To collect</span>
+                                <span class="ws-value">@Money.Format(group.UnpaidPaisa)</span>
+                                <span class="ws-note">
+                                    @group.UnpaidCount @(group.UnpaidCount == 1 ? "order" : "orders")
+                                </span>
+                            </div>
+
+                            <div class="ws-figure">
+                                <span class="ws-label">Paid</span>
+                                <span class="ws-value is-muted">@Money.Format(group.PaidPaisa)</span>
+                                <span class="ws-note">
+                                    @group.PaidCount @(group.PaidCount == 1 ? "order" : "orders")
+                                </span>
+                            </div>
+                        </div>
+
+                        @if (expanded)
+                        {
+                            <div class="ws-orders">
+                                <MudTable T="SettlementOrderRow" Items="group.Orders" Dense="true" Hover="true"
+                                          Elevation="0" Breakpoint="Breakpoint.Sm">
+                                    <HeaderContent>
+                                        <MudTh>Bill</MudTh>
+                                        <MudTh>Time</MudTh>
+                                        <MudTh>Where</MudTh>
+                                        <MudTh>Total</MudTh>
+                                        <MudTh>Status</MudTh>
+                                    </HeaderContent>
+
+                                    <RowTemplate>
+                                        <MudTd DataLabel="Bill"><span class="ws-num">#@context.OrderNum</span></MudTd>
+                                        <MudTd DataLabel="Time">
+                                            <span class="ws-time">@context.CreatedAtUtc.ToLocalTime().ToString("HH:mm")</span>
+                                        </MudTd>
+                                        <MudTd DataLabel="Where">@context.PlacementLabel</MudTd>
+                                        <MudTd DataLabel="Total">
+                                            <span class="ws-total @(context.IsVoided ? "is-void" : null)">@context.TotalText</span>
+                                        </MudTd>
+                                        <MudTd DataLabel="Status">
+                                            <span class="ws-status">
+                                                <OrderStatusChip Status="context.Status" StageName="@context.StageName"
+                                                                 StageIndex="StageIndex(context)" />
+
+                                                @if (context.IsVoided)
+                                                {
+                                                    <TagPill Text="Voided" Tone="TagPill.PillTone.Warning" />
+                                                }
+                                                else if (context.Status == OrderStatus.InProgress && !context.HasLines)
+                                                {
+                                                    <TagPill Text="Nothing to pay" Tone="TagPill.PillTone.Neutral" />
+                                                }
+                                            </span>
+                                        </MudTd>
+                                    </RowTemplate>
+                                </MudTable>
+                            </div>
+                        }
+
+                        <div class="ws-actions">
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                                       StartIcon="@Icons.Material.Outlined.Payments"
+                                       Disabled="@(_busy || group.UnpaidCount == 0)"
+                                       OnClick="() => OpenSettle(group)">Settle</MudButton>
+
+                            @if (_lastOutcomes.TryGetValue(group.Key, out var last) && !last.Print.Succeeded)
+                            {
+                                <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small"
+                                           StartIcon="@Icons.Material.Outlined.Print"
+                                           Disabled="@_busy"
+                                           OnClick="() => ReprintSlipAsync(last)">Print slip again</MudButton>
+                            }
+
+                            @if (group.PendingCount > 0)
+                            {
+                                <span class="ws-pending">@PendingNote(group.PendingCount)</span>
+                            }
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+    </ChildContent>
+</TablePanel>
+
+<ConfirmDialog Visible="@_settleOpen" VisibleChanged="v => { if (!v) CloseSettle(); }"
+               Title="@($"Settle {_settleName}?")"
+               Subtitle="@(_board?.BusinessDate.ToString("dddd, dd MMM") ?? "")"
+               ConfirmText="Settle" BusyText="Settling" Busy="@_busy"
+               OnConfirm="ConfirmSettleAsync" OnCancel="CloseSettle">
+    @if (_settleOpen)
+    {
+        <MudText Typo="Typo.body2">
+            Collect <strong>@Money.Format(_settleTotal)</strong> in cash for
+            @_settleIds.Count @(_settleIds.Count == 1 ? "order" : "orders").
+            They'll all be marked paid.
+        </MudText>
+
+        @if (_settlePending > 0)
+        {
+            <MudText Typo="Typo.body2" Class="mt-2">@PendingNote(_settlePending)</MudText>
+        }
+
+        <MudText Typo="Typo.body2" Class="mt-2">
+            A settlement slip will print. No customer receipts will print.
+        </MudText>
+    }
+</ConfirmDialog>
+
+@code {
+    private SettlementBoard? _board;
+    private IReadOnlyList<OrderStage> _stages = [];
+
+    private readonly HashSet<SettlementGroupKey> _expanded = [];
+
+    // The last settlement per group, kept only while the page is open, so a slip that didn't
+    // print can be printed again without anything being stored.
+    private readonly Dictionary<SettlementGroupKey, SettlementOutcome> _lastOutcomes = [];
+
+    private bool _loading = true;
+    private bool _busy;
+
+    // What the owner saw when the dialog opened. Sent back as-is, so the service can refuse if
+    // anything changed underneath it, even after a live reload of the cards.
+    private bool _settleOpen;
+    private SettlementGroupKey? _settleKey;
+    private string _settleName = "";
+    private IReadOnlyList<int> _settleIds = [];
+    private int _settleTotal;
+    private int _settlePending;
+
+    private string Subtitle =>
+        _board is null
+            ? ""
+            : $"{_board.BusinessDate:dddd, dd MMM} · {Money.Format(_board.Groups.Sum(g => g.UnpaidPaisa))} to collect";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Notifier.BoardChanged += OnBoardChanged;
+
+        await LoadAsync();
+    }
+
+    // Handlers run on the publisher's thread, not this circuit's renderer, so everything has to
+    // come back through InvokeAsync.
+    private void OnBoardChanged() => InvokeAsync(async () =>
+    {
+        await LoadAsync();
+        StateHasChanged();
+    });
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+
+        try
+        {
+            _stages = await Stages.ListActiveAsync();
+            _board = await SettlementQuery.ListAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load waiter settlement");
+            Snackbar.Add("Couldn't load the orders. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void Toggle(SettlementGroupKey key)
+    {
+        if (!_expanded.Remove(key)) _expanded.Add(key);
+    }
+
+    private int StageIndex(SettlementOrderRow order)
+    {
+        if (order.OrderStageId is not { } id) return 0;
+
+        var index = _stages.ToList().FindIndex(s => s.Id == id);
+
+        return index < 0 ? 0 : index;
+    }
+
+    private static string PendingNote(int count) =>
+        count == 1
+            ? "1 order not sent to the kitchen isn't included."
+            : $"{count} orders not sent to the kitchen aren't included.";
+
+    // ---- settle ----
+
+    private void OpenSettle(SettlementGroup group)
+    {
+        if (_busy || group.UnpaidCount == 0) return;
+
+        var settleable = group.Settleable;
+
+        _settleKey = group.Key;
+        _settleName = group.Name;
+        _settleIds = settleable.Select(o => o.Id).ToList();
+        _settleTotal = settleable.Sum(o => o.TotalPaisa);
+        _settlePending = group.PendingCount;
+        _settleOpen = true;
+    }
+
+    private void CloseSettle()
+    {
+        _settleOpen = false;
+        _settleKey = null;
+        _settleIds = [];
+    }
+
+    private async Task ConfirmSettleAsync()
+    {
+        if (_settleKey is null || _busy) return;
+
+        var key = _settleKey;
+        _busy = true;
+
+        try
+        {
+            var (result, outcome) = await SettlementAdmin.SettleAsync(key, _settleIds, _settleTotal);
+
+            if (!result.Succeeded || outcome is null)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't settle those orders."), Severity.Error);
+                CloseSettle();
+                await LoadAsync();
+                return;
+            }
+
+            // One board-wide nudge rather than one event per order: the live board reloads once.
+            if (outcome.Settled.Count > 0) Notifier.NotifyBoardChanged();
+
+            _lastOutcomes[key] = outcome;
+
+            if (outcome.Failed.Count == 0)
+            {
+                Snackbar.Add(
+                    $"{outcome.Name} settled: {outcome.Settled.Count} "
+                    + $"{(outcome.Settled.Count == 1 ? "order" : "orders")}, {Money.Format(outcome.CollectedPaisa)}.",
+                    Severity.Success);
+            }
+            else
+            {
+                var notSettled = string.Join(", ", outcome.Failed.Select(f => $"#{f.Order.OrderNum} ({f.Reason})"));
+
+                Snackbar.Add(
+                    $"Settled {outcome.Settled.Count} of {outcome.Settled.Count + outcome.Failed.Count} "
+                    + $"for {outcome.Name}, {Money.Format(outcome.CollectedPaisa)}. Not settled: {notSettled}",
+                    Severity.Warning,
+                    o => o.RequireInteraction = true);
+            }
+
+            if (outcome.Settled.Count > 0 && !outcome.Print.Succeeded)
+            {
+                Snackbar.Add(
+                    $"The settlement slip didn't print — {outcome.Print.Error} Use Print slip again.",
+                    Severity.Warning);
+            }
+
+            CloseSettle();
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to settle {Group}", _settleName);
+            Snackbar.Add("Couldn't settle those orders. Check Live orders before trying again.", Severity.Error);
+            CloseSettle();
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ReprintSlipAsync(SettlementOutcome outcome)
+    {
+        if (_busy) return;
+
+        _busy = true;
+
+        try
+        {
+            var print = await SettlementAdmin.PrintSlipAsync(outcome);
+
+            _lastOutcomes[outcome.Key] = outcome with { Print = print };
+
+            Snackbar.Add(
+                print.Succeeded ? "Settlement slip printed." : $"Still couldn't print — {print.Error}",
+                print.Succeeded ? Severity.Success : Severity.Warning);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        Notifier.BoardChanged -= OnBoardChanged;
+    }
+}
