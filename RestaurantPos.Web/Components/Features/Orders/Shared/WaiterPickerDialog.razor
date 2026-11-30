@@ -110,7 +110,7 @@
 
     // The search field's wrapper, found by id because the dialog renders it elsewhere in the page.
     private readonly string _searchId = $"wp{Guid.NewGuid():N}"[..10];
-    private bool _focusPending;
+    private bool _focusPending, _revealPending;
     private IJSObjectReference? _module;
 
     private List<PickRow> Rows
@@ -179,17 +179,25 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        // Once per open, so the second and later opens get the cursor too.
-        if (!_focusPending || !Visible) return;
-
-        _focusPending = false;
+        if (!Visible || (!_focusPending && !_revealPending)) return;
 
         try
         {
             _module ??= await JS.InvokeAsync<IJSObjectReference>(
                 "import", "./Components/Features/Orders/Shared/WaiterPickerDialog.razor.js");
 
-            await _module.InvokeVoidAsync("focusSearch", _searchId);
+            // Once per open, so the second and later opens get the cursor too.
+            if (_focusPending)
+            {
+                _focusPending = false;
+                await _module.InvokeVoidAsync("focusSearch", _searchId);
+            }
+
+            if (_revealPending)
+            {
+                _revealPending = false;
+                await _module.InvokeVoidAsync("revealHighlighted");
+            }
         }
         catch (JSDisconnectedException)
         {
@@ -236,10 +244,12 @@
         {
             case "ArrowDown":
                 _highlightKey = rows[Math.Min(index + 1, rows.Count - 1)].Key;
+                _revealPending = true;
                 break;
 
             case "ArrowUp":
                 _highlightKey = rows[Math.Max(index - 1, 0)].Key;
+                _revealPending = true;
                 break;
 
             case "Enter":

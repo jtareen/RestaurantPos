@@ -4,7 +4,7 @@
 
 @rendermode InteractiveServer
 @attribute [Authorize(Roles = "Owner,Manager")]
-@implements IDisposable
+@implements IAsyncDisposable
 @inject OrderQueryService OrderQuery
 @inject UserPreferenceService Preferences
 @inject OrderAdminService OrderAdmin
@@ -16,6 +16,7 @@
 @inject NavigationManager Nav
 @inject ISnackbar Snackbar
 @inject ILogger<Pos> Logger
+@inject IJSRuntime JS
 
 @* The counter till. Same two screens and the same menu and cart as the waiter's phone — only the
    frame changes: the cart is a permanent side panel rather than a sheet, and the owner gets the
@@ -32,7 +33,7 @@
                is what walking to the board would cost. *@
             <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
                        StartIcon="@Icons.Material.Outlined.Visibility"
-                       OnClick="@(() => _punchedOpen = true)">In the kitchen</MudButton>
+                       OnClick="@(() => _punchedOpen = true)">In the kitchen<span class="pos-key">F2</span></MudButton>
 
             @* The board is owner-only. "In the kitchen" above is the manager's way into an order. *@
             @if (!_isManager)
@@ -57,12 +58,18 @@ else
         <div class="pos-menu">
             <div class="pos-bar">
                 <MudIconButton Icon="@Icons.Material.Outlined.ArrowBack" Size="Size.Medium"
-                               Disabled="@_busy" title="Back" OnClick="Back" />
+                               Disabled="@_busy" title="@(_detail is null ? "Back" : "Back (F3)")" OnClick="Back" />
 
                 <div class="pos-where">
                     <span class="pos-place">@PlacementLabel</span>
                     <span class="pos-meta">@(_detail is null ? "New order" : $"Order #{_detail.OrderNum}")</span>
                 </div>
+
+                @* Only for a restaurant that uses codes. Everyone else's bar is unchanged. *@
+                @if (_hasCodes)
+                {
+                    <PosCodeBox @ref="_codeBox" Disabled="@_busy" OnAdd="AddByCodeAsync" />
+                }
 
                 <div class="pos-search">
                     <SearchBox @bind-Value="_search" Placeholder="Search the menu"
@@ -70,7 +77,7 @@ else
                 </div>
 
                 <MudIconButton Icon="@Icons.Material.Outlined.Visibility" Size="Size.Small"
-                               Disabled="@_busy" title="See what's in the kitchen"
+                               Disabled="@_busy" title="See what's in the kitchen (F2)"
                                OnClick="@(() => _punchedOpen = true)" />
 
                 <MenuLanguageToggle Value="@_language" ValueChanged="OnLanguageChangedAsync"
@@ -90,7 +97,8 @@ else
         </div>
 
         <aside class="pos-cart">
-            <CartPanel Cart="_cart" AsSheet="false"
+            <CartPanel @ref="_cartPanel" Cart="_cart" AsSheet="false"
+                       SelectedLine="@SelectedLine" ShowKeyHints="true"
                        Title="@PlacementLabel" Language="@_language"
                        Disabled="@_busy"
                        CanVoid="@(!_isManager)"
@@ -146,7 +154,7 @@ else
                         <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
                                    StartIcon="@Icons.Material.Outlined.Backspace"
                                    Disabled="@(_busy || !CanClear)"
-                                   OnClick="@(() => _clearOpen = true)">@ClearLabel</MudButton>
+                                   OnClick="@(() => _clearOpen = true)">@ClearLabel<span class="pos-key">F4</span></MudButton>
 
                         <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
                                    StartIcon="@Icons.Material.Outlined.Percent"
@@ -156,7 +164,7 @@ else
                         <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
                                    StartIcon="@Icons.Material.Outlined.ReceiptLong"
                                    Disabled="@(_busy || _detail is null)"
-                                   OnClick="PrintBillAsync">Print bill</MudButton>
+                                   OnClick="PrintBillAsync">Print bill<span class="pos-key">F8</span></MudButton>
 
                         @* Dine-in only: take-away has no table to leave. *@
                         @if (_detail is { OrderType: OrderType.DineIn })
@@ -186,7 +194,7 @@ else
                         <MudButton Variant="Variant.Filled" Color="@PrimaryColour" Size="Size.Large" FullWidth="true"
                                    StartIcon="@PrimaryIcon"
                                    Disabled="@(_busy || !CanPrimary)"
-                                   OnClick="PrimaryAsync">@PrimaryLabel</MudButton>
+                                   OnClick="PrimaryAsync">@PrimaryLabel<span class="pos-key">F9</span></MudButton>
 
                         @if (_detail is not null && !_isManager)
                         {
@@ -213,6 +221,9 @@ else
            OnConfirm="ConfirmClearAsync" OnCancel="@(() => _clearOpen = false)">
     @if (_clearOpen)
     {
+        @* Tells the shortcut script that Enter accepts here. Esc already cancels. *@
+        <span class="pos-enter-confirms" hidden></span>
+
         <MudText Typo="Typo.body2">
             @if (_detail is null)
             {
@@ -349,6 +360,38 @@ else
 
     private bool _payOpen, _voidOpen, _cancelOpen, _moveOpen, _punchedOpen, _clearOpen;
 
+    // ---- keyboard ----
+
+    // Read once on open: the code box appears only for a restaurant that has set codes.
+    private bool _hasCodes;
+
+    private PosCodeBox? _codeBox;
+    private CartPanel? _cartPanel;
+
+    private IJSObjectReference? _keysModule;
+    private DotNetObjectReference<Pos>? _self;
+
+    // The cursor goes back to the code box after anything the till does, so the next code can
+    // be typed without reaching for the mouse. Set by actions, acted on after the next render.
+    private bool _refocus, _wasDialogOpen, _revealSelected;
+
+    // When the primary action last finished. F9 waits a second after it, so a double press or a
+    // held key cannot send an order and then move its stage in the same breath.
+    private DateTime _primaryDoneAtUtc = DateTime.MinValue;
+
+    private CartLine? _selected;
+
+    /// <summary>
+    /// The line the keyboard acts on: the one last added or moved to, or the last line when that
+    /// one has gone (saved and reloaded, removed, cleared).
+    /// </summary>
+    private CartLine? SelectedLine =>
+        _selected is not null && _cart.Lines.Contains(_selected) ? _selected : _cart.Lines.LastOrDefault();
+
+    private bool AnyDialogOpen =>
+        _pickerOpen || _clearOpen || _punchedOpen || _waiterPickOpen || _moveOpen
+        || _payOpen || _voidOpen || _cancelOpen;
+
     // Waiter assignment. The setting is read on open for the Waiter button, and again at the
     // moment of sending so a change in Settings reaches the next order without a reload.
     private bool _assignWaiters, _waiterPickOpen, _waiterPickChange;
@@ -445,10 +488,66 @@ else
             // Off is today's behaviour, so it is the safe fallback.
             Logger.LogError(ex, "Failed to read the waiter assignment setting");
         }
+
+        try
+        {
+            _hasCodes = await OrderQuery.HasMenuCodesAsync();
+        }
+        catch (Exception ex)
+        {
+            // No box is today's till; tiles and search still add everything.
+            Logger.LogError(ex, "Failed to check for menu codes");
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        try
+        {
+            if (firstRender)
+            {
+                _keysModule = await JS.InvokeAsync<IJSObjectReference>(
+                    "import", "./Components/Features/Orders/Pos.razor.js");
+
+                _self = DotNetObjectReference.Create(this);
+                await _keysModule.InvokeVoidAsync("attach", _self);
+            }
+
+            // Every dialog closing hands the keyboard back to the code box, without each dialog's
+            // close handler having to remember to.
+            var dialogOpen = AnyDialogOpen;
+
+            if (_wasDialogOpen && !dialogOpen) _refocus = true;
+
+            _wasDialogOpen = dialogOpen;
+
+            // Only while the menu screen is showing. On the table picker _codeBox still holds
+            // the box from the last order, already disposed.
+            var onMenu = _placement is not null || OrderId is not null;
+
+            if (_refocus && !dialogOpen && onMenu && _codeBox is not null)
+            {
+                _refocus = false;
+                await _codeBox.FocusAsync();
+            }
+
+            if (_revealSelected && _keysModule is not null)
+            {
+                _revealSelected = false;
+                await _keysModule.InvokeVoidAsync("revealSelected");
+            }
+        }
+        catch (JSDisconnectedException)
+        {
+            // Circuit went away. Nothing to focus and nothing worth logging.
+        }
     }
 
     protected override async Task OnParametersSetAsync()
     {
+        // A new screen — an order opened, a table picked — starts with the cursor in the box.
+        _refocus = true;
+
         if (OrderId is { } id)
         {
             if (_detail?.Id != id) await LoadOrderAsync(id);
@@ -592,7 +691,7 @@ else
             return;
         }
 
-        _cart.Add(new CartLine
+        AddLine(new CartLine
         {
             Kind = CartLineKind.Item,
             VariantId = item.DefaultVariantId,
@@ -610,7 +709,7 @@ else
     {
         if (_pickerItem is null) return;
 
-        _cart.Add(new CartLine
+        AddLine(new CartLine
         {
             Kind = CartLineKind.Item,
             VariantId = picked.Variant.Id,
@@ -628,7 +727,7 @@ else
 
     private async Task AddDealAsync(DealTile deal)
     {
-        _cart.Add(new CartLine
+        AddLine(new CartLine
         {
             Kind = CartLineKind.Deal,
             DealId = deal.Id,
@@ -640,6 +739,45 @@ else
         });
 
         await OnCartChangedAsync();
+    }
+
+    /// <summary>
+    /// A code typed at the counter. The line is the same one a tap on that size or deal would
+    /// have made, so the cart, the kitchen and the bill cannot tell the two apart.
+    /// </summary>
+    private async Task AddByCodeAsync((CodeMatch Match, int Quantity) added)
+    {
+        var (match, quantity) = added;
+
+        AddLine(new CartLine
+        {
+            Kind = match.Kind,
+            VariantId = match.VariantId,
+            MenuItemId = match.MenuItemId,
+            DealId = match.DealId,
+            DisplayName = match.NameEng,
+            NameUr = match.NameUr,
+            VariantName = match.VariantName,
+            UnitPricePaisa = match.PricePaisa,
+            Quantity = quantity,
+            ComponentLabels = match.ComponentLabels
+        });
+
+        await OnCartChangedAsync();
+    }
+
+    /// <summary>
+    /// Adds through the cart, then selects the row it landed on — which is an existing row when
+    /// the cart merged a repeat, by the same rule <see cref="Cart.Add"/> merges with.
+    /// </summary>
+    private void AddLine(CartLine line)
+    {
+        _cart.Add(line);
+
+        _selected = _cart.Lines.FirstOrDefault(
+            l => !l.IsPrinted && l.Key == line.Key && string.IsNullOrEmpty(l.Notes)) ?? line;
+
+        _revealSelected = true;
     }
 
     private async Task OnLanguageChangedAsync(DisplayLanguage language)
@@ -678,6 +816,7 @@ else
 
     private Task OnCartChangedAsync()
     {
+        _refocus = true;
         _menu?.Refresh();
         StateHasChanged();
 
@@ -746,6 +885,8 @@ else
         finally
         {
             _busy = false;
+            _primaryDoneAtUtc = DateTime.UtcNow;
+            _refocus = true;
         }
     }
 
@@ -953,6 +1094,7 @@ else
         finally
         {
             _busy = false;
+            _refocus = true;
         }
     }
 
@@ -1116,5 +1258,154 @@ else
         }
     }
 
-    public void Dispose() => Notifier.BoardChanged -= OnBoardChanged;
+    // ---- keyboard ----
+
+    /// <summary>
+    /// A shortcut from Pos.razor.js. The script has already kept the key from the browser and
+    /// from other fields; this decides whether it means anything right now. Every action goes
+    /// through the same method its button calls, so the same guards and permissions apply.
+    /// </summary>
+    [JSInvokable]
+    public Task OnShortcutAsync(string key) => InvokeAsync(async () =>
+    {
+        // The script checks too, but a key already in flight can land as a dialog opens.
+        if (AnyDialogOpen) return;
+
+        if (key == "F2")
+        {
+            _punchedOpen = true;
+            StateHasChanged();
+            return;
+        }
+
+        // Everything else acts on an order, so the table picker has nothing for it.
+        if (_placement is null && OrderId is null) return;
+
+        switch (key)
+        {
+            case "F3":
+                if (_busy || _detail is null) return;
+
+                if (_cart.IsDirty)
+                {
+                    Snackbar.Add("Send or undo the changes first.", Severity.Info);
+                    return;
+                }
+
+                Back();
+                return;
+
+            case "F4":
+                if (_busy || !CanClear) return;
+                _clearOpen = true;
+                break;
+
+            case "F8":
+                if (_busy || _detail is null) return;
+                await PrintBillAsync();
+                break;
+
+            case "F9":
+                if (_busy || !CanPrimary) return;
+                if (DateTime.UtcNow - _primaryDoneAtUtc < TimeSpan.FromSeconds(1)) return;
+                await PrimaryAsync();
+                break;
+
+            case "ArrowUp":
+                MoveSelection(-1);
+                break;
+
+            case "ArrowDown":
+                MoveSelection(1);
+                break;
+
+            case "Plus":
+                await StepSelectedAsync(1);
+                break;
+
+            case "Minus":
+                await StepSelectedAsync(-1);
+                break;
+
+            case "Delete":
+                await RemoveSelectedAsync();
+                break;
+
+            default:
+                return;
+        }
+
+        _refocus = true;
+        StateHasChanged();
+    });
+
+    /// <summary>Enter in the clear confirmation, which the script spots by its marker.</summary>
+    [JSInvokable]
+    public Task OnConfirmClearKeyAsync() => InvokeAsync(async () =>
+    {
+        if (!_clearOpen || _busy) return;
+
+        await ConfirmClearAsync();
+        StateHasChanged();
+    });
+
+    private void MoveSelection(int step)
+    {
+        if (SelectedLine is not { } current) return;
+
+        var lines = _cart.Lines;
+        var index = Math.Clamp(lines.ToList().IndexOf(current) + step, 0, lines.Count - 1);
+
+        _selected = lines[index];
+        _revealSelected = true;
+    }
+
+    private async Task StepSelectedAsync(int delta)
+    {
+        if (_busy || _cartPanel is null || SelectedLine is not { } line) return;
+
+        // Kept on the line even if it is refused, so the next press acts on the same one.
+        _selected = line;
+
+        var refused = await _cartPanel.TryStepAsync(line, delta);
+
+        if (refused is not null) Snackbar.Add(refused, Severity.Info);
+    }
+
+    private async Task RemoveSelectedAsync()
+    {
+        if (_busy || _cartPanel is null || SelectedLine is not { } line) return;
+
+        var index = _cart.Lines.ToList().IndexOf(line);
+        var refused = await _cartPanel.TryRemoveAsync(line);
+
+        if (refused is not null)
+        {
+            Snackbar.Add(refused, Severity.Info);
+            return;
+        }
+
+        // The row that slid up into its place, or the new last row when it was the last.
+        _selected = _cart.Lines.Count == 0 ? null : _cart.Lines[Math.Min(index, _cart.Lines.Count - 1)];
+        _revealSelected = true;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Notifier.BoardChanged -= OnBoardChanged;
+
+        if (_keysModule is not null)
+        {
+            try
+            {
+                await _keysModule.InvokeVoidAsync("detach");
+                await _keysModule.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+        }
+
+        _self?.Dispose();
+    }
 }

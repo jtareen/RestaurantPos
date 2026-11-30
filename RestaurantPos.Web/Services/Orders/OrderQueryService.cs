@@ -448,6 +448,73 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             .ToListAsync(ct);
     }
 
+    // ---- codes ----
+
+    /// <summary>
+    /// Whether the POS should offer the code box at all. A restaurant that never set a code
+    /// should see the till exactly as it was.
+    /// </summary>
+    public async Task<bool> HasMenuCodesAsync(CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<MenuItemVariant>().AnyAsync(v => v.Code != null, ct)
+            || await db.Set<Deal>().AnyAsync(d => d.Code != null, ct);
+    }
+
+    /// <summary>
+    /// What a typed code means, or null when nothing holds it. A match that exists but cannot
+    /// be sold right now comes back with <see cref="CodeMatch.IsSellable"/> false, so the till
+    /// can say "off the menu" rather than "no such code" — the two need different fixes.
+    ///
+    /// Sellable follows the same rules as the menu grid, so a code can never add something the
+    /// tiles would not show.
+    /// </summary>
+    /// <param name="code">Already normalised: upper-case and trimmed.</param>
+    public async Task<CodeMatch?> FindByCodeAsync(string code, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var variant = await db.Set<MenuItemVariant>().AsNoTracking()
+            .Where(v => v.Code == code)
+            .Select(v => new CodeMatch(
+                CartLineKind.Item,
+                v.Id,
+                v.MenuItemId,
+                null,
+                v.MenuItem.NameEng,
+                v.MenuItem.NameUr,
+
+                // Named only when the dish has a choice of sizes, as the tiles do: a single-size
+                // dish added by tap carries no size name, and the two should read the same.
+                v.MenuItem.Variants.Count(x => x.IsAvailable) > 1 ? v.NameEng : null,
+                v.PricePaisa,
+                new List<string>(),
+                v.IsAvailable && v.MenuItem.IsActive && v.MenuItem.IsAvailable
+                    && v.MenuItem.MenuCategory.IsActive))
+            .FirstOrDefaultAsync(ct);
+
+        if (variant is not null) return variant;
+
+        return await db.Set<Deal>().AsNoTracking()
+            .Where(d => d.Code == code)
+            .Select(d => new CodeMatch(
+                CartLineKind.Deal,
+                null,
+                null,
+                d.Id,
+                d.NameEng,
+                d.NameUr,
+                null,
+                d.PricePaisa,
+                d.DealItems
+                    .OrderBy(c => c.Id)
+                    .Select(c => c.Quantity + " x " + c.MenuItemVariant.MenuItem.NameEng)
+                    .ToList(),
+                d.IsAvailable && d.DealItems.Any()))
+            .FirstOrDefaultAsync(ct);
+    }
+
     // ---- names ----
 
     /// <summary>
