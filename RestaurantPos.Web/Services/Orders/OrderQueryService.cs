@@ -74,7 +74,8 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             o.Items.Count(l => !l.IsVoided && l.KotPrintedAtUtc == null),
 
             // The subset the kitchen would actually be told about.
-            o.Items.Count(l => !l.IsVoided && l.KotPrintedAtUtc == null && l.SendsToKitchen)));
+            o.Items.Count(l => !l.IsVoided && l.KotPrintedAtUtc == null && l.SendsToKitchen),
+            o.AssignedWaiterUserId));
 
     // ---- one order ----
 
@@ -98,6 +99,7 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
                 o.DiningTableId,
                 TableCode = o.DiningTable != null ? o.DiningTable.Area.Prefix + o.DiningTable.Name : null,
                 o.TakenByUserId,
+                o.AssignedWaiterUserId,
                 o.Notes,
                 o.SubtotalPaisa,
                 o.DiscountType,
@@ -121,6 +123,9 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
 
         var lines = await ListLinesAsync(db, orderId, ct);
         var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
+        var assignedName = order.AssignedWaiterUserId is { } waiterId
+            ? await ResolveNameAsync(db, waiterId, ct)
+            : null;
 
         return new OrderDetail(
             order.Id, order.BusinessDayId, order.OrderNum, order.Status,
@@ -131,7 +136,8 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             order.ServiceChargeType, order.ServiceChargeRate, order.ServiceChargePaisa,
             order.TaxType, order.TaxRate, order.TaxPaisa,
             order.RoundingAdjustmentPaisa, order.TotalPaisa,
-            order.IsVoided, order.CreatedAtUtc, order.CompletedAtUtc, lines);
+            order.IsVoided, order.CreatedAtUtc, order.CompletedAtUtc, lines,
+            order.AssignedWaiterUserId, assignedName);
     }
 
     public async Task<IReadOnlyList<OrderLineRow>> ListLinesAsync(
@@ -284,6 +290,22 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             .OrderBy(a => a.SortOrder)
             .ThenBy(a => a.Name)
             .Select(a => new ValueTuple<int, string, string>(a.Id, a.Name, a.Prefix))
+            .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Who the waiter picker offers: every active waiter account, whether or not waiters can
+    /// sign in. A restaurant whose waiters have no phones still assigns them.
+    /// </summary>
+    public async Task<IReadOnlyList<AssignableWaiter>> ListAssignableWaitersAsync(
+        CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await OrderAdminService.AssignableWaiters(db)
+            .OrderBy(u => u.DisplayName)
+            .ThenBy(u => u.Id)
+            .Select(u => new AssignableWaiter(u.Id, u.DisplayName, u.WaiterCode))
             .ToListAsync(ct);
     }
 

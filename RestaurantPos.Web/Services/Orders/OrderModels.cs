@@ -25,7 +25,8 @@ public sealed record LiveOrderRow(
     DateTime CreatedAtUtc,
     DateTime? ConfirmedAtUtc,
     int UnprintedLineCount,
-    int UnprintedKitchenLineCount)
+    int UnprintedKitchenLineCount,
+    string? AssignedWaiterUserId = null)
 {
     /// <summary>
     /// The "modified" indicator, derived rather than stored. An order past confirmation that
@@ -134,7 +135,9 @@ public sealed record OrderDetail(
     bool IsVoided,
     DateTime CreatedAtUtc,
     DateTime? CompletedAtUtc,
-    IReadOnlyList<OrderLineRow> Lines)
+    IReadOnlyList<OrderLineRow> Lines,
+    string? AssignedWaiterUserId = null,
+    string? AssignedWaiterName = null)
 {
     public bool IsLive => Status is not (OrderStatus.Completed or OrderStatus.Cancelled);
 
@@ -293,3 +296,6 @@ public sealed record VariantChoice(
 {
     public string PriceText => Money.Format(PricePaisa);
 }
+
+/// <summary>A row in the waiter picker: an active waiter account.</summary>
+public sealed record AssignableWaiter(string UserId, string DisplayName, string? WaiterCode);

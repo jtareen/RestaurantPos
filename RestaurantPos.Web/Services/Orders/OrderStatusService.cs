@@ -45,8 +45,13 @@ public sealed class OrderStatusService(
     /// The status commits first and the KOT prints afterwards: if the kitchen printer is off,
     /// the order is still correctly in <c>preparing</c> and the reprint button works.
     /// </summary>
+    /// <param name="assignedWaiterUserId">
+    /// The waiter picked at the till, or null for the counter. Stored together with the
+    /// transition, so the first KOT already carries the name. Never replaces a waiter the order
+    /// already has: a waiter's own order from their pad stays theirs.
+    /// </param>
     public async Task<(OperationResult Result, KotOutcome Kot)> ConfirmAsync(
-        int orderId, CancellationToken ct = default)
+        int orderId, string? assignedWaiterUserId = null, CancellationToken ct = default)
     {
         var first = await stages.FirstAsync(ct);
 
@@ -55,6 +60,13 @@ public sealed class OrderStatusService(
             return (OperationResult.Fail(
                 "NoStages", "No workflow stages are set up. Add one in Settings first."),
                 new KotOutcome(false, 0, 0, 0, PrintResult.Ok()));
+        }
+
+        if (assignedWaiterUserId is not null)
+        {
+            var check = await CheckWaiterAsync(assignedWaiterUserId, ct);
+
+            if (!check.Succeeded) return (check, new KotOutcome(false, 0, 0, 0, PrintResult.Ok()));
         }
 
         var move = await TransitionAsync(
@@ -67,6 +79,7 @@ public sealed class OrderStatusService(
                 o.ConfirmedAtUtc = now;
                 o.OrderStageId = first.Id;
                 o.StageEnteredAtUtc = now;
+                o.AssignedWaiterUserId ??= assignedWaiterUserId;
             },
             ct,
             managerAllowed: true);
@@ -76,6 +89,30 @@ public sealed class OrderStatusService(
         var kot = await printing.PrintKotAsync(orderId, ct);
 
         return (OperationResult.Success, kot);
+    }
+
+    /// <summary>
+    /// A waiter is only accepted while assignment is on, so with it off the column is never
+    /// written and every ticket prints as it always has.
+    /// </summary>
+    private async Task<OperationResult> CheckWaiterAsync(string waiterUserId, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var assignOn = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
+
+        if (!assignOn)
+        {
+            return OperationResult.Fail(
+                "AssignOff", "Waiter assignment was just turned off. Send it again.");
+        }
+
+        return await OrderAdminService.IsAssignableWaiterAsync(db, waiterUserId, ct)
+            ? OperationResult.Success
+            : OperationResult.Fail("WaiterInvalid", "That waiter isn't available. Pick another.");
     }
 
     /// <summary>

@@ -2,6 +2,7 @@
 using RestaurantPos.Data;
 using RestaurantPos.Data.Entities;
 using RestaurantPos.Data.Enums;
+using RestaurantPos.Data.Identity;
 using RestaurantPos.Web.Services.BusinessDays;
 using RestaurantPos.Web.Services.Common;
 using RestaurantPos.Web.Services.Inventory;
@@ -48,7 +49,7 @@ public sealed class OrderAdminService(
         string? notes = null,
         CancellationToken ct = default)
     {
-        var (userId, _) = await currentUser.GetAsync();
+        var (userId, isOwner) = await currentUser.GetAsync();
 
         if (userId is null)
         {
@@ -90,6 +91,13 @@ public sealed class OrderAdminService(
             return (OperationResult.Fail("NoSettings", "Restaurant settings are missing."), 0);
         }
 
+        // A waiter's own order from their pad is theirs to serve, so it never needs the picker.
+        // Owners and managers creating here are assigned at the till when they send it.
+        var assignedWaiterId = settings.AssignWaiterToOrders
+            && !isOwner && !await currentUser.IsManagerAsync()
+                ? userId
+                : null;
+
         var orderNum = await NextOrderNumAsync(db, day.Id, ct);
 
         var order = new CustomerOrder
@@ -101,6 +109,7 @@ public sealed class OrderAdminService(
             AreaId = placement.AreaId,
             DiningTableId = placement.TableId,
             TakenByUserId = userId,
+            AssignedWaiterUserId = assignedWaiterId,
             Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim(),
             CreatedAtUtc = DateTime.UtcNow,
 
@@ -606,7 +615,75 @@ public sealed class OrderAdminService(
         }
     }
 
+    /// <summary>
+    /// Changes which waiter a live order belongs to, or moves it to or from the counter (null).
+    /// Owner only, managers included in the refusal: it decides whose settlement the bill lands
+    /// in. Nothing is reprinted; later KOT batches and the bill carry the new name.
+    /// </summary>
+    public async Task<OperationResult> SetAssignedWaiterAsync(
+        int orderId, string? waiterUserId, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null || !isOwner)
+        {
+            return OperationResult.Fail("Forbidden", "Only the owner can change this.");
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var assignOn = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
+
+        // Off means the column is never written, which is what keeps every ticket as it was.
+        if (!assignOn)
+        {
+            return OperationResult.Fail(
+                "AssignOff", "Waiter assignment is turned off. Turn it on in Settings first.");
+        }
+
+        if (waiterUserId is not null && !await IsAssignableWaiterAsync(db, waiterUserId, ct))
+        {
+            return OperationResult.Fail("WaiterInvalid", "That waiter isn't available. Pick another.");
+        }
+
+        var order = await db.Set<CustomerOrder>().FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+        if (order is null) return OperationResult.Fail("NotFound", "That order no longer exists.");
+
+        if (order.Status is OrderStatus.Completed or OrderStatus.Cancelled)
+        {
+            return OperationResult.Fail("Closed", "That order is closed.");
+        }
+
+        if (order.AssignedWaiterUserId == waiterUserId) return OperationResult.Success;
+
+        order.AssignedWaiterUserId = waiterUserId;
+
+        await db.SaveChangesAsync(ct);
+
+        return OperationResult.Success;
+    }
+
     // ---- helpers ----
+
+    /// <summary>
+    /// Active accounts in the Waiter role. The one definition shared by the picker's list and by
+    /// every write that accepts a waiter, so the service never stores someone the picker would
+    /// not have offered.
+    /// </summary>
+    internal static IQueryable<ApplicationUser> AssignableWaiters(AppDbContext db) =>
+        from user in db.Users.AsNoTracking()
+        join userRole in db.UserRoles on user.Id equals userRole.UserId
+        join role in db.Roles on userRole.RoleId equals role.Id
+        where role.Name == Roles.Waiter && user.IsActive
+        select user;
+
+    internal static Task<bool> IsAssignableWaiterAsync(
+        AppDbContext db, string userId, CancellationToken ct) =>
+        AssignableWaiters(db).AnyAsync(u => u.Id == userId, ct);
 
     private static async Task<OperationResult> ValidatePlacementAsync(
         AppDbContext db, OrderPlacement placement, int? excludeOrderId, CancellationToken ct)

@@ -22,7 +22,8 @@ public sealed record RestaurantSettingsRow(
     int? TaxAmountPaisa,
     DateTime? UpdatedAtUtc,
     bool WaitersCanSignIn,
-    ReceiptPrintMode ReceiptPrintMode);
+    ReceiptPrintMode ReceiptPrintMode,
+    bool AssignWaiterToOrders);
 
 public sealed class SettingsQueryService(IDbContextFactory<AppDbContext> factory)
 {
@@ -50,7 +51,8 @@ public sealed class SettingsQueryService(IDbContextFactory<AppDbContext> factory
                 s.TaxAmountPaisa,
                 s.UpdatedAtUtc,
                 s.WaitersCanSignIn,
-                s.ReceiptPrintMode))
+                s.ReceiptPrintMode,
+                s.AssignWaiterToOrders))
             .FirstOrDefaultAsync(ct);
     }
 
@@ -66,5 +68,20 @@ public sealed class SettingsQueryService(IDbContextFactory<AppDbContext> factory
             .Where(s => s.Id == 1)
             .Select(s => (ReceiptPrintMode?)s.ReceiptPrintMode)
             .FirstOrDefaultAsync(ct) ?? ReceiptPrintMode.Always;
+    }
+
+    /// <summary>
+    /// Whether sending a new order asks which waiter is serving it. Read by the order pages at
+    /// the moment of sending, so a change in Settings reaches the next order without a reload.
+    /// Falls back to false, today's behaviour, if the row is missing.
+    /// </summary>
+    public async Task<bool> GetAssignWaiterToOrdersAsync(CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => (bool?)s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct) ?? false;
     }
 }

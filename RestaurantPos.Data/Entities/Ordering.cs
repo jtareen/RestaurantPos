@@ -66,6 +66,14 @@ public class RestaurantSettings
     /// </summary>
     public bool WaitersCanSignIn { get; set; } = true;
 
+    /// <summary>
+    /// When true, sending a new order to the kitchen from the till asks which waiter is serving
+    /// it, and that waiter's name prints on the KOT and bill. Independent of
+    /// <see cref="WaitersCanSignIn"/>: a restaurant whose waiters have no phones can still assign
+    /// them. Off by default, so an update changes nothing until the owner turns it on.
+    /// </summary>
+    public bool AssignWaiterToOrders { get; set; }
+
     // --- Payment ---
 
     /// <summary>
@@ -141,6 +149,14 @@ public class CustomerOrder
 
     /// <summary>Not "WaiterId" - owners take orders too, and take-away is usually counter staff.</summary>
     public string TakenByUserId { get; set; } = "";
+
+    /// <summary>
+    /// The waiter serving the order, which is not always who typed it in: at the till the owner
+    /// or a manager punches orders for a waiter's table. Null means the counter, or that waiter
+    /// assignment was off when the order was sent. Only ever written while
+    /// RestaurantSettings.AssignWaiterToOrders is on.
+    /// </summary>
+    public string? AssignedWaiterUserId { get; set; }
 
     // --- Money. All integer paisa. Computed by the shared money helper, never inline. ---
 

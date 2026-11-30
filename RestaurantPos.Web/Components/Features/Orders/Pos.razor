@@ -12,6 +12,7 @@
 @inject OrderStageService Stages
 @inject OrderPrintService Printing
 @inject OrderNotifier Notifier
+@inject SettingsQueryService SettingsQuery
 @inject NavigationManager Nav
 @inject ISnackbar Snackbar
 @inject ILogger<Pos> Logger
@@ -165,6 +166,16 @@ else
                                        Disabled="@_busy"
                                        OnClick="() => _moveOpen = true">Move</MudButton>
                         }
+
+                        @* Owner only: it decides whose settlement the bill lands in. The service
+                           refuses a manager regardless. *@
+                        @if (_assignWaiters && !_isManager && _detail is { IsLive: true })
+                        {
+                            <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
+                                       StartIcon="@Icons.Material.Outlined.Person"
+                                       Disabled="@_busy"
+                                       OnClick="OpenWaiterChange">Waiter</MudButton>
+                        }
                     </div>
 
                     @* Cancel sits beside the primary rather than under it. Under it, the last
@@ -220,6 +231,13 @@ else
 </AppDialog>
 
 <PunchedOrdersDialog Visible="@_punchedOpen" VisibleChanged="v => _punchedOpen = v" />
+
+<WaiterPickerDialog Visible="@_waiterPickOpen" VisibleChanged="v => _waiterPickOpen = v"
+                    Title="@(_waiterPickChange ? "Change waiter" : "Who's serving this?")"
+                    Subtitle="@WaiterPickSubtitle"
+                    ChangeMode="@_waiterPickChange"
+                    CurrentWaiterUserId="@_detail?.AssignedWaiterUserId"
+                    OnPicked="OnWaiterPickedAsync" />
 
 <MoveOrderDialog Visible="@_moveOpen" VisibleChanged="v => { if (!v) _moveOpen = false; }"
                  OrderId="@(_detail?.Id ?? 0)"
@@ -329,6 +347,16 @@ else
     private IReadOnlyList<VariantChoice> _pickerVariants = [];
 
     private bool _payOpen, _voidOpen, _cancelOpen, _moveOpen, _punchedOpen, _clearOpen;
+
+    // Waiter assignment. The setting is read on open for the Waiter button, and again at the
+    // moment of sending so a change in Settings reaches the next order without a reload.
+    private bool _assignWaiters, _waiterPickOpen, _waiterPickChange;
+
+    private string WaiterPickSubtitle =>
+        _waiterPickChange && _detail is not null
+            ? $"#{_detail.OrderNum} · now {_detail.AssignedWaiterName ?? "Counter"}"
+            : PlacementLabel;
+
     private CartLine? _voidTarget;
     private string? _voidReason, _cancelReason;
     private int _voidQuantity = 1;
@@ -405,6 +433,16 @@ else
             // English is the safe default: every item has an English name, not every item has
             // an Urdu one.
             Logger.LogError(ex, "Failed to read the menu language preference");
+        }
+
+        try
+        {
+            _assignWaiters = await SettingsQuery.GetAssignWaiterToOrdersAsync();
+        }
+        catch (Exception ex)
+        {
+            // Off is today's behaviour, so it is the safe fallback.
+            Logger.LogError(ex, "Failed to read the waiter assignment setting");
         }
     }
 
@@ -647,7 +685,11 @@ else
 
     // ---- the one button ----
 
-    private async Task PrimaryAsync()
+    private Task PrimaryAsync() => PrimaryAsync(waiterPicked: false, waiterUserId: null);
+
+    /// <param name="waiterPicked">True once the waiter picker has answered for this press.</param>
+    /// <param name="waiterUserId">The pick. Null is the counter, or no picker was needed.</param>
+    private async Task PrimaryAsync(bool waiterPicked, string? waiterUserId)
     {
         if (_busy || !CanPrimary) return;
 
@@ -655,9 +697,18 @@ else
 
         try
         {
+            // Asked before anything is created, saved or sent, so Esc on the picker leaves the
+            // cart exactly as it was.
+            if (!waiterPicked && await NeedsWaiterPickAsync())
+            {
+                _waiterPickChange = false;
+                _waiterPickOpen = true;
+                return;
+            }
+
             if (_detail is null)
             {
-                await CreateAndConfirmAsync();
+                await CreateAndConfirmAsync(waiterUserId);
                 return;
             }
 
@@ -669,13 +720,13 @@ else
             // Anything the kitchen has not seen goes now, whatever state the order is in.
             if (_cart.Lines.Any(l => !l.IsPrinted))
             {
-                await SendToKitchenAsync();
+                await SendToKitchenAsync(waiterUserId);
                 return;
             }
 
             if (_detail!.Status == OrderStatus.Pending)
             {
-                await SendToKitchenAsync();
+                await SendToKitchenAsync(waiterUserId);
             }
             else if (NextStage is not null)
             {
@@ -697,7 +748,68 @@ else
         }
     }
 
-    private async Task CreateAndConfirmAsync()
+    /// <summary>
+    /// Only the press that first sends an order asks: a new cart, or a pending order. An order a
+    /// waiter took on their pad is already theirs, and "send new items" never asks again.
+    /// </summary>
+    private async Task<bool> NeedsWaiterPickAsync()
+    {
+        var confirms = _detail is null
+            || (_detail.Status == OrderStatus.Pending && _detail.AssignedWaiterUserId is null);
+
+        if (!confirms) return false;
+
+        _assignWaiters = await SettingsQuery.GetAssignWaiterToOrdersAsync();
+
+        return _assignWaiters;
+    }
+
+    private void OpenWaiterChange()
+    {
+        if (_busy || _detail is null) return;
+
+        _waiterPickChange = true;
+        _waiterPickOpen = true;
+    }
+
+    private Task OnWaiterPickedAsync(string? waiterUserId) =>
+        _waiterPickChange
+            ? ChangeWaiterAsync(waiterUserId)
+            : PrimaryAsync(waiterPicked: true, waiterUserId);
+
+    private async Task ChangeWaiterAsync(string? waiterUserId)
+    {
+        if (_busy || _detail is null) return;
+
+        _busy = true;
+
+        try
+        {
+            var result = await OrderAdmin.SetAssignedWaiterAsync(_detail.Id, waiterUserId);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't change the waiter."), Severity.Error);
+                return;
+            }
+
+            Snackbar.Add(waiterUserId is null ? "Moved to the counter." : "Waiter changed.", Severity.Success);
+
+            Notifier.NotifyBoardChanged();
+            await ReloadDetailAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to change the waiter on order {OrderId}", _detail.Id);
+            Snackbar.Add("That didn't work. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CreateAndConfirmAsync(string? waiterUserId)
     {
         if (_placement is null) return;
 
@@ -711,7 +823,7 @@ else
 
         // No pending step at the counter: the owner is the person who would confirm it, so the
         // order is created and sent in one press.
-        var (confirmed, kot) = await StatusService.ConfirmAsync(orderId);
+        var (confirmed, kot) = await StatusService.ConfirmAsync(orderId, waiterUserId);
 
         if (!confirmed.Succeeded)
         {
@@ -753,13 +865,13 @@ else
         return true;
     }
 
-    private async Task SendToKitchenAsync()
+    private async Task SendToKitchenAsync(string? waiterUserId)
     {
         if (_detail is null) return;
 
         if (_detail.Status == OrderStatus.Pending)
         {
-            var (result, kot) = await StatusService.ConfirmAsync(_detail.Id);
+            var (result, kot) = await StatusService.ConfirmAsync(_detail.Id, waiterUserId);
 
             if (result.Succeeded && !kot.Print.Succeeded)
             {
