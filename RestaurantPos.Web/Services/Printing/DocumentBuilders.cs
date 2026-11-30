@@ -115,6 +115,14 @@ public static class KotDocumentBuilder
             slug += $"-k{model.KitchenStationId}";
         }
 
+        // Its own name, so on a file printer a duplicate sits beside the original ticket rather
+        // than replacing it.
+        if (model.IsReprint && !model.IsCancellation)
+        {
+            description += " (duplicate)";
+            slug += "-dup";
+        }
+
         var document = new PrintDocument(PrintRole.Kot, description, slug);
 
         if (model.IsCancellation)
@@ -126,7 +134,12 @@ public static class KotDocumentBuilder
         }
         else if (model.IsReprint)
         {
-            document.Text("-- REPRINT --", PrintAlign.Center, bold: true);
+            // As loud as the cancellation banner and in the same place. A duplicate the cook takes
+            // for a new ticket is a second karahi nobody ordered.
+            document
+                .Rule('*')
+                .Text("*** DUPLICATE ***", PrintAlign.Center, bold: true, scale: TextScale.Large)
+                .Rule('*');
         }
 
         // Which kitchen the ticket belongs to, at the size of the bill number, so a ticket left

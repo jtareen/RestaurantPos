@@ -190,6 +190,14 @@ else
                                    Disabled="@(_busy || _detail is null)"
                                    OnClick="PrintBillAsync">Print bill<span class="pos-key">F8</span></MudButton>
 
+                        @if (CanReprintKot)
+                        {
+                            <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
+                                       StartIcon="@Icons.Material.Outlined.Print"
+                                       Disabled="@_busy"
+                                       OnClick="() => _reprintOpen = true">Reprint KOT<span class="pos-key">F7</span></MudButton>
+                        }
+
                         @* Dine-in only: take-away has no table to leave. Nor has a counter order,
                            which has no area either. *@
                         @if (_detail is { OrderType: OrderType.DineIn, AreaId: not null })
@@ -323,6 +331,10 @@ else
                  CurrentLabel="@_detail?.PlacementLabel"
                  OnMoved="OnMovedAsync" />
 
+<ReprintKotDialog @ref="_reprintDialog" Visible="@_reprintOpen" VisibleChanged="v => { if (!v) _reprintOpen = false; }"
+                  OrderId="@(_detail?.Id ?? 0)"
+                  Subtitle="@(_detail is { } d ? $"#{d.OrderNum} · {d.PlacementLabel}" : null)" />
+
 <PaymentDialog Visible="@_payOpen" VisibleChanged="v => { if (!v) _payOpen = false; }"
                OrderId="@_detail?.Id" Busy="@_busy"
                AllowPayment="@(!_isManager)"
@@ -424,6 +436,8 @@ else
     private IReadOnlyList<VariantChoice> _pickerVariants = [];
 
     private bool _payOpen, _voidOpen, _cancelOpen, _moveOpen, _punchedOpen, _clearOpen;
+    private bool _reprintOpen;
+    private ReprintKotDialog? _reprintDialog;
 
     // ---- held carts ----
 
@@ -477,7 +491,12 @@ else
 
     private bool AnyDialogOpen =>
         _pickerOpen || _clearOpen || _punchedOpen || _waiterPickOpen || _moveOpen
-        || _payOpen || _voidOpen || _cancelOpen || _holdOpen || _heldOpen || _swapOpen;
+        || _payOpen || _voidOpen || _cancelOpen || _holdOpen || _heldOpen || _swapOpen
+        || _reprintOpen;
+
+    /// <summary>Something on this order has gone to the kitchen and is still on it.</summary>
+    private bool CanReprintKot =>
+        _detail is { IsLive: true } && _detail.Lines.Any(l => l.IsPrinted && !l.IsVoided);
 
     // Counter mode: no table picker, and every new order is dine-in or take-away with no table.
     // Read once on open, like the code box, so a change in Settings reaches the next visit.
@@ -1828,6 +1847,12 @@ else
                 await PrintBillAsync();
                 break;
 
+            case "F7":
+                if (_busy || !CanReprintKot) return;
+                _reprintOpen = true;
+                StateHasChanged();
+                return;
+
             case "F9":
                 if (_busy || !CanPrimary) return;
                 if (DateTime.UtcNow - _primaryDoneAtUtc < TimeSpan.FromSeconds(1)) return;
@@ -1863,8 +1888,8 @@ else
     });
 
     /// <summary>
-    /// Enter in a confirmation, which the script spots by its marker: the clear, the swap, or a
-    /// remove armed in the Held list. Each goes through the same method its button calls.
+    /// Enter in a confirmation, which the script spots by its marker: the clear, the swap, a
+    /// remove armed in the Held list, or the reprint. Each goes through the same method its button calls.
     /// </summary>
     [JSInvokable]
     public Task OnConfirmKeyAsync() => InvokeAsync(async () =>
@@ -1882,6 +1907,10 @@ else
         else if (_heldOpen)
         {
             _heldDialog?.ConfirmArmedRemove();
+        }
+        else if (_reprintOpen && _reprintDialog is not null)
+        {
+            await _reprintDialog.ConfirmFromKeyAsync();
         }
 
         StateHasChanged();

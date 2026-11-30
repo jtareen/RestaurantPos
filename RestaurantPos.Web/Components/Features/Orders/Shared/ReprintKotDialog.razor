@@ -1,0 +1,247 @@
+@* Printing a KOT again: a ticket lost, splashed or taken to the wrong station.
+
+   Every reprint carries a large DUPLICATE banner, so a cook who finds it on the rail knows the
+   food is already being made. A kitchen whose ticket never printed is the Retry button's job,
+   not this one's: that prints a normal ticket because that kitchen has not started it. *@
+
+@inject OrderPrintService Printing
+@inject OrderStatusService Status
+@inject ISnackbar Snackbar
+@inject ILogger<ReprintKotDialog> Logger
+
+<AppDialog Visible="@Visible" VisibleChanged="OnVisibleChanged"
+           Title="Reprint KOT"
+           Subtitle="@(Subtitle ?? "")"
+           ConfirmText="Reprint KOT"
+           Busy="@_busy" BusyText="Printing"
+           OnConfirm="ConfirmAsync" OnCancel="CloseAsync">
+    @if (Visible)
+    {
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (_batches.Count == 0)
+        {
+            <MudText Typo="Typo.body2">Nothing has gone to the kitchen yet.</MudText>
+        }
+        else
+        {
+            @* Tells the till's shortcut script that Enter reprints the current selection. Esc
+               already closes the dialog. Only here, once there is something to reprint. *@
+            <span class="pos-enter-confirms" hidden></span>
+
+            <p class="rk-label">Batch</p>
+
+            <div class="rk-chips">
+                @if (_batches.Count > 1)
+                {
+                    <button type="button" class="rk-chip @(_batchNo is null ? "is-on" : null)"
+                            disabled="@_busy"
+                            @onclick="() => SelectBatch(null)">
+                        All batches
+                    </button>
+                }
+
+                @foreach (var batch in _batches)
+                {
+                    var no = batch.BatchNo;
+
+                    <button type="button" @key="no"
+                            class="rk-chip @(_batchNo == no ? "is-on" : null)"
+                            disabled="@_busy"
+                            @onclick="() => SelectBatch(no)">
+                        Batch @no · @batch.PrintedAtUtc.ToLocalTime().ToString("HH:mm")
+                    </button>
+                }
+            </div>
+
+            @* Only once a named kitchen is involved. A restaurant without kitchens has one ticket per
+               batch and nothing to choose. *@
+            @if (ShowKitchens)
+            {
+                <p class="rk-label">Kitchen</p>
+
+                <div class="rk-chips">
+                    <button type="button" class="rk-chip @(!_kitchenPicked ? "is-on" : null)"
+                            disabled="@_busy"
+                            @onclick="SelectAllKitchens">
+                        All kitchens
+                    </button>
+
+                    @foreach (var kitchen in Kitchens)
+                    {
+                        var k = kitchen;
+
+                        <button type="button" @key="k.KitchenStationId ?? 0"
+                                class="rk-chip @(_kitchenPicked && _kitchenId == k.KitchenStationId ? "is-on" : null)"
+                                disabled="@_busy"
+                                @onclick="() => SelectKitchen(k.KitchenStationId)">
+                            @k.Label
+                        </button>
+                    }
+                </div>
+            }
+
+            <p class="rk-note">
+                Prints with a large DUPLICATE banner so the kitchen doesn't cook it again.
+            </p>
+        }
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    [Parameter] public int OrderId { get; set; }
+
+    /// <summary>"#12 · G3", for the subtitle.</summary>
+    [Parameter] public string? Subtitle { get; set; }
+
+    private IReadOnlyList<KotBatchOption> _batches = [];
+
+    /// <summary>Null is every batch.</summary>
+    private int? _batchNo;
+
+    /// <summary>
+    /// Whether one kitchen is chosen. Kept apart from the id, because a null id is itself a
+    /// kitchen (the default one) and cannot also mean "all of them".
+    /// </summary>
+    private bool _kitchenPicked;
+    private int? _kitchenId;
+
+    private bool _loading;
+    private bool _busy;
+    private int _loadedFor;
+
+    /// <summary>The kitchens the chosen batch (or any batch) went to, in printing order.</summary>
+    private IReadOnlyList<KotKitchenOption> Kitchens =>
+        _batches
+            .Where(b => _batchNo is null || b.BatchNo == _batchNo)
+            .SelectMany(b => b.Kitchens)
+            .DistinctBy(k => k.KitchenStationId)
+            .ToList();
+
+    private bool ShowKitchens =>
+        _batches.SelectMany(b => b.Kitchens).Any(k => k.KitchenName is not null);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible)
+        {
+            _loadedFor = 0;
+            return;
+        }
+
+        if (_loadedFor == OrderId) return;
+
+        _loadedFor = OrderId;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _kitchenPicked = false;
+        _kitchenId = null;
+
+        try
+        {
+            _batches = await Printing.ListKotBatchesAsync(OrderId);
+
+            // The latest batch, every kitchen: "the ticket that just went missing" is the common
+            // case, and it is then one key and one tap.
+            _batchNo = _batches.Count > 0 ? _batches[^1].BatchNo : null;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load KOT batches for order {OrderId}", OrderId);
+            _batches = [];
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void SelectBatch(int? batchNo)
+    {
+        _batchNo = batchNo;
+
+        // A kitchen the new batch never went to would print nothing.
+        if (_kitchenPicked && Kitchens.All(k => k.KitchenStationId != _kitchenId))
+        {
+            SelectAllKitchens();
+        }
+    }
+
+    private void SelectAllKitchens()
+    {
+        _kitchenPicked = false;
+        _kitchenId = null;
+    }
+
+    private void SelectKitchen(int? kitchenId)
+    {
+        _kitchenPicked = true;
+        _kitchenId = kitchenId;
+    }
+
+    /// <summary>
+    /// Enter from the till's shortcut script, through the same method as the button. Renders
+    /// itself, because a call from the page doesn't re-render this component on its own.
+    /// </summary>
+    public Task ConfirmFromKeyAsync() => InvokeAsync(async () =>
+    {
+        if (_loading) return;
+
+        var confirming = ConfirmAsync();
+        StateHasChanged();
+
+        await confirming;
+        StateHasChanged();
+    });
+
+    private async Task ConfirmAsync()
+    {
+        if (_busy || _batches.Count == 0) return;
+
+        _busy = true;
+
+        try
+        {
+            var (result, print) = await Status.ReprintKotAsync(
+                OrderId, _batchNo, _kitchenPicked ? [_kitchenId] : null);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't reprint that KOT."), Severity.Error);
+                return;
+            }
+
+            Snackbar.Add(
+                print.Succeeded ? "KOT reprinted." : $"Couldn't reach the kitchen printer — {print.Error}",
+                print.Succeeded ? Severity.Success : Severity.Warning);
+
+            if (print.Succeeded) await CloseAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to reprint KOT for order {OrderId}", OrderId);
+            Snackbar.Add("Couldn't reprint that KOT. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task OnVisibleChanged(bool visible) => visible ? Task.CompletedTask : CloseAsync();
+
+    private async Task CloseAsync()
+    {
+        _loadedFor = 0;
+        await VisibleChanged.InvokeAsync(false);
+    }
+}
