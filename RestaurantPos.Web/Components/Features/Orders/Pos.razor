@@ -236,7 +236,8 @@ else
                     Title="@(_waiterPickChange ? "Change waiter" : "Who's serving this?")"
                     Subtitle="@WaiterPickSubtitle"
                     ChangeMode="@_waiterPickChange"
-                    CurrentWaiterUserId="@_detail?.AssignedWaiterUserId"
+                    CurrentWaiterUserId="@(_detail?.AssignedWaiterUserId ?? (_detail is { CreatorIsWaiter: true } ? _detail.TakenByUserId : null))"
+                    AllowCounter="@(!(_waiterPickChange && _detail is { CreatorIsWaiter: true }))"
                     OnPicked="OnWaiterPickedAsync" />
 
 <MoveOrderDialog Visible="@_moveOpen" VisibleChanged="v => { if (!v) _moveOpen = false; }"
@@ -354,7 +355,7 @@ else
 
     private string WaiterPickSubtitle =>
         _waiterPickChange && _detail is not null
-            ? $"#{_detail.OrderNum} · now {_detail.AssignedWaiterName ?? "Counter"}"
+            ? $"#{_detail.OrderNum} · now {_detail.AssignedWaiterName ?? (_detail.CreatorIsWaiter ? _detail.TakenByName : "Counter")}"
             : PlacementLabel;
 
     private CartLine? _voidTarget;
@@ -755,7 +756,8 @@ else
     private async Task<bool> NeedsWaiterPickAsync()
     {
         var confirms = _detail is null
-            || (_detail.Status == OrderStatus.Pending && _detail.AssignedWaiterUserId is null);
+            || (_detail.Status == OrderStatus.Pending && _detail.AssignedWaiterUserId is null
+                && !_detail.CreatorIsWaiter);
 
         if (!confirms) return false;
 

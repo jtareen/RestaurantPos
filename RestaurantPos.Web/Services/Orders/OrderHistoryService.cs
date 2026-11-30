@@ -108,10 +108,12 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
         var names = await ResolveNamesAsync(
             db, rows.Select(r => r.TakenByUserId).Concat(rows.Select(r => r.AssignedWaiterUserId).OfType<string>()), ct);
 
+        var waiterIds = await OrderWaiterName.WaiterIdsAsync(db, rows.Select(r => r.TakenByUserId), ct);
+
         var items = rows
             .Select(r => new HistoryRow(
                 r.Id, r.OrderNum, r.BusinessDate, r.OrderType, r.Placement,
-                WaiterName(names, r.AssignedWaiterUserId, r.TakenByUserId, assignOn),
+                WaiterName(names, waiterIds, r.AssignedWaiterUserId, r.TakenByUserId, assignOn),
                 r.LineCount, r.SubtotalPaisa, r.DiscountPaisa, r.TotalPaisa,
                 r.CompletedAtUtc, r.IsVoided, r.VoidReason))
             .ToList();
@@ -191,10 +193,12 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
         var names = await ResolveNamesAsync(
             db, rows.Select(r => r.TakenByUserId).Concat(rows.Select(r => r.AssignedWaiterUserId).OfType<string>()), ct);
 
+        var waiterIds = await OrderWaiterName.WaiterIdsAsync(db, rows.Select(r => r.TakenByUserId), ct);
+
         return rows
             .Select(r => new HistoryRow(
                 r.Id, r.OrderNum, r.BusinessDate, r.OrderType, r.Placement,
-                WaiterName(names, r.AssignedWaiterUserId, r.TakenByUserId, assignOn),
+                WaiterName(names, waiterIds, r.AssignedWaiterUserId, r.TakenByUserId, assignOn),
                 r.LineCount, r.SubtotalPaisa, r.DiscountPaisa, r.TotalPaisa,
                 r.VoidedAtUtc, true, r.VoidReason))
             .ToList();
@@ -482,10 +486,12 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
     }
 
     private static string WaiterName(
-        Dictionary<string, string> names, string? assignedId, string creatorId, bool assignOn) =>
+        Dictionary<string, string> names, HashSet<string> waiterIds,
+        string? assignedId, string creatorId, bool assignOn) =>
         OrderWaiterName.For(
             assignedId is null ? null : names.GetValueOrDefault(assignedId, ""),
             names.GetValueOrDefault(creatorId, ""),
+            waiterIds.Contains(creatorId),
             assignOn);
 
     private static async Task<bool> AssignOnAsync(AppDbContext db, CancellationToken ct) =>

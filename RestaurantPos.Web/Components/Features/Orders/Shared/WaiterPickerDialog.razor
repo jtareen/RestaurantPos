@@ -1,6 +1,8 @@
 @inject OrderQueryService OrderQuery
 @inject WaiterPickMemory Memory
 @inject ILogger<WaiterPickerDialog> Logger
+@inject IJSRuntime JS
+@implements IAsyncDisposable
 
 @* Which waiter is serving this order. Opens before a new order goes to the kitchen when waiter
    assignment is on, and from the till's Waiter button to correct a pick.
@@ -20,7 +22,7 @@
 
     @if (Visible)
     {
-        <div class="field">
+        <div class="field" id="@_searchId">
             <MudTextField T="string"
                           Value="@_search"
                           ValueChanged="OnSearchChanged"
@@ -30,7 +32,6 @@
                           Adornment="Adornment.Start"
                           AdornmentIcon="@Icons.Material.Outlined.Search"
                           Immediate="true"
-                          AutoFocus="true"
                           OnKeyDown="OnKeyDownAsync"
                           Class="panel-search"
                           aria-label="Search waiters" />
@@ -87,6 +88,12 @@
     /// <summary>The pick. Null is the counter.</summary>
     [Parameter] public EventCallback<string?> OnPicked { get; set; }
 
+    /// <summary>
+    /// False hides the Counter row: a waiter's own order can go to another waiter, not to the
+    /// counter.
+    /// </summary>
+    [Parameter] public bool AllowCounter { get; set; } = true;
+
     private sealed record PickRow(string Key, string? UserId, string Label, string? Detail);
 
     // Counter has no user id, so rows are keyed on a string that cannot collide with one.
@@ -100,6 +107,11 @@
     private bool _loading;
     private bool _loaded;
     private bool _picking;
+
+    // The search field's wrapper, found by id because the dialog renders it elsewhere in the page.
+    private readonly string _searchId = $"wp{Guid.NewGuid():N}"[..10];
+    private bool _focusPending;
+    private IJSObjectReference? _module;
 
     private List<PickRow> Rows
     {
@@ -131,19 +143,23 @@
 
         _loaded = true;
         _loading = true;
+        _focusPending = true;
+
+        // Counter first when it is offered, so it sits where the keyboard starts.
+        PickRow[] lead = AllowCounter ? [CounterRow] : [];
 
         try
         {
             var waiters = await OrderQuery.ListAssignableWaitersAsync();
 
-            _all = new[] { CounterRow }
+            _all = lead
                 .Concat(waiters.Select(w => new PickRow(w.UserId, w.UserId, w.DisplayName, w.WaiterCode)))
                 .ToList();
         }
         catch (Exception ex)
         {
             Logger.LogError(ex, "Failed to load waiters for the picker");
-            _all = [CounterRow];
+            _all = lead;
         }
         finally
         {
@@ -155,8 +171,43 @@
             : Memory.HasPick ? Memory.LastWaiterUserId : null;
 
         // A remembered waiter who has since been deactivated is not in the list; fall back to
-        // Counter rather than highlighting nothing.
-        _highlightKey = _all.Any(r => r.Key == (preferred ?? CounterKey)) ? preferred ?? CounterKey : CounterKey;
+        // the first row (Counter, when offered) rather than highlighting nothing.
+        _highlightKey = _all.Any(r => r.Key == (preferred ?? CounterKey))
+            ? preferred ?? CounterKey
+            : _all.FirstOrDefault()?.Key ?? CounterKey;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // Once per open, so the second and later opens get the cursor too.
+        if (!_focusPending || !Visible) return;
+
+        _focusPending = false;
+
+        try
+        {
+            _module ??= await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./Components/Features/Orders/Shared/WaiterPickerDialog.razor.js");
+
+            await _module.InvokeVoidAsync("focusSearch", _searchId);
+        }
+        catch (JSDisconnectedException)
+        {
+            // Circuit went away mid-import. Nothing to clean up and nothing worth logging.
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is null) return;
+
+        try
+        {
+            await _module.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
     }
 
     private void OnSearchChanged(string? value)

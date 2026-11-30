@@ -499,7 +499,8 @@
         try
         {
             assign = order.AssignedWaiterUserId is null
-                && await SettingsQuery.GetAssignWaiterToOrdersAsync();
+                && await SettingsQuery.GetAssignWaiterToOrdersAsync()
+                && !await OrderQuery.IsWaiterAsync(order.TakenByUserId);
         }
         catch (Exception ex)
         {

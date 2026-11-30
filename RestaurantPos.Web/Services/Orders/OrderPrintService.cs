@@ -684,6 +684,9 @@ public sealed class OrderPrintService(
             .Select(s => s.AssignWaiterToOrders)
             .FirstOrDefaultAsync(ct);
 
-        return OrderWaiterName.For(assigned, creator, assignOn);
+        var creatorIsWaiter = (await OrderWaiterName.WaiterIdsAsync(db, [order.TakenByUserId], ct))
+            .Contains(order.TakenByUserId);
+
+        return OrderWaiterName.For(assigned, creator, creatorIsWaiter, assignOn);
     }
 }

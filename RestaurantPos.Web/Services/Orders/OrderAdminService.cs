@@ -658,6 +658,15 @@ public sealed class OrderAdminService(
             return OperationResult.Fail("Closed", "That order is closed.");
         }
 
+        // A waiter's own order always prints under their name, so the counter would have no
+        // visible effect. It can go to another waiter, not to the counter.
+        if (waiterUserId is null
+            && (await OrderWaiterName.WaiterIdsAsync(db, [order.TakenByUserId], ct)).Contains(order.TakenByUserId))
+        {
+            return OperationResult.Fail(
+                "WaiterOwnOrder", "A waiter's own order can't go to the counter. Pick a waiter.");
+        }
+
         if (order.AssignedWaiterUserId == waiterUserId) return OperationResult.Success;
 
         order.AssignedWaiterUserId = waiterUserId;

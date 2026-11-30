@@ -69,6 +69,8 @@ public sealed class OrderStatusService(
             if (!check.Succeeded) return (check, new KotOutcome(false, 0, 0, 0, PrintResult.Ok()));
         }
 
+        var creatorWaiterId = await CreatorWaiterAsync(orderId, ct);
+
         var move = await TransitionAsync(
             orderId,
             from: [OrderStatus.Pending],
@@ -79,7 +81,7 @@ public sealed class OrderStatusService(
                 o.ConfirmedAtUtc = now;
                 o.OrderStageId = first.Id;
                 o.StageEnteredAtUtc = now;
-                o.AssignedWaiterUserId ??= assignedWaiterUserId;
+                o.AssignedWaiterUserId ??= creatorWaiterId ?? assignedWaiterUserId;
             },
             ct,
             managerAllowed: true);
@@ -113,6 +115,34 @@ public sealed class OrderStatusService(
         return await OrderAdminService.IsAssignableWaiterAsync(db, waiterUserId, ct)
             ? OperationResult.Success
             : OperationResult.Fail("WaiterInvalid", "That waiter isn't available. Pick another.");
+    }
+
+    /// <summary>
+    /// The creator, when assignment is on and a waiter took this order on their pad but nothing
+    /// was stored, because it was taken before the owner turned assignment on. Stored at confirm
+    /// so the order carries a real link to its waiter, not only a name worked out at print time.
+    /// </summary>
+    private async Task<string?> CreatorWaiterAsync(int orderId, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var assignOn = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
+
+        if (!assignOn) return null;
+
+        var creatorId = await db.Set<CustomerOrder>().AsNoTracking()
+            .Where(o => o.Id == orderId && o.AssignedWaiterUserId == null)
+            .Select(o => o.TakenByUserId)
+            .FirstOrDefaultAsync(ct);
+
+        if (creatorId is null) return null;
+
+        return (await OrderWaiterName.WaiterIdsAsync(db, [creatorId], ct)).Contains(creatorId)
+            ? creatorId
+            : null;
     }
 
     /// <summary>

@@ -26,7 +26,8 @@ public sealed record LiveOrderRow(
     DateTime? ConfirmedAtUtc,
     int UnprintedLineCount,
     int UnprintedKitchenLineCount,
-    string? AssignedWaiterUserId = null)
+    string? AssignedWaiterUserId = null,
+    string? WaiterName = null)
 {
     /// <summary>
     /// The "modified" indicator, derived rather than stored. An order past confirmation that
@@ -137,7 +138,8 @@ public sealed record OrderDetail(
     DateTime? CompletedAtUtc,
     IReadOnlyList<OrderLineRow> Lines,
     string? AssignedWaiterUserId = null,
-    string? AssignedWaiterName = null)
+    string? AssignedWaiterName = null,
+    bool CreatorIsWaiter = false)
 {
     public bool IsLive => Status is not (OrderStatus.Completed or OrderStatus.Cancelled);
 

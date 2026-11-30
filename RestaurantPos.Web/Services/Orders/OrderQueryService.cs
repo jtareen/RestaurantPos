@@ -126,6 +126,8 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
         var assignedName = order.AssignedWaiterUserId is { } waiterId
             ? await ResolveNameAsync(db, waiterId, ct)
             : null;
+        var creatorIsWaiter = (await OrderWaiterName.WaiterIdsAsync(db, [order.TakenByUserId], ct))
+            .Contains(order.TakenByUserId);
 
         return new OrderDetail(
             order.Id, order.BusinessDayId, order.OrderNum, order.Status,
@@ -137,7 +139,7 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             order.TaxType, order.TaxRate, order.TaxPaisa,
             order.RoundingAdjustmentPaisa, order.TotalPaisa,
             order.IsVoided, order.CreatedAtUtc, order.CompletedAtUtc, lines,
-            order.AssignedWaiterUserId, assignedName);
+            order.AssignedWaiterUserId, assignedName, creatorIsWaiter);
     }
 
     public async Task<IReadOnlyList<OrderLineRow>> ListLinesAsync(
@@ -307,6 +309,17 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             .ThenBy(u => u.Id)
             .Select(u => new AssignableWaiter(u.Id, u.DisplayName, u.WaiterCode))
             .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Whether this user holds the Waiter role. An order a waiter created is theirs, so
+    /// confirming it never asks who is serving it.
+    /// </summary>
+    public async Task<bool> IsWaiterAsync(string userId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return (await OrderWaiterName.WaiterIdsAsync(db, [userId], ct)).Contains(userId);
     }
 
     public async Task<int?> FindLiveOrderForTableAsync(int tableId, CancellationToken ct = default)
@@ -481,6 +494,44 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
 
         return rows
             .Select(r => r with { TakenByName = names.GetValueOrDefault(r.TakenByUserId, "") })
+            .ToList();
+    }
+
+    /// <summary>
+    /// <see cref="WithNamesAsync"/> plus <see cref="LiveOrderRow.WaiterName"/>, the name the
+    /// KOT and bill carry, by the rule in <see cref="OrderWaiterName"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<LiveOrderRow>> WithWaiterNamesAsync(
+        IReadOnlyList<LiveOrderRow> rows, CancellationToken ct = default)
+    {
+        if (rows.Count == 0) return rows;
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var names = await ResolveNamesAsync(
+            db, rows.Select(r => r.TakenByUserId).Concat(rows.Select(r => r.AssignedWaiterUserId).OfType<string>()), ct);
+        var waiterIds = await OrderWaiterName.WaiterIdsAsync(db, rows.Select(r => r.TakenByUserId), ct);
+
+        var assignOn = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
+
+        return rows
+            .Select(r =>
+            {
+                var creator = names.GetValueOrDefault(r.TakenByUserId, "");
+
+                return r with
+                {
+                    TakenByName = creator,
+                    WaiterName = OrderWaiterName.For(
+                        r.AssignedWaiterUserId is { } id ? names.GetValueOrDefault(id, "") : null,
+                        creator,
+                        waiterIds.Contains(r.TakenByUserId),
+                        assignOn)
+                };
+            })
             .ToList();
     }
 }
