@@ -543,6 +543,29 @@ namespace RestaurantPos.Data.Migrations
                         .HasColumnType("character varying(10)")
                         .HasColumnName("order_type");
 
+                    b.Property<DateTime?>("RestoredAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("restored_at_utc");
+
+                    b.Property<string>("RestoredByUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)")
+                        .HasColumnName("restored_by_user_id");
+
+                    b.Property<string>("RestoredCancelReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("restored_cancel_reason");
+
+                    b.Property<DateTime?>("RestoredCancelledAtUtc")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("restored_cancelled_at_utc");
+
+                    b.Property<string>("RestoredCancelledByUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)")
+                        .HasColumnName("restored_cancelled_by_user_id");
+
                     b.Property<int>("RoundingAdjustmentPaisa")
                         .HasColumnType("integer")
                         .HasColumnName("rounding_adjustment_paisa");

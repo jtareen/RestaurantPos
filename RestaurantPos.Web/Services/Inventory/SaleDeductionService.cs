@@ -285,6 +285,91 @@ public sealed class SaleDeductionService(
         return OperationResult.Success;
     }
 
+    /// <summary>
+    /// Takes stock out again for a counter line whose order is being restored from the recycle
+    /// bin. Cancelling put the sealed bottle back on the shelf; restoring sends it to the table
+    /// again, so the sale has to come back with it.
+    ///
+    /// Only when nothing is still deducted for the line. Cancelling ignores a failed reversal, so
+    /// the original sale may still be standing — deducting again then would take the bottle out
+    /// twice. Movements written here are ordinary sale movements on the line, so a later void
+    /// reverses them through <see cref="ReturnForVoidAsync"/> like any other.
+    ///
+    /// Joins the caller's transaction: a restore and its stock are one decision.
+    /// </summary>
+    public async Task<OperationResult> RedeductForRestoreAsync(
+        AppDbContext db, OrderItem line, string userId, CancellationToken ct = default)
+    {
+        // The kitchen's lines were never put back, so there is nothing to take out again.
+        if (line.SendsToKitchen || line.IsVoided) return OperationResult.Success;
+
+        // Never deducted in the first place. The pending pass will do it when it gets there.
+        if (line.StockDeductedAtUtc is null) return OperationResult.Success;
+
+        if (line.MenuItemVariantId is not { } variantId) return OperationResult.Success;
+
+        var remaining = line.Quantity - line.VoidedQuantity;
+
+        if (remaining <= 0) return OperationResult.Success;
+
+        var movements = await db.Set<StockMovement>().AsNoTracking()
+            .Where(m => m.OrderItemId == line.Id)
+            .Select(m => new { m.Id, m.MovementType, m.ReversesMovementId })
+            .ToListAsync(ct);
+
+        var reversed = movements
+            .Where(m => m.ReversesMovementId is not null)
+            .Select(m => m.ReversesMovementId!.Value)
+            .ToHashSet();
+
+        var stillDeducted = movements.Any(m => m.MovementType == MovementType.Sale
+            && m.ReversesMovementId is null
+            && !reversed.Contains(m.Id));
+
+        if (stillDeducted) return OperationResult.Success;
+
+        var salesPointId = await StockService.SalesPointIdAsync(db, ct);
+
+        if (salesPointId is null)
+        {
+            logger.LogError(
+                "Line {LineId}: no sales point configured, so stock was not taken out on restore",
+                line.Id);
+
+            return OperationResult.Success;
+        }
+
+        var recipe = await db.Set<RecipeLine>().AsNoTracking()
+            .Where(r => r.MenuItemVariantId == variantId)
+            .Select(r => new { r.InventoryItemId, r.QuantityBase })
+            .ToListAsync(ct);
+
+        foreach (var ingredient in recipe)
+        {
+            var amount = ingredient.QuantityBase * remaining;
+            if (amount <= 0) continue;
+
+            var result = await stock.ApplyFefoAsync(db, new StockChange(
+                ingredient.InventoryItemId,
+                salesPointId.Value,
+                MovementType.Sale,
+                -amount)
+            {
+                OrderItemId = line.Id
+            }, userId, ct);
+
+            if (!result.Succeeded)
+            {
+                logger.LogError(
+                    "Line {LineId}: couldn't take stock out again on restore — {Error}",
+                    line.Id, result.FirstMessage("unknown"));
+
+                return result;
+            }
+        }
+
+        return OperationResult.Success;
+    }
 
     /// <summary>
     /// Sweeps every order with lines still pending deduction.

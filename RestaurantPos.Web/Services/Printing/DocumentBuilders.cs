@@ -101,11 +101,15 @@ public static class KotDocumentBuilder
     {
         var description = model.IsCancellation
             ? $"Cancellation KOT #{model.OrderNum}"
-            : $"KOT #{model.OrderNum} batch {model.BatchNo}";
+            : model.IsRestored
+                ? $"Restored KOT #{model.OrderNum}"
+                : $"KOT #{model.OrderNum} batch {model.BatchNo}";
 
         var slug = model.IsCancellation
             ? $"kot-{model.OrderNum}-cancel"
-            : $"kot-{model.OrderNum}-b{model.BatchNo}";
+            : model.IsRestored
+                ? $"kot-{model.OrderNum}-restored"
+                : $"kot-{model.OrderNum}-b{model.BatchNo}";
 
         // Only named kitchens add to these, so the default kitchen's ticket keeps the description
         // and file name it has always had.
@@ -130,6 +134,15 @@ public static class KotDocumentBuilder
             document
                 .Rule('*')
                 .Text("*** CANCELLED ***", PrintAlign.Center, bold: true, scale: TextScale.Large)
+                .Rule('*');
+        }
+        else if (model.IsRestored)
+        {
+            // Answers a CANCELLED slip the kitchen already has, so it is just as loud: without it
+            // the cook reads this as a duplicate of food they were told to stop making.
+            document
+                .Rule('*')
+                .Text("*** RESTORED ***", PrintAlign.Center, bold: true, scale: TextScale.Large)
                 .Rule('*');
         }
         else if (model.IsReprint)
