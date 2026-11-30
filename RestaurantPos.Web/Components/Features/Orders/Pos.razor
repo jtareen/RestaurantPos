@@ -39,7 +39,7 @@
             @* The count is always on show, so a parked customer is never forgotten. *@
             <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
                        StartIcon="@Icons.Material.Outlined.PauseCircle"
-                       OnClick="OpenHeld">Held · @_heldCount<span class="pos-key">PgUp</span></MudButton>
+                       OnClick="OpenHeld">Held · @_heldCount<span class="pos-key">]</span></MudButton>
 
             @* The board is owner-only. "In the kitchen" above is the manager's way into an order. *@
             @if (!_isManager)
@@ -93,7 +93,7 @@ else
                 <MudBadge Content="@_heldCount" Visible="@(_heldCount > 0)" Overlap="true" Bordered="true"
                           Color="Color.Primary">
                     <MudIconButton Icon="@Icons.Material.Outlined.PauseCircle" Size="Size.Small"
-                                   Disabled="@_busy" title="Held carts (PageUp)"
+                                   Disabled="@_busy" title="Held carts (key: ])"
                                    OnClick="OpenHeld" />
                 </MudBadge>
 
@@ -217,7 +217,7 @@ else
                             <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
                                        StartIcon="@Icons.Material.Outlined.PauseCircle"
                                        Disabled="@(_busy || _cart.IsEmpty)"
-                                       OnClick="RequestHold">Hold<span class="pos-key">PgDn</span></MudButton>
+                                       OnClick="RequestHold">Hold<span class="pos-key">[</span></MudButton>
                         }
                         else
                         {
@@ -289,7 +289,7 @@ else
                 ItemCount="@_cart.ItemCount" TotalPaisa="@_cart.SubtotalPaisa" Busy="@_busy"
                 OnHold="ConfirmHoldAsync" />
 
-<HeldCartsDialog Visible="@_heldOpen" VisibleChanged="v => _heldOpen = v"
+<HeldCartsDialog @ref="_heldDialog" Visible="@_heldOpen" VisibleChanged="v => _heldOpen = v"
                  OnRestore="OnRestoreRequestedAsync" />
 
 <AppDialog Visible="@_swapOpen" VisibleChanged="v => { if (!v) CloseSwap(); }"
@@ -299,6 +299,9 @@ else
            OnConfirm="ConfirmSwapAsync" OnCancel="CloseSwap">
     @if (_swapOpen)
     {
+        @* Tells the shortcut script that Enter accepts here, as in the clear confirmation. *@
+        <span class="pos-enter-confirms" hidden></span>
+
         <MudText Typo="Typo.body2">
             The cart you're building will be held, and the one you picked brought back.
         </MudText>
@@ -426,6 +429,7 @@ else
 
     private bool _holdOpen, _heldOpen, _swapOpen;
     private Guid? _swapTargetId;
+    private HeldCartsDialog? _heldDialog;
 
     // Shown on the Held button. Kept in step by the store's event, so a cart held at the other
     // counter shows up here too.
@@ -845,7 +849,7 @@ else
         _heldOpen = true;
     }
 
-    /// <summary>The Hold button and PageDown. Only a cart nobody has sent yet can be parked.</summary>
+    /// <summary>The Hold button and the [ key. Only a cart nobody has sent yet can be parked.</summary>
     private void RequestHold()
     {
         if (_busy) return;
@@ -1789,7 +1793,7 @@ else
 
         // The Held list opens from the table picker too: that is where a Tables-mode counter
         // lands after holding a cart.
-        if (key == "PageUp")
+        if (key == "HeldList")
         {
             OpenHeld();
             StateHasChanged();
@@ -1810,7 +1814,7 @@ else
                 NewOrder();
                 return;
 
-            case "PageDown":
+            case "Hold":
                 RequestHold();
                 break;
 
@@ -1858,14 +1862,36 @@ else
         StateHasChanged();
     });
 
-    /// <summary>Enter in the clear confirmation, which the script spots by its marker.</summary>
+    /// <summary>
+    /// Enter in a confirmation, which the script spots by its marker: the clear, the swap, or a
+    /// remove armed in the Held list. Each goes through the same method its button calls.
+    /// </summary>
     [JSInvokable]
-    public Task OnConfirmClearKeyAsync() => InvokeAsync(async () =>
+    public Task OnConfirmKeyAsync() => InvokeAsync(async () =>
     {
-        if (!_clearOpen || _busy) return;
+        if (_busy) return;
 
-        await ConfirmClearAsync();
+        if (_clearOpen)
+        {
+            await ConfirmClearAsync();
+        }
+        else if (_swapOpen)
+        {
+            await ConfirmSwapAsync();
+        }
+        else if (_heldOpen)
+        {
+            _heldDialog?.ConfirmArmedRemove();
+        }
+
         StateHasChanged();
+    });
+
+    /// <summary>Esc in a confirmation that sits inside a dialog which stays open.</summary>
+    [JSInvokable]
+    public Task OnCancelKeyAsync() => InvokeAsync(() =>
+    {
+        if (_heldOpen) _heldDialog?.CancelArmedRemove();
     });
 
     private void MoveSelection(int step)

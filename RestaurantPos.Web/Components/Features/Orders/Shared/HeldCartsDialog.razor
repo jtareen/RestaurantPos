@@ -76,6 +76,10 @@
                            away. *@
                         @if (arming)
                         {
+                            @* Tells the till's shortcut script that Enter removes and Esc backs
+                               out, rather than closing the whole list. *@
+                            <span class="pos-enter-confirms" data-esc-cancels="true" hidden></span>
+
                             <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small"
                                        Class="hcd-remove"
                                        OnClick="() => Remove(cart)">Remove?</MudButton>
@@ -240,9 +244,31 @@
     private void Remove(HeldCart cart)
     {
         _removeArmed = null;
+        _focusPending = true;
 
         // Already gone is fine: the other counter got there first, and the live refresh drops it.
         Store.Remove(cart.Id);
+    }
+
+    /// <summary>Enter while a remove is armed, from the till's shortcut script.</summary>
+    public void ConfirmArmedRemove()
+    {
+        if (_removeArmed is not { } id) return;
+
+        _removeArmed = null;
+        _focusPending = true;
+        Store.Remove(id);
+        StateHasChanged();
+    }
+
+    /// <summary>Esc while a remove is armed: back out, keep the list open, cursor back in the search.</summary>
+    public void CancelArmedRemove()
+    {
+        if (_removeArmed is null) return;
+
+        _removeArmed = null;
+        _focusPending = true;
+        StateHasChanged();
     }
 
     private static string Ago(DateTime utc)
