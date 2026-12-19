@@ -27,7 +27,7 @@
     <div class="loc-meta">
         <span>#@Order.OrderNum</span>
         <span>·</span>
-        <span>@Order.TakenByName</span>
+        <span>@(Order.WaiterName ?? Order.TakenByName)</span>
         <span>·</span>
         <span class="@(IsSlow ? "loc-slow" : null)">@Ago</span>
     </div>

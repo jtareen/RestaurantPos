@@ -75,7 +75,7 @@
                         <button type="button" @key="t.Id"
                                 class="mv-tbl @(IsTarget(t.Id) ? "is-on" : null) @(taken ? "is-taken" : null) @(current ? "is-current" : null)"
                                 disabled="@(_busy || taken)"
-                                title="@(taken ? $"{t.TakenByName} has an open order here" : null)"
+                                title="@(taken ? $"{t.WaiterName ?? t.TakenByName} has an open order here" : null)"
                                 @onclick="() => Select(t.Id)">
                             <span class="mv-tbl-code">@t.Code</span>
 

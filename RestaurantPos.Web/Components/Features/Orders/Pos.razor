@@ -335,7 +335,7 @@ else
                   OrderId="@(_detail?.Id ?? 0)"
                   Subtitle="@(_detail is { } d ? $"#{d.OrderNum} · {d.PlacementLabel}" : null)" />
 
-<PaymentDialog Visible="@_payOpen" VisibleChanged="v => { if (!v) _payOpen = false; }"
+<PaymentDialog @ref="_payDialog" Visible="@_payOpen" VisibleChanged="v => { if (!v) _payOpen = false; }"
                OrderId="@_detail?.Id" Busy="@_busy"
                AllowPayment="@(!_isManager)"
                OnConfirm="ConfirmPaymentAsync"
@@ -438,6 +438,7 @@ else
     private bool _payOpen, _voidOpen, _cancelOpen, _moveOpen, _punchedOpen, _clearOpen;
     private bool _reprintOpen;
     private ReprintKotDialog? _reprintDialog;
+    private PaymentDialog? _payDialog;
 
     // ---- held carts ----
 
@@ -512,7 +513,7 @@ else
 
     private string WaiterPickSubtitle =>
         _waiterPickChange && _detail is not null
-            ? $"#{_detail.OrderNum} · now {_detail.AssignedWaiterName ?? (_detail.CreatorIsWaiter ? _detail.TakenByName : "Counter")}"
+            ? $"#{_detail.OrderNum} · now {OrderWaiterName.For(_detail.AssignedWaiterName, _detail.TakenByName, _detail.CreatorIsWaiter, _assignWaiters)}"
             : PlacementLabel;
 
     private CartLine? _voidTarget;
@@ -700,6 +701,10 @@ else
             _detail = null;
             _placement = placement;
             _cart.Load([]);
+
+            // The menu stays on screen across this switch in counter mode, and its item badges
+            // are counted once and kept, so they would still show the order just left.
+            _menu?.Refresh();
         }
 
         // A restored cart lands here, after the reset above, once its screen has arrived.
@@ -1516,6 +1521,15 @@ else
             return;
         }
 
+        // Back to the tables once it is in the kitchen, as the counter goes back to an empty
+        // menu: the next thing the till does is another table, and staying here would put it on
+        // this one. An order that failed to send stays open so it can be sent again.
+        if (confirmed.Succeeded)
+        {
+            Nav.NavigateTo("/pos", replace: true);
+            return;
+        }
+
         // Replaces the "new order at table 5" entry rather than stacking on it. That table is
         // occupied now, and browser-back onto a screen that would try to seat it again is a
         // dead end.
@@ -1544,9 +1558,12 @@ else
     {
         if (_detail is null) return;
 
+        bool sent;
+
         if (_detail.Status == OrderStatus.Pending)
         {
             var (result, kot) = await StatusService.ConfirmAsync(_detail.Id, waiterUserId);
+            sent = result.Succeeded;
 
             if (result.Succeeded && !kot.Print.Succeeded)
             {
@@ -1563,6 +1580,7 @@ else
         else
         {
             var (result, kot) = await StatusService.PrintNewItemsAsync(_detail.Id);
+            sent = result.Succeeded;
 
             if (result.Succeeded && !kot.Print.Succeeded)
             {
@@ -1581,6 +1599,16 @@ else
         }
 
         Notifier.NotifyBoardChanged();
+
+        // Once it has gone, a fresh start: the table picker, or an empty menu at the counter. It
+        // is reopened from its table or "In the kitchen" for its bill. A failed send stays open
+        // so it can be tried again.
+        if (sent)
+        {
+            Nav.NavigateTo("/pos");
+            return;
+        }
+
         await ReloadDetailAsync();
     }
 
@@ -1889,7 +1917,7 @@ else
 
     /// <summary>
     /// Enter in a confirmation, which the script spots by its marker: the clear, the swap, a
-    /// remove armed in the Held list, or the reprint. Each goes through the same method its button calls.
+    /// remove armed in the Held list, the reprint, or the payment. Each goes through the same method its button calls.
     /// </summary>
     [JSInvokable]
     public Task OnConfirmKeyAsync() => InvokeAsync(async () =>
@@ -1911,6 +1939,10 @@ else
         else if (_reprintOpen && _reprintDialog is not null)
         {
             await _reprintDialog.ConfirmFromKeyAsync();
+        }
+        else if (_payOpen && _payDialog is not null)
+        {
+            await _payDialog.ConfirmFromKeyAsync();
         }
 
         StateHasChanged();

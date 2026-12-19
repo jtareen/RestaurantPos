@@ -68,7 +68,7 @@
                                 <OrderStatusChip Status="order.Status" />
                             </span>
 
-                            <span class="pick-open-meta">@order.TakenByName</span>
+                            <span class="pick-open-meta">@(order.WaiterName ?? order.TakenByName)</span>
                             <span class="pick-open-total">@Money.Format(order.TotalPaisa)</span>
                         </button>
                     }
@@ -101,7 +101,7 @@
                             {
                                 <OrderStatusChip Status="status" />
                                 <span class="tbl-total">@Money.Format(table.OrderTotalPaisa ?? 0)</span>
-                                <span class="tbl-who">@table.TakenByName</span>
+                                <span class="tbl-who">@(table.WaiterName ?? table.TakenByName)</span>
                             }
                             else
                             {
