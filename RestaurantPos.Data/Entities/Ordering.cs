@@ -220,6 +220,17 @@ public class CustomerOrder
     /// <summary>Optional. UI offers tappable chips plus free text.</summary>
     public string? CancelReason { get; set; }
 
+    // --- Restore from the recycle bin. The cancel stamps above must be cleared on a live order
+    //     (ck_order_cancelled_shape), so they are copied here first; otherwise restoring would
+    //     erase the only record that the order was ever cancelled. Only the latest
+    //     cancel/restore pair is kept. ---
+
+    public DateTime? RestoredAtUtc { get; set; }
+    public string? RestoredByUserId { get; set; }
+    public DateTime? RestoredCancelledAtUtc { get; set; }
+    public string? RestoredCancelledByUserId { get; set; }
+    public string? RestoredCancelReason { get; set; }
+
     // --- Void: money changed hands and is being reversed. Completed orders only. ---
 
     public bool IsVoided { get; set; }

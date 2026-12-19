@@ -369,18 +369,21 @@ public sealed class OrderAdminService(
     /// Voiding a deal header voids its components with it, in the same transaction, and only in
     /// full — a partial deal is not a cancellation, it is redefining the deal.
     /// </summary>
-    public async Task<OperationResult> VoidLineAsync(
+    /// <returns>
+    /// How many units this call took off, for the cancellation slip. 0 when nothing was taken.
+    /// </returns>
+    public async Task<(OperationResult Result, int Taken)> VoidLineAsync(
         int orderItemId, int? quantity, string? reason, CancellationToken ct = default)
     {
         var (userId, isOwner) = await currentUser.GetAsync();
 
-        if (userId is null) return OperationResult.Fail("Forbidden", "You're not signed in.");
+        if (userId is null) return (OperationResult.Fail("Forbidden", "You're not signed in."), 0);
 
         // Owner only. Cancelling something the kitchen has started takes it off the bill, and
         // that is not a waiter's decision.
         if (!isOwner)
         {
-            return OperationResult.Fail("Forbidden", "Only the owner can cancel an item.");
+            return (OperationResult.Fail("Forbidden", "Only the owner can cancel an item."), 0);
         }
 
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -390,35 +393,35 @@ public sealed class OrderAdminService(
             .Include(l => l.Order).ThenInclude(o => o.Items)
             .FirstOrDefaultAsync(l => l.Id == orderItemId, ct);
 
-        if (line is null) return OperationResult.Fail("NotFound", "That line no longer exists.");
+        if (line is null) return (OperationResult.Fail("NotFound", "That line no longer exists."), 0);
 
         var order = line.Order;
 
         if (order.Status is OrderStatus.Completed or OrderStatus.Cancelled)
         {
-            return OperationResult.Fail("Closed", "That order is closed.");
+            return (OperationResult.Fail("Closed", "That order is closed."), 0);
         }
 
         if (line.LineType == LineType.DealComponent)
         {
-            return OperationResult.Fail(
+            return (OperationResult.Fail(
                 "ComponentVoid",
-                "You can't remove one part of a deal. Void the whole deal and order the items separately.");
+                "You can't remove one part of a deal. Void the whole deal and order the items separately."), 0);
         }
 
-        if (line.IsVoided) return OperationResult.Success;
+        if (line.IsVoided) return (OperationResult.Success, 0);
 
         if (line.KotPrintedAtUtc is null)
         {
-            return OperationResult.Fail(
-                "NotPrinted", "The kitchen hasn't seen this yet — remove it from the cart instead.");
+            return (OperationResult.Fail(
+                "NotPrinted", "The kitchen hasn't seen this yet — remove it from the cart instead."), 0);
         }
 
         var remaining = line.Quantity - line.VoidedQuantity;
 
         if (remaining <= 0)
         {
-            return OperationResult.Fail("AlreadyVoided", "That line has already been cancelled.");
+            return (OperationResult.Fail("AlreadyVoided", "That line has already been cancelled."), 0);
         }
 
         var take = Math.Clamp(quantity ?? remaining, 1, remaining);
@@ -428,9 +431,9 @@ public sealed class OrderAdminService(
         // Family Deal is a different product rather than a smaller one.
         if (line.LineType == LineType.DealHeader && take < remaining)
         {
-            return OperationResult.Fail(
+            return (OperationResult.Fail(
                 "PartialDeal",
-                "A deal can only be cancelled whole. Cancel it and order the items separately.");
+                "A deal can only be cancelled whole. Cancel it and order the items separately."), 0);
         }
 
         var whole = line.VoidedQuantity + take >= line.Quantity;
@@ -477,7 +480,7 @@ public sealed class OrderAdminService(
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        return OperationResult.Success;
+        return (OperationResult.Success, take);
 
         static void Void(OrderItem item, DateTime now, string userId, string? reason)
         {

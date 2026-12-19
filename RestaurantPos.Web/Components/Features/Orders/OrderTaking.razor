@@ -643,7 +643,7 @@ else
 
         try
         {
-            var result = await OrderAdmin.VoidLineAsync(lineId, _voidQuantity, _voidReason);
+            var (result, taken) = await OrderAdmin.VoidLineAsync(lineId, _voidQuantity, _voidReason);
 
             if (!result.Succeeded)
             {
@@ -653,7 +653,7 @@ else
 
             // The data is already correct at this point. A printer that does not answer is
             // worth saying out loud, but it must not undo the void.
-            var print = await Printing.PrintCancellationAsync(_detail.Id, [lineId]);
+            var print = await Printing.PrintCancellationAsync(_detail.Id, [lineId], taken);
 
             Snackbar.Add(
                 print.Succeeded

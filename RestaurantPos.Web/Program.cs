@@ -162,6 +162,8 @@ builder.Services.AddScoped<OrderStatusService>();
 builder.Services.AddScoped<BusinessDayService>();
 builder.Services.AddScoped<OrderQueryService>();
 builder.Services.AddScoped<OrderAdminService>();
+builder.Services.AddScoped<RecycleBinQueryService>();
+builder.Services.AddScoped<RecycleBinAdminService>();
 builder.Services.AddScoped<OrderPrintService>();
 builder.Services.AddScoped<OrderStageService>();
 builder.Services.AddScoped<WaiterPickMemory>();

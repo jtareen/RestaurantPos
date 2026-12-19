@@ -239,8 +239,13 @@ public sealed class OrderPrintService(
     /// The cancellation slip. This is the step people forget, and it is the difference between
     /// the software working and the food still arriving at a table that cancelled it.
     /// </summary>
+    /// <param name="cancelledNow">
+    /// Units taken off a partly voided line by this void, so the slip says this void's units
+    /// rather than the line's running total. Null where no single void is being reported.
+    /// </param>
     public async Task<PrintResult> PrintCancellationAsync(
-        int orderId, IReadOnlyCollection<int> orderItemIds, CancellationToken ct = default)
+        int orderId, IReadOnlyCollection<int> orderItemIds, int? cancelledNow = null,
+        CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
 
@@ -282,7 +287,8 @@ public sealed class OrderPrintService(
         // Each kitchen is told about its own items, on its own printer. One slip at the main
         // printer would leave the grill cooking something the table already cancelled.
         var (print, _) = await PrintByKitchenAsync(
-            db, order, lines, batchNo, isCancellation: true, isReprint: false, only: null, ct);
+            db, order, lines, batchNo, isCancellation: true, isReprint: false, only: null, ct,
+            cancelledNow: cancelledNow);
 
         return print;
     }
@@ -294,13 +300,47 @@ public sealed class OrderPrintService(
         await using var db = await factory.CreateDbContextAsync(ct);
 
         var printed = await db.Set<OrderItem>().AsNoTracking()
-            .Where(l => l.OrderId == orderId && l.KotPrintedAtUtc != null && l.SendsToKitchen)
+            // A line voided earlier already had its own slip; telling the kitchen twice to stop
+            // the same dish reads as a second dish.
+            .Where(l => l.OrderId == orderId && l.KotPrintedAtUtc != null && l.SendsToKitchen
+                && !l.IsVoided)
             .Select(l => l.Id)
             .ToListAsync(ct);
 
         return printed.Count == 0
             ? PrintResult.Ok()
-            : await PrintCancellationAsync(orderId, printed, ct);
+            : await PrintCancellationAsync(orderId, printed, ct: ct);
+    }
+
+    /// <summary>
+    /// The ticket for an order restored from the recycle bin: everything the kitchen had been
+    /// sent and is still on the bill, under a RESTORED banner, one ticket per kitchen. Pure read
+    /// — no stamping, no stock; the lines keep the batches they were first printed in.
+    /// </summary>
+    public async Task<PrintResult> PrintRestoredAsync(int orderId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var order = await LoadForPrintAsync(db, orderId, ct);
+        if (order is null) return PrintResult.Fail("That order no longer exists.");
+
+        var lines = order.Items
+            .Where(l => l.KotPrintedAtUtc != null
+                && !l.IsVoided
+                && l.SendsToKitchen
+                && l.LineType != LineType.DealHeader)
+            .OrderBy(l => l.LineNo)
+            .ToList();
+
+        if (lines.Count == 0) return PrintResult.Ok();
+
+        var batchNo = lines.Max(l => l.KotBatchNo) ?? 0;
+
+        var (print, _) = await PrintByKitchenAsync(
+            db, order, lines, batchNo, isCancellation: false, isReprint: false, only: null, ct,
+            isRestored: true);
+
+        return print;
     }
 
     /// <summary>
@@ -560,7 +600,9 @@ public sealed class OrderPrintService(
         bool isCancellation,
         bool isReprint,
         IReadOnlyCollection<int?>? only,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool isRestored = false,
+        int? cancelledNow = null)
     {
         var groups = await GroupByKitchenAsync(db, lines, ct);
 
@@ -576,7 +618,7 @@ public sealed class OrderPrintService(
 
         foreach (var group in groups)
         {
-            var model = BuildKot(order, group.Lines, batchNo, takenBy, isCancellation, isReprint) with
+            var model = BuildKot(order, group.Lines, batchNo, takenBy, isCancellation, isReprint, isRestored, cancelledNow) with
             {
                 KitchenName = group.KitchenName,
                 KitchenStationId = group.KitchenStationId
@@ -658,7 +700,9 @@ public sealed class OrderPrintService(
         int batchNo,
         string takenBy,
         bool isCancellation,
-        bool isReprint)
+        bool isReprint,
+        bool isRestored = false,
+        int? cancelledNow = null)
     {
         var headers = order.Items
             .Where(l => l.LineType == LineType.DealHeader)
@@ -677,12 +721,20 @@ public sealed class OrderPrintService(
             var entry = new KotPrintEntry
             {
                 // On a cancellation slip this has to be what is being *taken off*, not what the
-                // line holds. A partial cancel says "one fewer roti"; a whole-line void and an
-                // order-level cancel both say the full quantity, which is what these two
-                // fallbacks give.
+                // line holds. A partial cancel says "one fewer roti"; a whole-line void says the
+                // full quantity. An order-level cancel says what the kitchen is still making —
+                // units cancelled earlier were already stopped by their own slip.
                 Quantity = isCancellation && !line.IsVoided && line.VoidedQuantity > 0
-                    ? line.VoidedQuantity
-                    : line.Quantity,
+                    ? order.Status == OrderStatus.Cancelled
+                        ? line.Quantity - line.VoidedQuantity
+                        // This void's units, when the caller knows them. VoidedQuantity is the
+                        // running total, and the earlier units already had their own slip.
+                        : cancelledNow ?? line.VoidedQuantity
+                    // A restored ticket asks for what is still on the bill, not what was first
+                    // ordered: units cancelled before the order was are not to be remade.
+                    : isRestored
+                        ? line.Quantity - line.VoidedQuantity
+                        : line.Quantity,
                 Name = line.ItemNameSnapshot ?? "",
                 NameUr = line.ItemNameUrSnapshot,
                 VariantName = line.VariantNameSnapshot,
@@ -733,6 +785,7 @@ public sealed class OrderPrintService(
             OrderNotes = order.Notes,
             IsCancellation = isCancellation,
             IsReprint = isReprint,
+            IsRestored = isRestored,
             Entries = entries
         };
     }

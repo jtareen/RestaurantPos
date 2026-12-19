@@ -40,6 +40,13 @@ public sealed record KotPrintModel
     public bool IsReprint { get; init; }
 
     /// <summary>
+    /// Set on the ticket printed when a cancelled order is restored from the recycle bin. The
+    /// kitchen was told to stop with a CANCELLED slip, so this one has to tell them to start
+    /// again — a plain ticket could be mistaken for a duplicate, a DUPLICATE banner for one to bin.
+    /// </summary>
+    public bool IsRestored { get; init; }
+
+    /// <summary>
     /// Plain items and deals together, in the waiter's entry order. A deal is one entry carrying
     /// its components, not a component list each repeating the deal's name — which is what the
     /// flat shape here used to force, and why the deal name printed once per component.

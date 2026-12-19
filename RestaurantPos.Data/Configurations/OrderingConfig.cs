@@ -259,6 +259,8 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
         b.Property(x => x.TakenByUserId).IsRequired().HasMaxLength(450);
         b.Property(x => x.AssignedWaiterUserId).HasMaxLength(450);
         b.Property(x => x.CancelledByUserId).HasMaxLength(450);
+        b.Property(x => x.RestoredByUserId).HasMaxLength(450);
+        b.Property(x => x.RestoredCancelledByUserId).HasMaxLength(450);
         b.Property(x => x.VoidedByUserId).HasMaxLength(450);
 
         b.Property(x => x.DiscountType)
@@ -278,6 +280,7 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
 
         b.Property(x => x.Notes).HasMaxLength(500);
         b.Property(x => x.CancelReason).HasMaxLength(200);
+        b.Property(x => x.RestoredCancelReason).HasMaxLength(200);
         b.Property(x => x.VoidReason).HasMaxLength(200);
         b.Property(x => x.IsVoided).IsRequired().HasDefaultValue(false);
 
