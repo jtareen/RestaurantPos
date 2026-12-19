@@ -100,10 +100,14 @@ builder.Services.AddScoped<MediaCleanupService>();
 // Users services
 builder.Services.AddScoped<UserAdminService>();
 builder.Services.AddScoped<UserSearchService>();
+// Singleton: the cookie check reads it on every request, and turning waiter sign-in off has to
+// reach every circuit.
+builder.Services.AddSingleton<WaiterSignInGate>();
 
 builder.Services.AddScoped<UserPreferenceService>();
 
 builder.Services.AddSingleton<OrderNotifier>();
+builder.Services.AddSingleton<HeldCartStore>();
 
 // Dashboard Service
 builder.Services.AddScoped<DashboardService>();
@@ -143,6 +147,7 @@ builder.Services.AddScoped<MenuVariantAdminService>();
 builder.Services.AddScoped<DealQueryService>();
 builder.Services.AddScoped<DealAdminService>();
 builder.Services.AddScoped<RecipeAdminService>();
+builder.Services.AddScoped<KitchenStationService>();
 // New: only used to pick delete-confirmation wording. Swap when customer_order exists.
 builder.Services.AddScoped<IOrderHistoryProbe, OrderHistoryProbe>();
 
@@ -157,8 +162,13 @@ builder.Services.AddScoped<OrderStatusService>();
 builder.Services.AddScoped<BusinessDayService>();
 builder.Services.AddScoped<OrderQueryService>();
 builder.Services.AddScoped<OrderAdminService>();
+builder.Services.AddScoped<RecycleBinQueryService>();
+builder.Services.AddScoped<RecycleBinAdminService>();
 builder.Services.AddScoped<OrderPrintService>();
 builder.Services.AddScoped<OrderStageService>();
+builder.Services.AddScoped<WaiterPickMemory>();
+builder.Services.AddScoped<SettlementQueryService>();
+builder.Services.AddScoped<SettlementAdminService>();
 
 // Inventory Module
 builder.Services.AddScoped<StockService>();
@@ -233,6 +243,9 @@ builder.Services.AddAuthentication(options =>
     options.DefaultSignInScheme = IdentityConstants.ExternalScheme;
 })
     .AddIdentityCookies();
+
+// After AddIdentityCookies, so it wraps Identity's own security-stamp check rather than losing it.
+builder.Services.ConfigureApplicationCookie(WaiterSignInCookieCheck.Apply);
 
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
     ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
@@ -323,6 +336,18 @@ catch (Exception ex)
 {
     app.Services.GetRequiredService<ILogger<Program>>()
         .LogError(ex, "Couldn't load backup settings");
+}
+
+// Defaults to allowing waiters if this fails, which is how every restaurant runs until the owner
+// turns it off.
+try
+{
+    await app.Services.GetRequiredService<WaiterSignInGate>().ReloadAsync();
+}
+catch (Exception ex)
+{
+    app.Services.GetRequiredService<ILogger<Program>>()
+        .LogError(ex, "Couldn't load the waiter sign-in setting");
 }
 
 // Startup work, not middleware: create the media folders before anything can upload into them.

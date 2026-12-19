@@ -10,6 +10,12 @@ public interface IReceiptPrinter
     /// </summary>
     Task<PrintResult> PrintAsync(PrintDocument document, CancellationToken ct = default);
 
+    /// <summary>
+    /// Same, on a printer the caller has already chosen rather than the one the document's role
+    /// points at. How one kitchen's ticket reaches that kitchen's printer.
+    /// </summary>
+    Task<PrintResult> PrintAsync(PrintDocument document, PrinterConfig? config, CancellationToken ct = default);
+
     /// <summary>Prints an alignment slip. Wired to the test button on the settings page.</summary>
     Task<PrintResult> TestAsync(PrintRole role, CancellationToken ct = default);
 }
@@ -39,10 +45,12 @@ public sealed class ReceiptPrinter : IReceiptPrinter
         _transports = transports.ToDictionary(t => t.Connection, t => t);
     }
 
-    public async Task<PrintResult> PrintAsync(PrintDocument document, CancellationToken ct = default)
-    {
-        var config = _config.Resolve(document.Role);
+    public Task<PrintResult> PrintAsync(PrintDocument document, CancellationToken ct = default) =>
+        PrintAsync(document, _config.Resolve(document.Role), ct);
 
+    public async Task<PrintResult> PrintAsync(
+        PrintDocument document, PrinterConfig? config, CancellationToken ct = default)
+    {
         if (config is null)
         {
             var role = document.Role == PrintRole.Kot ? "kitchen" : "bill";

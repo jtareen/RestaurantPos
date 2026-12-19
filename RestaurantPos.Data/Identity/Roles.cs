@@ -8,6 +8,7 @@ public static class Roles
 {
     public const string Owner = "Owner";
     public const string Waiter = "Waiter";
+    public const string Manager = "Manager";
 
-    public static readonly string[] All = [Owner, Waiter];
+    public static readonly string[] All = [Owner, Waiter, Manager];
 }

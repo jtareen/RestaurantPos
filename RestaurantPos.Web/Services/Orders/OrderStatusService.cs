@@ -45,8 +45,13 @@ public sealed class OrderStatusService(
     /// The status commits first and the KOT prints afterwards: if the kitchen printer is off,
     /// the order is still correctly in <c>preparing</c> and the reprint button works.
     /// </summary>
-    public async Task<(OperationResult Result, PrintResult Print)> ConfirmAsync(
-        int orderId, CancellationToken ct = default)
+    /// <param name="assignedWaiterUserId">
+    /// The waiter picked at the till, or null for the counter. Stored together with the
+    /// transition, so the first KOT already carries the name. Never replaces a waiter the order
+    /// already has: a waiter's own order from their pad stays theirs.
+    /// </param>
+    public async Task<(OperationResult Result, KotOutcome Kot)> ConfirmAsync(
+        int orderId, string? assignedWaiterUserId = null, CancellationToken ct = default)
     {
         var first = await stages.FirstAsync(ct);
 
@@ -54,8 +59,17 @@ public sealed class OrderStatusService(
         {
             return (OperationResult.Fail(
                 "NoStages", "No workflow stages are set up. Add one in Settings first."),
-                PrintResult.Ok());
+                new KotOutcome(false, 0, 0, 0, PrintResult.Ok()));
         }
+
+        if (assignedWaiterUserId is not null)
+        {
+            var check = await CheckWaiterAsync(assignedWaiterUserId, ct);
+
+            if (!check.Succeeded) return (check, new KotOutcome(false, 0, 0, 0, PrintResult.Ok()));
+        }
+
+        var creatorWaiterId = await CreatorWaiterAsync(orderId, ct);
 
         var move = await TransitionAsync(
             orderId,
@@ -67,14 +81,68 @@ public sealed class OrderStatusService(
                 o.ConfirmedAtUtc = now;
                 o.OrderStageId = first.Id;
                 o.StageEnteredAtUtc = now;
+                o.AssignedWaiterUserId ??= creatorWaiterId ?? assignedWaiterUserId;
             },
-            ct);
+            ct,
+            managerAllowed: true);
 
-        if (!move.Succeeded) return (move, PrintResult.Ok());
+        if (!move.Succeeded) return (move, new KotOutcome(false, 0, 0, 0, PrintResult.Ok()));
 
         var kot = await printing.PrintKotAsync(orderId, ct);
 
-        return (OperationResult.Success, kot.Print);
+        return (OperationResult.Success, kot);
+    }
+
+    /// <summary>
+    /// A waiter is only accepted while assignment is on, so with it off the column is never
+    /// written and every ticket prints as it always has.
+    /// </summary>
+    private async Task<OperationResult> CheckWaiterAsync(string waiterUserId, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var assignOn = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
+
+        if (!assignOn)
+        {
+            return OperationResult.Fail(
+                "AssignOff", "Waiter assignment was just turned off. Send it again.");
+        }
+
+        return await OrderAdminService.IsAssignableWaiterAsync(db, waiterUserId, ct)
+            ? OperationResult.Success
+            : OperationResult.Fail("WaiterInvalid", "That waiter isn't available. Pick another.");
+    }
+
+    /// <summary>
+    /// The creator, when assignment is on and a waiter took this order on their pad but nothing
+    /// was stored, because it was taken before the owner turned assignment on. Stored at confirm
+    /// so the order carries a real link to its waiter, not only a name worked out at print time.
+    /// </summary>
+    private async Task<string?> CreatorWaiterAsync(int orderId, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var assignOn = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
+
+        if (!assignOn) return null;
+
+        var creatorId = await db.Set<CustomerOrder>().AsNoTracking()
+            .Where(o => o.Id == orderId && o.AssignedWaiterUserId == null)
+            .Select(o => o.TakenByUserId)
+            .FirstOrDefaultAsync(ct);
+
+        if (creatorId is null) return null;
+
+        return (await OrderWaiterName.WaiterIdsAsync(db, [creatorId], ct)).Contains(creatorId)
+            ? creatorId
+            : null;
     }
 
     /// <summary>
@@ -88,7 +156,7 @@ public sealed class OrderStatusService(
     {
         var (userId, isOwner) = await currentUser.GetAsync();
 
-        if (userId is null || !isOwner)
+        if (userId is null || (!isOwner && !await currentUser.IsManagerAsync()))
         {
             return (OperationResult.Fail("Forbidden", "Only the owner can send items to the kitchen."),
                 new KotOutcome(false, 0, 0, 0, PrintResult.Ok()));
@@ -97,6 +165,91 @@ public sealed class OrderStatusService(
         var kot = await printing.PrintKotAsync(orderId, ct);
 
         return (OperationResult.Success, kot);
+    }
+
+    /// <summary>
+    /// Prints a batch again for just the kitchens whose ticket failed. The same people who may
+    /// send items to the kitchen may retry them.
+    /// </summary>
+    public async Task<(OperationResult Result, KotOutcome Kot)> RetryKotAsync(
+        int orderId, int batchNo, IReadOnlyCollection<int?> kitchens, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null || (!isOwner && !await currentUser.IsManagerAsync()))
+        {
+            return (OperationResult.Fail("Forbidden", "Only the owner can send items to the kitchen."),
+                new KotOutcome(false, 0, 0, 0, PrintResult.Ok()));
+        }
+
+        var kot = await printing.RetryKotAsync(orderId, batchNo, kitchens, ct);
+
+        return (OperationResult.Success, kot);
+    }
+
+    /// <summary>
+    /// Prints earlier batches again, marked DUPLICATE. The same people who may send items to the
+    /// kitchen may reprint them, and only while the order is live: a closed order has nothing
+    /// left for the kitchen to make.
+    /// </summary>
+    /// <param name="batchNo">One batch, or null for every batch, oldest first.</param>
+    /// <param name="kitchens">Only these kitchens (null is the default kitchen), or null for all.</param>
+    public async Task<(OperationResult Result, PrintResult Print)> ReprintKotAsync(
+        int orderId, int? batchNo, IReadOnlyCollection<int?>? kitchens, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null || (!isOwner && !await currentUser.IsManagerAsync()))
+        {
+            return (OperationResult.Fail("Forbidden", "Only the owner can reprint a KOT."), PrintResult.Ok());
+        }
+
+        await using (var db = await factory.CreateDbContextAsync(ct))
+        {
+            var status = await db.Set<CustomerOrder>().AsNoTracking()
+                .Where(o => o.Id == orderId)
+                .Select(o => (OrderStatus?)o.Status)
+                .FirstOrDefaultAsync(ct);
+
+            if (status is null)
+            {
+                return (OperationResult.Fail("NotFound", "That order no longer exists."), PrintResult.Ok());
+            }
+
+            if (!IsLive(status.Value))
+            {
+                return (OperationResult.Fail("Closed", "That order is closed."), PrintResult.Ok());
+            }
+        }
+
+        var batches = (await printing.ListKotBatchesAsync(orderId, ct))
+            .Where(b => batchNo is null || b.BatchNo == batchNo)
+            .Where(b => kitchens is null || b.Kitchens.Any(k => kitchens.Contains(k.KitchenStationId)))
+            .ToList();
+
+        if (batches.Count == 0)
+        {
+            return (OperationResult.Fail("Empty", "There's nothing in that batch for the kitchen."),
+                PrintResult.Ok());
+        }
+
+        var errors = new List<string>();
+
+        // Every batch is tried even when one fails, as every kitchen is within a batch.
+        foreach (var batch in batches)
+        {
+            var print = await printing.ReprintKotAsync(orderId, batch.BatchNo, kitchens, ct);
+
+            if (!print.Succeeded)
+            {
+                errors.Add(batches.Count == 1
+                    ? print.Error ?? "The printer didn't answer."
+                    : $"Batch {batch.BatchNo}: {print.Error}");
+            }
+        }
+
+        return (OperationResult.Success,
+            errors.Count == 0 ? PrintResult.Ok() : PrintResult.Fail(string.Join(" ", errors)));
     }
 
     /// <summary>
@@ -134,7 +287,8 @@ public sealed class OrderStatusService(
                 "BadTransition", "That order isn't in the workflow — refresh and try again."), null);
         }
 
-        if (!isOwner)
+        // A manager moves any order through the workflow, like the owner.
+        if (!isOwner && !await currentUser.IsManagerAsync())
         {
             if (order.TakenByUserId != userId)
             {
@@ -172,11 +326,42 @@ public sealed class OrderStatusService(
     /// Allowed from any stage, not only the last: at a take-away counter the customer pays when
     /// the food is handed over, and making someone tap through three stages first would only
     /// train them to tap through screens. Paying early is a decision, not a mistake.
+    ///
+    /// Whether the receipt prints is the owner's setting, decided here rather than in the dialog:
+    /// <paramref name="printReceipt"/> only counts when the setting is Ask.
     /// </summary>
-    public async Task<(OperationResult Result, PrintResult Print)> CompleteAsync(
-        int orderId, CancellationToken ct = default)
+    public async Task<(OperationResult Result, PrintResult Print, bool ReceiptPrinted)> CompleteAsync(
+        int orderId, bool printReceipt = true, CancellationToken ct = default)
     {
-        var move = await TransitionAsync(
+        var move = await MarkPaidAsync(orderId, ct);
+
+        if (!move.Succeeded) return (move, PrintResult.Ok(), false);
+
+        // Read after the payment commits, so the setting at the moment of payment wins over
+        // whatever the dialog showed when it opened.
+        var mode = await ReceiptPrintModeAsync(ct);
+
+        var shouldPrint = mode switch
+        {
+            ReceiptPrintMode.Never => false,
+            ReceiptPrintMode.Ask => printReceipt,
+            _ => true
+        };
+
+        if (!shouldPrint) return (OperationResult.Success, PrintResult.Ok(), false);
+
+        var print = await printing.PrintBillAsync(orderId, isProforma: false, ct: ct);
+
+        return (OperationResult.Success, print, true);
+    }
+
+    /// <summary>
+    /// The payment itself, without the receipt. <see cref="CompleteAsync"/> and waiter settlement
+    /// both go through here, so there is one set of rules for marking an order paid; settlement
+    /// only leaves out the receipt, because the customer has long gone.
+    /// </summary>
+    public async Task<OperationResult> MarkPaidAsync(int orderId, CancellationToken ct = default) =>
+        await TransitionAsync(
             orderId,
             from: [OrderStatus.InProgress],
             to: OrderStatus.Completed,
@@ -186,13 +371,6 @@ public sealed class OrderStatusService(
             guard: order => order.Items.Any(l => !l.IsVoided)
                 ? null
                 : OperationResult.Fail("Empty", "There's nothing left on this order to pay for."));
-
-        if (!move.Succeeded) return (move, PrintResult.Ok());
-
-        var print = await printing.PrintBillAsync(orderId, isProforma: false, ct: ct);
-
-        return (OperationResult.Success, print);
-    }
 
     /// <summary>
     /// Cancels a live order. No money ever changed hands, so it is excluded from every sales
@@ -208,6 +386,13 @@ public sealed class OrderStatusService(
         var (userId, isOwner) = await currentUser.GetAsync();
 
         if (userId is null) return (OperationResult.Fail("Forbidden", "You're not signed in."), PrintResult.Ok());
+
+        // Refused outright, before the waiter rules below: a manager is not a waiter, and would
+        // otherwise be allowed to cancel early-stage orders they happened to take.
+        if (!isOwner && await currentUser.IsManagerAsync())
+        {
+            return (OperationResult.Fail("Forbidden", "Only the owner can cancel an order."), PrintResult.Ok());
+        }
 
         await using var db = await factory.CreateDbContextAsync(ct);
 
@@ -341,6 +526,19 @@ public sealed class OrderStatusService(
         return OperationResult.Success;
     }
 
+    // ---- helpers ----
+
+    /// <summary>A missing settings row prints, as payment always did.</summary>
+    private async Task<ReceiptPrintMode> ReceiptPrintModeAsync(CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => (ReceiptPrintMode?)s.ReceiptPrintMode)
+            .FirstOrDefaultAsync(ct) ?? ReceiptPrintMode.Always;
+    }
+
     // ---- shared transition ----
 
     private async Task<OperationResult> TransitionAsync(
@@ -350,13 +548,17 @@ public sealed class OrderStatusService(
         bool ownerOnly,
         Action<CustomerOrder, DateTime> stamp,
         CancellationToken ct,
-        Func<CustomerOrder, OperationResult?>? guard = null)
+        Func<CustomerOrder, OperationResult?>? guard = null,
+        bool managerAllowed = false)
     {
         var (userId, isOwner) = await currentUser.GetAsync();
 
         if (userId is null) return OperationResult.Fail("Forbidden", "You're not signed in.");
 
-        if (ownerOnly && !isOwner)
+        // Only the transitions that opt in treat a manager like the owner. Payment does not.
+        var actsAsOwner = isOwner || (managerAllowed && await currentUser.IsManagerAsync());
+
+        if (ownerOnly && !actsAsOwner)
         {
             return OperationResult.Fail("Forbidden", "Only the owner can do that.");
         }
@@ -369,7 +571,7 @@ public sealed class OrderStatusService(
 
         if (order is null) return OperationResult.Fail("NotFound", "That order no longer exists.");
 
-        if (!isOwner && order.TakenByUserId != userId)
+        if (!actsAsOwner && order.TakenByUserId != userId)
         {
             return OperationResult.Fail("Forbidden", "That's another waiter's order.");
         }

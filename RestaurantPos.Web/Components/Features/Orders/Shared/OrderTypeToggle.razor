@@ -1,0 +1,38 @@
+@* Dine-in or take-away for a counter-mode order, which has no table to say which it is.
+
+   Dine-in is the default because most counter orders are eaten in and carried out by a waiter;
+   printing "Take-away" on those would have the kitchen pack food that is going to a table. Only
+   a new order shows it: order type cannot change once the order exists. *@
+
+@* The key is named in the tooltip, as on the eye button beside it in the POS bar. *@
+<div class="otype" role="group" aria-label="Order type"
+     title="@(ShowKeyHint ? "Dine-in / Take-away (Insert)" : "Dine-in / Take-away")">
+    <button type="button" class="otype-btn @(Value == OrderType.DineIn ? "is-on" : null)"
+            disabled="@Disabled"
+            @onclick="() => SetAsync(OrderType.DineIn)">
+        Dine-in
+    </button>
+
+    <button type="button" class="otype-btn @(Value == OrderType.TakeAway ? "is-on" : null)"
+            disabled="@Disabled"
+            @onclick="() => SetAsync(OrderType.TakeAway)">
+        Take-away
+    </button>
+</div>
+
+@code {
+    [Parameter] public OrderType Value { get; set; } = OrderType.DineIn;
+    [Parameter] public EventCallback<OrderType> ValueChanged { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>Names Insert in the tooltip. The counter POS only: a phone has no Insert key.</summary>
+    [Parameter] public bool ShowKeyHint { get; set; }
+
+    private async Task SetAsync(OrderType type)
+    {
+        if (Disabled || type == Value) return;
+
+        await ValueChanged.InvokeAsync(type);
+    }
+}

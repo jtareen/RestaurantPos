@@ -55,6 +55,12 @@ public class RestaurantSettingsConfig : IEntityTypeConfiguration<RestaurantSetti
 
             t.HasCheckConstraint("ck_settings_purchase_tax_rate_range",
                 "purchase_tax_rate IS NULL OR (purchase_tax_rate >= 0 AND purchase_tax_rate <= 100)");
+
+            t.HasCheckConstraint("ck_settings_receipt_print_mode",
+                EnumSql.In<ReceiptPrintMode>("receipt_print_mode"));
+
+            t.HasCheckConstraint("ck_settings_service_mode",
+                EnumSql.In<ServiceMode>("service_mode"));
         });
 
         b.HasKey(x => x.Id);
@@ -80,6 +86,27 @@ public class RestaurantSettingsConfig : IEntityTypeConfiguration<RestaurantSetti
         b.Property(x => x.PurchaseTaxMode)
             .HasConversion(new SnakeCaseEnumConverter<TaxMode>())
             .HasMaxLength(10);
+
+        // Default true for existing rows. The sentinel matches the CLR default, so EF still sends
+        // an explicit false on insert instead of leaving it to the column default.
+        b.Property(x => x.WaitersCanSignIn).IsRequired().HasDefaultValue(true).HasSentinel(true);
+
+        // Default false for existing rows: today's behaviour, no waiter picker.
+        b.Property(x => x.AssignWaiterToOrders).IsRequired().HasDefaultValue(false);
+
+        // Default 'always' for existing rows: today's behaviour. Always is also the CLR default
+        // and the sentinel, so a new row left at Always takes the column default — the same value.
+        b.Property(x => x.ReceiptPrintMode)
+            .HasConversion(new SnakeCaseEnumConverter<ReceiptPrintMode>())
+            .IsRequired().HasMaxLength(10)
+            .HasDefaultValue(ReceiptPrintMode.Always).HasSentinel(ReceiptPrintMode.Always);
+
+        // Default 'tables' for existing rows: today's till. Same default-and-sentinel pairing as
+        // the receipt print mode above.
+        b.Property(x => x.ServiceMode)
+            .HasConversion(new SnakeCaseEnumConverter<ServiceMode>())
+            .IsRequired().HasMaxLength(10)
+            .HasDefaultValue(ServiceMode.Tables).HasSentinel(ServiceMode.Tables);
     }
 }
 
@@ -152,9 +179,13 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
             // Postgres composite FKs default to MATCH SIMPLE, which skips enforcement
             // entirely when any column is NULL. Without this, a take-away order could
             // carry a stray dining_table_id and the FK would not object.
+            //
+            // No placement at all is valid for either type: that is a counter-mode order, eaten
+            // in or taken away. A table still never comes without its area, and take-away still
+            // never has either.
             t.HasCheckConstraint("ck_order_area_by_type", """
                 (order_type = 'dine_in' AND area_id IS NOT NULL)
-                OR (order_type = 'take_away' AND area_id IS NULL AND dining_table_id IS NULL)
+                OR (area_id IS NULL AND dining_table_id IS NULL)
                 """);
 
             t.HasCheckConstraint("ck_order_cancelled_shape", """
@@ -226,7 +257,10 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
             .IsRequired().HasMaxLength(20);
 
         b.Property(x => x.TakenByUserId).IsRequired().HasMaxLength(450);
+        b.Property(x => x.AssignedWaiterUserId).HasMaxLength(450);
         b.Property(x => x.CancelledByUserId).HasMaxLength(450);
+        b.Property(x => x.RestoredByUserId).HasMaxLength(450);
+        b.Property(x => x.RestoredCancelledByUserId).HasMaxLength(450);
         b.Property(x => x.VoidedByUserId).HasMaxLength(450);
 
         b.Property(x => x.DiscountType)
@@ -246,6 +280,7 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
 
         b.Property(x => x.Notes).HasMaxLength(500);
         b.Property(x => x.CancelReason).HasMaxLength(200);
+        b.Property(x => x.RestoredCancelReason).HasMaxLength(200);
         b.Property(x => x.VoidReason).HasMaxLength(200);
         b.Property(x => x.IsVoided).IsRequired().HasDefaultValue(false);
 
@@ -272,6 +307,9 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
             .HasDatabaseName("ix_order_status");
 
         b.HasIndex(x => x.TakenByUserId).HasDatabaseName("ix_order_taken_by");
+
+        // Per-waiter settlement and the history filter look orders up by their waiter.
+        b.HasIndex(x => x.AssignedWaiterUserId).HasDatabaseName("ix_order_assigned_waiter");
 
         // The board groups live orders by stage, so this is the second half of the same query
         // ix_order_status serves.
@@ -315,6 +353,11 @@ public class CustomerOrderConfig : IEntityTypeConfiguration<CustomerOrder>
         b.HasOne<ApplicationUser>()
             .WithMany()
             .HasForeignKey(x => x.TakenByUserId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        b.HasOne<ApplicationUser>()
+            .WithMany()
+            .HasForeignKey(x => x.AssignedWaiterUserId)
             .OnDelete(DeleteBehavior.Restrict);
 
         b.HasOne<ApplicationUser>()

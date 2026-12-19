@@ -81,6 +81,83 @@ else
                     </div>
                 </ChildContent>
             </TablePanel>
+
+            @* ---------------- payment ---------------- *@
+
+            <div style="margin-top: 16px;">
+                <TablePanel Title="Payment" Subtitle="What happens when you take payment">
+
+                    <Actions>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Outlined.Save"
+                                   Disabled="@(_savingPayment || !PaymentChanged)"
+                                   OnClick="SavePaymentAsync">
+                            @(_savingPayment ? "Saving" : "Save")
+                        </MudButton>
+                    </Actions>
+
+                    <ChildContent>
+                        <div class="set-body">
+                            @if (_paymentCtx is not null)
+                            {
+                                <EditForm EditContext="_paymentCtx" OnValidSubmit="SavePaymentAsync">
+                                    <FormRadioGroup T="ReceiptPrintMode" Label="Print receipt on payment"
+                                                    Disabled="@_savingPayment"
+                                                    Options="ReceiptPrintModeOptions"
+                                                    @bind-Value="_payment.ReceiptPrintMode"
+                                                    For="@(() => _payment.ReceiptPrintMode)" />
+
+                                    <EnterSubmit />
+                                </EditForm>
+                            }
+
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="set-note">
+                                Ask shows a "Print receipt" box when you take payment, ticked. A
+                                paid bill can always be printed later from Order history.
+                            </MudAlert>
+                        </div>
+                    </ChildContent>
+                </TablePanel>
+            </div>
+
+            @* ---------------- service mode ---------------- *@
+
+            <div style="margin-top: 16px;">
+                <TablePanel Title="Service mode" Subtitle="How the till takes orders">
+
+                    <Actions>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Outlined.Save"
+                                   Disabled="@(_savingService || !ServiceChanged)"
+                                   OnClick="SaveServiceAsync">
+                            @(_savingService ? "Saving" : "Save")
+                        </MudButton>
+                    </Actions>
+
+                    <ChildContent>
+                        <div class="set-body">
+                            @if (_serviceCtx is not null)
+                            {
+                                <EditForm EditContext="_serviceCtx" OnValidSubmit="SaveServiceAsync">
+                                    <FormRadioGroup T="ServiceMode" Label="Orders are taken"
+                                                    Disabled="@_savingService"
+                                                    Options="ServiceModeOptions"
+                                                    @bind-Value="_service.ServiceMode"
+                                                    For="@(() => _service.ServiceMode)" />
+
+                                    <EnterSubmit />
+                                </EditForm>
+                            }
+
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="set-note">
+                                Counter skips the table picker. Orders are dine-in or take-away with
+                                no table, and the till goes back to an empty menu after each KOT.
+                                Your areas and tables are kept.
+                            </MudAlert>
+                        </div>
+                    </ChildContent>
+                </TablePanel>
+            </div>
         </div>
 
         @* ---------------- charges ---------------- *@
@@ -256,9 +333,70 @@ else
 
                 </TablePanel>
             </div>
+
+            @* ---------------- staff sign-in ---------------- *@
+
+            <div style="margin-top: 16px;">
+                <TablePanel Title="Staff sign-in" Subtitle="Who can sign in on their phone">
+
+                    <ChildContent>
+                        <div class="set-body">
+                            @* Saves on the switch, like the other on/off toggles in the app.
+                               Turning it off asks first, because it signs people out mid-shift. *@
+                            <MudSwitch T="bool" Color="Color.Primary" Size="Size.Small"
+                                       Label="Waiters can sign in"
+                                       Disabled="@_savingSignIn"
+                                       Value="@_waitersCanSignIn"
+                                       ValueChanged="OnWaitersCanSignInChanged" />
+
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="set-note">
+                                When off, waiters can't sign in with their PIN, and anyone signed
+                                in now is signed out. Waiter accounts are kept.
+                            </MudAlert>
+                        </div>
+                    </ChildContent>
+                </TablePanel>
+            </div>
+
+            @* ---------------- order waiter ---------------- *@
+
+            <div style="margin-top: 16px;">
+                <TablePanel Title="Order waiter" Subtitle="Who is serving each order">
+
+                    <ChildContent>
+                        <div class="set-body">
+                            @* Saves on the switch. No confirm either way: turning it on or off
+                               removes nothing, it only changes what the next order asks. *@
+                            <MudSwitch T="bool" Color="Color.Primary" Size="Size.Small"
+                                       Label="Assign a waiter to each order"
+                                       Disabled="@_savingAssign"
+                                       Value="@_assignWaiterToOrders"
+                                       ValueChanged="SaveAssignWaiterToOrdersAsync" />
+
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="set-note">
+                                When on, sending a new order to the kitchen asks which waiter is
+                                serving it. Their name prints on the KOT and bill. Waiters' own
+                                orders are assigned to them automatically.
+                            </MudAlert>
+                        </div>
+                    </ChildContent>
+                </TablePanel>
+            </div>
         </div>
     </div>
 }
+
+<AppDialog Visible="@_signInConfirmOpen" VisibleChanged="v => { if (!v) _signInConfirmOpen = false; }"
+           Title="Turn off waiter sign-in?"
+           ConfirmText="Turn off" ConfirmColor="Color.Error"
+           Busy="@_savingSignIn" BusyText="Saving"
+           OnConfirm="() => SaveWaitersCanSignInAsync(false)"
+           OnCancel="@(() => _signInConfirmOpen = false)">
+    <MudText Typo="Typo.body2">
+        Every waiter signed in now is signed out straight away, and nobody can sign in with a
+        PIN until you turn this back on.
+    </MudText>
+</AppDialog>
 
 <WorkflowStagesDialog Visible="@_workflowOpen"
                       VisibleChanged="v => _workflowOpen = v"
@@ -270,14 +408,37 @@ else
     private bool _workflowOpen;
     private bool _loading = true;
     private bool _savingIdentity, _savingCharges;
+    private bool _savingSignIn, _signInConfirmOpen, _waitersCanSignIn = true;
+    private bool _savingPayment;
+    private bool _savingAssign, _assignWaiterToOrders;
+    private bool _savingService;
 
     private IdentityModel _identity = new();
     private ChargesModel _charges = new();
+    private PaymentModel _payment = new();
+    private ServiceModel _service = new();
 
     private EditContext? _identityCtx;
     private EditContext? _chargesCtx;
+    private EditContext? _paymentCtx;
+    private EditContext? _serviceCtx;
     private ValidationMessageStore? _identityErrors;
     private ValidationMessageStore? _chargesErrors;
+    private ValidationMessageStore? _paymentErrors;
+    private ValidationMessageStore? _serviceErrors;
+
+    private static readonly IReadOnlyList<FormRadioOption<ReceiptPrintMode>> ReceiptPrintModeOptions =
+    [
+        new(ReceiptPrintMode.Always, "Always"),
+        new(ReceiptPrintMode.Ask, "Ask each time"),
+        new(ReceiptPrintMode.Never, "Never")
+    ];
+
+    private static readonly IReadOnlyList<FormRadioOption<ServiceMode>> ServiceModeOptions =
+    [
+        new(ServiceMode.Tables, "Tables"),
+        new(ServiceMode.Counter, "Counter")
+    ];
 
     /// <summary>Round number for the worked example. Rs 1,000 in paisa.</summary>
     private const int PreviewSubtotalPaisa = 100_000;
@@ -303,6 +464,12 @@ else
         PreviewSubtotalPaisa, _charges.TaxType, _charges.TaxValue);
 
     private int PreviewTotalPaisa => PreviewSubtotalPaisa + PreviewServicePaisa + PreviewTaxPaisa;
+
+    private bool PaymentChanged =>
+        _settings is not null && _payment.ReceiptPrintMode != _settings.ReceiptPrintMode;
+
+    private bool ServiceChanged =>
+        _settings is not null && _service.ServiceMode != _settings.ServiceMode;
 
     // Both charges are worked out on the items total here. Whether tax should instead apply to
     // the items plus service charge is an ordering rule the order module will settle; when it
@@ -370,6 +537,9 @@ else
 
         if (_settings is null) return;
 
+        _waitersCanSignIn = _settings.WaitersCanSignIn;
+        _assignWaiterToOrders = _settings.AssignWaiterToOrders;
+
         _identity = new IdentityModel
         {
             RestaurantName = _settings.RestaurantName,
@@ -387,8 +557,20 @@ else
             TaxValue = ValueFor(_settings.TaxType, _settings.TaxRate, _settings.TaxAmountPaisa)
         };
 
+        _payment = new PaymentModel
+        {
+            ReceiptPrintMode = _settings.ReceiptPrintMode
+        };
+
+        _service = new ServiceModel
+        {
+            ServiceMode = _settings.ServiceMode
+        };
+
         _identityCtx = StartForm(_identity, store => _identityErrors = store);
         _chargesCtx = StartForm(_charges, store => _chargesErrors = store);
+        _paymentCtx = StartForm(_payment, store => _paymentErrors = store);
+        _serviceCtx = StartForm(_service, store => _serviceErrors = store);
     }
 
     /// <summary>Whichever of the two columns the type says is in use, as the text the box shows.</summary>
@@ -484,6 +666,144 @@ else
         }
     }
 
+    private async Task SavePaymentAsync()
+    {
+        if (_savingPayment || !PaymentChanged || _paymentCtx is null || !_paymentCtx.Validate()) return;
+
+        _savingPayment = true;
+
+        try
+        {
+            var result = await SettingsAdmin.SetReceiptPrintModeAsync(_payment.ReceiptPrintMode);
+
+            if (!result.Succeeded)
+            {
+                ApplyServerErrors(_paymentCtx, _paymentErrors, result, PaymentFieldMap);
+                return;
+            }
+
+            Snackbar.Add("Payment setting saved", Severity.Success);
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save payment setting");
+            Snackbar.Add("Couldn't save that. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _savingPayment = false;
+        }
+    }
+
+    private async Task SaveServiceAsync()
+    {
+        if (_savingService || !ServiceChanged || _serviceCtx is null || !_serviceCtx.Validate()) return;
+
+        _savingService = true;
+
+        try
+        {
+            var result = await SettingsAdmin.SetServiceModeAsync(_service.ServiceMode);
+
+            if (!result.Succeeded)
+            {
+                ApplyServerErrors(_serviceCtx, _serviceErrors, result, ServiceFieldMap);
+                return;
+            }
+
+            Snackbar.Add("Service mode saved", Severity.Success);
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save service mode");
+            Snackbar.Add("Couldn't save that. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _savingService = false;
+        }
+    }
+
+    private async Task OnWaitersCanSignInChanged(bool on)
+    {
+        if (on)
+        {
+            await SaveWaitersCanSignInAsync(true);
+            return;
+        }
+
+        _signInConfirmOpen = true;
+    }
+
+    private async Task SaveWaitersCanSignInAsync(bool on)
+    {
+        if (_savingSignIn) return;
+
+        _savingSignIn = true;
+
+        try
+        {
+            var result = await SettingsAdmin.SetWaitersCanSignInAsync(on);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't save that. Try again."), Severity.Error);
+                return;
+            }
+
+            _waitersCanSignIn = on;
+            _signInConfirmOpen = false;
+
+            Snackbar.Add(
+                on ? "Waiters can sign in again" : "Waiter sign-in turned off. Waiters have been signed out.",
+                Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save waiter sign-in setting");
+            Snackbar.Add("Couldn't save that. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _savingSignIn = false;
+        }
+    }
+
+    private async Task SaveAssignWaiterToOrdersAsync(bool on)
+    {
+        if (_savingAssign) return;
+
+        _savingAssign = true;
+
+        try
+        {
+            var result = await SettingsAdmin.SetAssignWaiterToOrdersAsync(on);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't save that. Try again."), Severity.Error);
+                return;
+            }
+
+            _assignWaiterToOrders = on;
+
+            Snackbar.Add(
+                on ? "New orders will ask for a waiter" : "Waiter assignment turned off",
+                Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save waiter assignment setting");
+            Snackbar.Add("Couldn't save that. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _savingAssign = false;
+        }
+    }
+
     private static decimal? RateOrNull(ChargeType type, string raw) =>
         type == ChargeType.Percent && TryParseRate(raw, out var rate) ? rate : null;
 
@@ -526,6 +846,16 @@ else
         ["TaxAmountRequired"] = nameof(ChargesModel.TaxValue)
     };
 
+    private static readonly Dictionary<string, string> PaymentFieldMap = new()
+    {
+        ["InvalidReceiptPrintMode"] = nameof(PaymentModel.ReceiptPrintMode)
+    };
+
+    private static readonly Dictionary<string, string> ServiceFieldMap = new()
+    {
+        ["InvalidServiceMode"] = nameof(ServiceModel.ServiceMode)
+    };
+
     // ---- form models ----
 
     public sealed class IdentityModel
@@ -542,6 +872,16 @@ else
 
         /// <summary>Stored image key, set by the upload field. Nothing here is user-typed.</summary>
         public string? LogoPath { get; set; }
+    }
+
+    public sealed class PaymentModel
+    {
+        public ReceiptPrintMode ReceiptPrintMode { get; set; } = ReceiptPrintMode.Always;
+    }
+
+    public sealed class ServiceModel
+    {
+        public ServiceMode ServiceMode { get; set; } = ServiceMode.Tables;
     }
 
     public sealed class ChargesModel : IValidatableObject

@@ -1,0 +1,57 @@
+/* Rows follow the variant picker's, so the two pickers on the till read as one family. */
+.wp-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.5rem;
+    overflow: hidden;
+    /* Same budget as the punched-orders grid: grows with the list, stops short of the screen. */
+    max-height: max(14rem, calc(85vh - 16rem));
+    overflow-y: auto;
+}
+
+.wp-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.75rem;
+    border: 0;
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+    background: none;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+li:last-child .wp-row {
+    border-bottom: none;
+}
+
+.wp-row.is-on {
+    background: color-mix(in srgb, var(--mud-palette-primary) 8%, transparent);
+    box-shadow: inset 3px 0 0 0 var(--mud-palette-primary);
+}
+
+.wp-row:focus-visible {
+    outline: 2px solid var(--mud-palette-primary);
+    outline-offset: -2px;
+}
+
+.wp-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.wp-detail {
+    flex: 0 0 auto;
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+}

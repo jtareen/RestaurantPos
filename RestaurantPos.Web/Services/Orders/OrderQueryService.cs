@@ -74,7 +74,8 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             o.Items.Count(l => !l.IsVoided && l.KotPrintedAtUtc == null),
 
             // The subset the kitchen would actually be told about.
-            o.Items.Count(l => !l.IsVoided && l.KotPrintedAtUtc == null && l.SendsToKitchen)));
+            o.Items.Count(l => !l.IsVoided && l.KotPrintedAtUtc == null && l.SendsToKitchen),
+            o.AssignedWaiterUserId));
 
     // ---- one order ----
 
@@ -98,6 +99,7 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
                 o.DiningTableId,
                 TableCode = o.DiningTable != null ? o.DiningTable.Area.Prefix + o.DiningTable.Name : null,
                 o.TakenByUserId,
+                o.AssignedWaiterUserId,
                 o.Notes,
                 o.SubtotalPaisa,
                 o.DiscountType,
@@ -121,6 +123,11 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
 
         var lines = await ListLinesAsync(db, orderId, ct);
         var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
+        var assignedName = order.AssignedWaiterUserId is { } waiterId
+            ? await ResolveNameAsync(db, waiterId, ct)
+            : null;
+        var creatorIsWaiter = (await OrderWaiterName.WaiterIdsAsync(db, [order.TakenByUserId], ct))
+            .Contains(order.TakenByUserId);
 
         return new OrderDetail(
             order.Id, order.BusinessDayId, order.OrderNum, order.Status,
@@ -131,7 +138,8 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             order.ServiceChargeType, order.ServiceChargeRate, order.ServiceChargePaisa,
             order.TaxType, order.TaxRate, order.TaxPaisa,
             order.RoundingAdjustmentPaisa, order.TotalPaisa,
-            order.IsVoided, order.CreatedAtUtc, order.CompletedAtUtc, lines);
+            order.IsVoided, order.CreatedAtUtc, order.CompletedAtUtc, lines,
+            order.AssignedWaiterUserId, assignedName, creatorIsWaiter);
     }
 
     public async Task<IReadOnlyList<OrderLineRow>> ListLinesAsync(
@@ -287,6 +295,33 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             .ToListAsync(ct);
     }
 
+    /// <summary>
+    /// Who the waiter picker offers: every active waiter account, whether or not waiters can
+    /// sign in. A restaurant whose waiters have no phones still assigns them.
+    /// </summary>
+    public async Task<IReadOnlyList<AssignableWaiter>> ListAssignableWaitersAsync(
+        CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await OrderAdminService.AssignableWaiters(db)
+            .OrderBy(u => u.DisplayName)
+            .ThenBy(u => u.Id)
+            .Select(u => new AssignableWaiter(u.Id, u.DisplayName, u.WaiterCode))
+            .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Whether this user holds the Waiter role. An order a waiter created is theirs, so
+    /// confirming it never asks who is serving it.
+    /// </summary>
+    public async Task<bool> IsWaiterAsync(string userId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return (await OrderWaiterName.WaiterIdsAsync(db, [userId], ct)).Contains(userId);
+    }
+
     public async Task<int?> FindLiveOrderForTableAsync(int tableId, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -297,6 +332,98 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
                 && o.Status != OrderStatus.Cancelled)
             .Select(o => (int?)o.Id)
             .FirstOrDefaultAsync(ct);
+    }
+
+    // ---- held carts ----
+
+    /// <summary>
+    /// The name a held cart is listed under: the table code, the area, or the order type. Worked
+    /// out the way order history names a placement, so the two read alike.
+    /// </summary>
+    public async Task<string> PlacementLabelAsync(OrderPlacement placement, CancellationToken ct = default)
+    {
+        if (placement.OrderType == OrderType.TakeAway) return "Take-away";
+        if (placement.AreaId is null) return "Dine-in";
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        if (placement.TableId is { } tableId)
+        {
+            var table = await db.Set<DiningTable>().AsNoTracking()
+                .Where(t => t.Id == tableId)
+                .Select(t => t.Area.Prefix + t.Name)
+                .FirstOrDefaultAsync(ct);
+
+            if (table is not null) return table;
+        }
+
+        return await db.Set<Area>().AsNoTracking()
+            .Where(a => a.Id == placement.AreaId)
+            .Select(a => a.Name)
+            .FirstOrDefaultAsync(ct) ?? "Dine-in";
+    }
+
+    /// <summary>
+    /// Checks a held cart against the menu as it is now, by the same rules sending an order
+    /// applies, so a restored cart can never offer what sending would refuse. Each line comes back
+    /// with today's price, or with the reason it can't be sold.
+    /// </summary>
+    public async Task<IReadOnlyList<HeldLineCheck>> CheckHeldLinesAsync(
+        IReadOnlyList<HeldCartLine> lines, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var variantIds = lines.Where(l => l.Kind == CartLineKind.Item && l.VariantId is not null)
+            .Select(l => l.VariantId!.Value).Distinct().ToList();
+
+        var dealIds = lines.Where(l => l.Kind == CartLineKind.Deal && l.DealId is not null)
+            .Select(l => l.DealId!.Value).Distinct().ToList();
+
+        var variants = await db.Set<MenuItemVariant>().AsNoTracking()
+            .Where(v => variantIds.Contains(v.Id))
+            .Select(v => new
+            {
+                v.Id,
+                v.PricePaisa,
+                Sellable = v.IsAvailable && v.MenuItem.IsActive && v.MenuItem.IsAvailable
+            })
+            .ToDictionaryAsync(v => v.Id, ct);
+
+        var deals = await db.Set<Deal>().AsNoTracking()
+            .Where(d => dealIds.Contains(d.Id))
+            .Select(d => new
+            {
+                d.Id,
+                d.PricePaisa,
+                Sellable = d.IsAvailable && d.DealItems.Any()
+            })
+            .ToDictionaryAsync(d => d.Id, ct);
+
+        return lines
+            .Select(line =>
+            {
+                if (line.Kind == CartLineKind.Item)
+                {
+                    if (line.VariantId is null || !variants.TryGetValue(line.VariantId.Value, out var v))
+                    {
+                        return new HeldLineCheck(line, null, "no longer on the menu");
+                    }
+
+                    return v.Sellable
+                        ? new HeldLineCheck(line, v.PricePaisa, null)
+                        : new HeldLineCheck(line, null, "not available");
+                }
+
+                if (line.DealId is null || !deals.TryGetValue(line.DealId.Value, out var d))
+                {
+                    return new HeldLineCheck(line, null, "no longer on the menu");
+                }
+
+                return d.Sellable
+                    ? new HeldLineCheck(line, d.PricePaisa, null)
+                    : new HeldLineCheck(line, null, "not available");
+            })
+            .ToList();
     }
 
     // ---- menu, as the order pad sees it ----
@@ -413,6 +540,73 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             .ToListAsync(ct);
     }
 
+    // ---- codes ----
+
+    /// <summary>
+    /// Whether the POS should offer the code box at all. A restaurant that never set a code
+    /// should see the till exactly as it was.
+    /// </summary>
+    public async Task<bool> HasMenuCodesAsync(CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<MenuItemVariant>().AnyAsync(v => v.Code != null, ct)
+            || await db.Set<Deal>().AnyAsync(d => d.Code != null, ct);
+    }
+
+    /// <summary>
+    /// What a typed code means, or null when nothing holds it. A match that exists but cannot
+    /// be sold right now comes back with <see cref="CodeMatch.IsSellable"/> false, so the till
+    /// can say "off the menu" rather than "no such code" — the two need different fixes.
+    ///
+    /// Sellable follows the same rules as the menu grid, so a code can never add something the
+    /// tiles would not show.
+    /// </summary>
+    /// <param name="code">Already normalised: upper-case and trimmed.</param>
+    public async Task<CodeMatch?> FindByCodeAsync(string code, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var variant = await db.Set<MenuItemVariant>().AsNoTracking()
+            .Where(v => v.Code == code)
+            .Select(v => new CodeMatch(
+                CartLineKind.Item,
+                v.Id,
+                v.MenuItemId,
+                null,
+                v.MenuItem.NameEng,
+                v.MenuItem.NameUr,
+
+                // Named only when the dish has a choice of sizes, as the tiles do: a single-size
+                // dish added by tap carries no size name, and the two should read the same.
+                v.MenuItem.Variants.Count(x => x.IsAvailable) > 1 ? v.NameEng : null,
+                v.PricePaisa,
+                new List<string>(),
+                v.IsAvailable && v.MenuItem.IsActive && v.MenuItem.IsAvailable
+                    && v.MenuItem.MenuCategory.IsActive))
+            .FirstOrDefaultAsync(ct);
+
+        if (variant is not null) return variant;
+
+        return await db.Set<Deal>().AsNoTracking()
+            .Where(d => d.Code == code)
+            .Select(d => new CodeMatch(
+                CartLineKind.Deal,
+                null,
+                null,
+                d.Id,
+                d.NameEng,
+                d.NameUr,
+                null,
+                d.PricePaisa,
+                d.DealItems
+                    .OrderBy(c => c.Id)
+                    .Select(c => c.Quantity + " x " + c.MenuItemVariant.MenuItem.NameEng)
+                    .ToList(),
+                d.IsAvailable && d.DealItems.Any()))
+            .FirstOrDefaultAsync(ct);
+    }
+
     // ---- names ----
 
     /// <summary>
@@ -459,6 +653,44 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
 
         return rows
             .Select(r => r with { TakenByName = names.GetValueOrDefault(r.TakenByUserId, "") })
+            .ToList();
+    }
+
+    /// <summary>
+    /// <see cref="WithNamesAsync"/> plus <see cref="LiveOrderRow.WaiterName"/>, the name the
+    /// KOT and bill carry, by the rule in <see cref="OrderWaiterName"/>.
+    /// </summary>
+    public async Task<IReadOnlyList<LiveOrderRow>> WithWaiterNamesAsync(
+        IReadOnlyList<LiveOrderRow> rows, CancellationToken ct = default)
+    {
+        if (rows.Count == 0) return rows;
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var names = await ResolveNamesAsync(
+            db, rows.Select(r => r.TakenByUserId).Concat(rows.Select(r => r.AssignedWaiterUserId).OfType<string>()), ct);
+        var waiterIds = await OrderWaiterName.WaiterIdsAsync(db, rows.Select(r => r.TakenByUserId), ct);
+
+        var assignOn = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
+
+        return rows
+            .Select(r =>
+            {
+                var creator = names.GetValueOrDefault(r.TakenByUserId, "");
+
+                return r with
+                {
+                    TakenByName = creator,
+                    WaiterName = OrderWaiterName.For(
+                        r.AssignedWaiterUserId is { } id ? names.GetValueOrDefault(id, "") : null,
+                        creator,
+                        waiterIds.Contains(r.TakenByUserId),
+                        assignOn)
+                };
+            })
             .ToList();
     }
 }

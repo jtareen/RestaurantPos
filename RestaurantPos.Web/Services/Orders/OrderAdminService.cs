@@ -2,6 +2,7 @@
 using RestaurantPos.Data;
 using RestaurantPos.Data.Entities;
 using RestaurantPos.Data.Enums;
+using RestaurantPos.Data.Identity;
 using RestaurantPos.Web.Services.BusinessDays;
 using RestaurantPos.Web.Services.Common;
 using RestaurantPos.Web.Services.Inventory;
@@ -23,6 +24,10 @@ public sealed record SaveLinesOutcome(
 /// line it has not can be edited or deleted outright.** Deleting unprinted lines is what keeps
 /// bills readable — if every fat-finger correction left a struck-through row, the receipt would
 /// be unusable.
+///
+/// The first half of that rule is the owner's alone. A waiter can still edit and delete lines
+/// the kitchen has not seen, on their own orders; once a KOT has printed for a line, only the
+/// owner can cancel it.
 /// </summary>
 public sealed class OrderAdminService(
     IDbContextFactory<AppDbContext> factory,
@@ -44,7 +49,7 @@ public sealed class OrderAdminService(
         string? notes = null,
         CancellationToken ct = default)
     {
-        var (userId, _) = await currentUser.GetAsync();
+        var (userId, isOwner) = await currentUser.GetAsync();
 
         if (userId is null)
         {
@@ -86,6 +91,13 @@ public sealed class OrderAdminService(
             return (OperationResult.Fail("NoSettings", "Restaurant settings are missing."), 0);
         }
 
+        // A waiter's own order from their pad is theirs to serve, so it never needs the picker.
+        // Owners and managers creating here are assigned at the till when they send it.
+        var assignedWaiterId = settings.AssignWaiterToOrders
+            && !isOwner && !await currentUser.IsManagerAsync()
+                ? userId
+                : null;
+
         var orderNum = await NextOrderNumAsync(db, day.Id, ct);
 
         var order = new CustomerOrder
@@ -97,6 +109,7 @@ public sealed class OrderAdminService(
             AreaId = placement.AreaId,
             DiningTableId = placement.TableId,
             TakenByUserId = userId,
+            AssignedWaiterUserId = assignedWaiterId,
             Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim(),
             CreatedAtUtc = DateTime.UtcNow,
 
@@ -208,9 +221,11 @@ public sealed class OrderAdminService(
                 OperationResult.Fail("Closed", "That order is closed."), orderId, 0, 0, 0);
         }
 
+        var isManager = !isOwner && await currentUser.IsManagerAsync();
+
         // A waiter may edit their own orders throughout — a table asking for two more rotis
         // after the food arrives is completely normal, not an exception.
-        if (!isOwner && order.TakenByUserId != userId)
+        if (!isOwner && !isManager && order.TakenByUserId != userId)
         {
             return new SaveLinesOutcome(
                 OperationResult.Fail("Forbidden", "That's another waiter's order."), orderId, 0, 0, 0);
@@ -219,6 +234,24 @@ public sealed class OrderAdminService(
         var editable = order.Items
             .Where(l => l.KotPrintedAtUtc is null && !l.IsVoided && l.ParentOrderItemId is null)
             .ToList();
+
+        // A manager can add to any order but not take anything off it: once a line is saved,
+        // removing it or lowering its quantity is the owner's call. Checked before anything is
+        // changed, so a refused save leaves the order exactly as it was.
+        if (isManager)
+        {
+            var dropsLine = editable.Any(l => !cart.Any(c => c.OrderItemId == l.Id));
+            var lowersQuantity = cart.Any(c => c.OrderItemId is not null
+                && editable.FirstOrDefault(l => l.Id == c.OrderItemId) is { } existing
+                && c.Quantity < existing.Quantity);
+
+            if (dropsLine || lowersQuantity)
+            {
+                return new SaveLinesOutcome(
+                    OperationResult.Fail("Forbidden", "Only the owner can remove an item or reduce a quantity."),
+                    orderId, 0, 0, 0);
+            }
+        }
 
         // Licensing: once lapsed, an open order can still shrink (a fat-finger correction, a dish
         // the table no longer wants) but not grow. Checked before anything is changed, so a
@@ -320,7 +353,7 @@ public sealed class OrderAdminService(
     }
 
     /// <summary>
-    /// Cancels some or all of a line the kitchen has already printed.
+    /// Cancels some or all of a line the kitchen has already printed. Owner only.
     ///
     /// <paramref name="quantity"/> null, or equal to the line's own quantity, takes the whole
     /// line: it stays on the bill struck through and out of the subtotal. Anything less is a
@@ -336,12 +369,22 @@ public sealed class OrderAdminService(
     /// Voiding a deal header voids its components with it, in the same transaction, and only in
     /// full — a partial deal is not a cancellation, it is redefining the deal.
     /// </summary>
-    public async Task<OperationResult> VoidLineAsync(
+    /// <returns>
+    /// How many units this call took off, for the cancellation slip. 0 when nothing was taken.
+    /// </returns>
+    public async Task<(OperationResult Result, int Taken)> VoidLineAsync(
         int orderItemId, int? quantity, string? reason, CancellationToken ct = default)
     {
         var (userId, isOwner) = await currentUser.GetAsync();
 
-        if (userId is null) return OperationResult.Fail("Forbidden", "You're not signed in.");
+        if (userId is null) return (OperationResult.Fail("Forbidden", "You're not signed in."), 0);
+
+        // Owner only. Cancelling something the kitchen has started takes it off the bill, and
+        // that is not a waiter's decision.
+        if (!isOwner)
+        {
+            return (OperationResult.Fail("Forbidden", "Only the owner can cancel an item."), 0);
+        }
 
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -350,40 +393,35 @@ public sealed class OrderAdminService(
             .Include(l => l.Order).ThenInclude(o => o.Items)
             .FirstOrDefaultAsync(l => l.Id == orderItemId, ct);
 
-        if (line is null) return OperationResult.Fail("NotFound", "That line no longer exists.");
+        if (line is null) return (OperationResult.Fail("NotFound", "That line no longer exists."), 0);
 
         var order = line.Order;
 
         if (order.Status is OrderStatus.Completed or OrderStatus.Cancelled)
         {
-            return OperationResult.Fail("Closed", "That order is closed.");
-        }
-
-        if (!isOwner && order.TakenByUserId != userId)
-        {
-            return OperationResult.Fail("Forbidden", "That's another waiter's order.");
+            return (OperationResult.Fail("Closed", "That order is closed."), 0);
         }
 
         if (line.LineType == LineType.DealComponent)
         {
-            return OperationResult.Fail(
+            return (OperationResult.Fail(
                 "ComponentVoid",
-                "You can't remove one part of a deal. Void the whole deal and order the items separately.");
+                "You can't remove one part of a deal. Void the whole deal and order the items separately."), 0);
         }
 
-        if (line.IsVoided) return OperationResult.Success;
+        if (line.IsVoided) return (OperationResult.Success, 0);
 
         if (line.KotPrintedAtUtc is null)
         {
-            return OperationResult.Fail(
-                "NotPrinted", "The kitchen hasn't seen this yet — remove it from the cart instead.");
+            return (OperationResult.Fail(
+                "NotPrinted", "The kitchen hasn't seen this yet — remove it from the cart instead."), 0);
         }
 
         var remaining = line.Quantity - line.VoidedQuantity;
 
         if (remaining <= 0)
         {
-            return OperationResult.Fail("AlreadyVoided", "That line has already been cancelled.");
+            return (OperationResult.Fail("AlreadyVoided", "That line has already been cancelled."), 0);
         }
 
         var take = Math.Clamp(quantity ?? remaining, 1, remaining);
@@ -393,9 +431,9 @@ public sealed class OrderAdminService(
         // Family Deal is a different product rather than a smaller one.
         if (line.LineType == LineType.DealHeader && take < remaining)
         {
-            return OperationResult.Fail(
+            return (OperationResult.Fail(
                 "PartialDeal",
-                "A deal can only be cancelled whole. Cancel it and order the items separately.");
+                "A deal can only be cancelled whole. Cancel it and order the items separately."), 0);
         }
 
         var whole = line.VoidedQuantity + take >= line.Quantity;
@@ -442,7 +480,7 @@ public sealed class OrderAdminService(
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        return OperationResult.Success;
+        return (OperationResult.Success, take);
 
         static void Void(OrderItem item, DateTime now, string userId, string? reason)
         {
@@ -461,7 +499,8 @@ public sealed class OrderAdminService(
     {
         var (userId, isOwner) = await currentUser.GetAsync();
 
-        if (userId is null || !isOwner)
+        // The manager may discount at the till; removing one is the same call with type None.
+        if (userId is null || (!isOwner && !await currentUser.IsManagerAsync()))
         {
             return OperationResult.Fail("Forbidden", "Only the owner can apply a discount.");
         }
@@ -547,7 +586,8 @@ public sealed class OrderAdminService(
             return OperationResult.Fail("Closed", "That order is closed.");
         }
 
-        if (!isOwner && order.TakenByUserId != userId)
+        // A manager moves any order, like the owner.
+        if (!isOwner && order.TakenByUserId != userId && !await currentUser.IsManagerAsync())
         {
             return OperationResult.Fail("Forbidden", "That's another waiter's order.");
         }
@@ -578,7 +618,84 @@ public sealed class OrderAdminService(
         }
     }
 
+    /// <summary>
+    /// Changes which waiter a live order belongs to, or moves it to or from the counter (null).
+    /// Owner only, managers included in the refusal: it decides whose settlement the bill lands
+    /// in. Nothing is reprinted; later KOT batches and the bill carry the new name.
+    /// </summary>
+    public async Task<OperationResult> SetAssignedWaiterAsync(
+        int orderId, string? waiterUserId, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null || !isOwner)
+        {
+            return OperationResult.Fail("Forbidden", "Only the owner can change this.");
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var assignOn = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
+
+        // Off means the column is never written, which is what keeps every ticket as it was.
+        if (!assignOn)
+        {
+            return OperationResult.Fail(
+                "AssignOff", "Waiter assignment is turned off. Turn it on in Settings first.");
+        }
+
+        if (waiterUserId is not null && !await IsAssignableWaiterAsync(db, waiterUserId, ct))
+        {
+            return OperationResult.Fail("WaiterInvalid", "That waiter isn't available. Pick another.");
+        }
+
+        var order = await db.Set<CustomerOrder>().FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+        if (order is null) return OperationResult.Fail("NotFound", "That order no longer exists.");
+
+        if (order.Status is OrderStatus.Completed or OrderStatus.Cancelled)
+        {
+            return OperationResult.Fail("Closed", "That order is closed.");
+        }
+
+        // A waiter's own order always prints under their name, so the counter would have no
+        // visible effect. It can go to another waiter, not to the counter.
+        if (waiterUserId is null
+            && (await OrderWaiterName.WaiterIdsAsync(db, [order.TakenByUserId], ct)).Contains(order.TakenByUserId))
+        {
+            return OperationResult.Fail(
+                "WaiterOwnOrder", "A waiter's own order can't go to the counter. Pick a waiter.");
+        }
+
+        if (order.AssignedWaiterUserId == waiterUserId) return OperationResult.Success;
+
+        order.AssignedWaiterUserId = waiterUserId;
+
+        await db.SaveChangesAsync(ct);
+
+        return OperationResult.Success;
+    }
+
     // ---- helpers ----
+
+    /// <summary>
+    /// Active accounts in the Waiter role. The one definition shared by the picker's list and by
+    /// every write that accepts a waiter, so the service never stores someone the picker would
+    /// not have offered.
+    /// </summary>
+    internal static IQueryable<ApplicationUser> AssignableWaiters(AppDbContext db) =>
+        from user in db.Users.AsNoTracking()
+        join userRole in db.UserRoles on user.Id equals userRole.UserId
+        join role in db.Roles on userRole.RoleId equals role.Id
+        where role.Name == Roles.Waiter && user.IsActive
+        select user;
+
+    internal static Task<bool> IsAssignableWaiterAsync(
+        AppDbContext db, string userId, CancellationToken ct) =>
+        AssignableWaiters(db).AnyAsync(u => u.Id == userId, ct);
 
     private static async Task<OperationResult> ValidatePlacementAsync(
         AppDbContext db, OrderPlacement placement, int? excludeOrderId, CancellationToken ct)
@@ -592,6 +709,13 @@ public sealed class OrderAdminService(
 
         if (placement.AreaId is null)
         {
+            // Counter mode: dine-in with no table and no area, carried out by the waiter. Only
+            // allowed while the restaurant is in that mode, so Tables mode still insists on an area.
+            if (placement.TableId is null && await IsCounterModeAsync(db, ct))
+            {
+                return OperationResult.Success;
+            }
+
             return OperationResult.Fail("BadPlacement", "Pick an area first.");
         }
 
@@ -625,6 +749,12 @@ public sealed class OrderAdminService(
             ? OperationResult.Fail("TableOccupied", "That table already has an open order.")
             : OperationResult.Success;
     }
+
+    private static async Task<bool> IsCounterModeAsync(AppDbContext db, CancellationToken ct) =>
+        await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.ServiceMode)
+            .FirstOrDefaultAsync(ct) == ServiceMode.Counter;
 
     /// <summary>
     /// Turns cart drafts into ledger rows, snapshotting every field the row will ever need.

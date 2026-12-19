@@ -58,6 +58,38 @@ public class RestaurantSettings
     /// </summary>
     public TaxMode? PurchaseTaxMode { get; set; }
 
+    // --- Staff sign-in ---
+
+    /// <summary>
+    /// When false, PIN sign-in is refused and signed-in waiters are signed out. Waiter accounts
+    /// are untouched. On by default, so an update changes nothing until the owner turns it off.
+    /// </summary>
+    public bool WaitersCanSignIn { get; set; } = true;
+
+    /// <summary>
+    /// When true, sending a new order to the kitchen from the till asks which waiter is serving
+    /// it, and that waiter's name prints on the KOT and bill. Independent of
+    /// <see cref="WaitersCanSignIn"/>: a restaurant whose waiters have no phones can still assign
+    /// them. Off by default, so an update changes nothing until the owner turns it on.
+    /// </summary>
+    public bool AssignWaiterToOrders { get; set; }
+
+    // --- Payment ---
+
+    /// <summary>
+    /// Whether taking payment prints the final receipt. Always by default, so an update changes
+    /// nothing until the owner picks otherwise.
+    /// </summary>
+    public ReceiptPrintMode ReceiptPrintMode { get; set; } = ReceiptPrintMode.Always;
+
+    // --- Service ---
+
+    /// <summary>
+    /// Whether the till starts on the table picker or straight on the menu. Tables by default, so
+    /// an update changes nothing until the owner picks Counter.
+    /// </summary>
+    public ServiceMode ServiceMode { get; set; } = ServiceMode.Tables;
+
     public DateTime? UpdatedAtUtc { get; set; }
 }
 
@@ -117,7 +149,10 @@ public class CustomerOrder
 
     // --- Placement. Both mutable: an order can be moved between tables and areas. ---
 
-    /// <summary>Required for dine-in, null for take-away.</summary>
+    /// <summary>
+    /// Required for dine-in in Tables mode, null for take-away. Null on a counter-mode dine-in
+    /// order too, which has no table or area at all.
+    /// </summary>
     public int? AreaId { get; set; }
 
     /// <summary>Null for area-level overflow orders and all take-away.</summary>
@@ -125,6 +160,14 @@ public class CustomerOrder
 
     /// <summary>Not "WaiterId" - owners take orders too, and take-away is usually counter staff.</summary>
     public string TakenByUserId { get; set; } = "";
+
+    /// <summary>
+    /// The waiter serving the order, which is not always who typed it in: at the till the owner
+    /// or a manager punches orders for a waiter's table. Null means the counter, or that waiter
+    /// assignment was off when the order was sent. Only ever written while
+    /// RestaurantSettings.AssignWaiterToOrders is on.
+    /// </summary>
+    public string? AssignedWaiterUserId { get; set; }
 
     // --- Money. All integer paisa. Computed by the shared money helper, never inline. ---
 
@@ -176,6 +219,17 @@ public class CustomerOrder
 
     /// <summary>Optional. UI offers tappable chips plus free text.</summary>
     public string? CancelReason { get; set; }
+
+    // --- Restore from the recycle bin. The cancel stamps above must be cleared on a live order
+    //     (ck_order_cancelled_shape), so they are copied here first; otherwise restoring would
+    //     erase the only record that the order was ever cancelled. Only the latest
+    //     cancel/restore pair is kept. ---
+
+    public DateTime? RestoredAtUtc { get; set; }
+    public string? RestoredByUserId { get; set; }
+    public DateTime? RestoredCancelledAtUtc { get; set; }
+    public string? RestoredCancelledByUserId { get; set; }
+    public string? RestoredCancelReason { get; set; }
 
     // --- Void: money changed hands and is being reversed. Completed orders only. ---
 

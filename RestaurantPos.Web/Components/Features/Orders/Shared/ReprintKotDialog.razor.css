@@ -1,0 +1,47 @@
+.rk-label {
+    margin: 0 0 0.375rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--mud-palette-text-secondary);
+}
+
+/* Wraps rather than scrolls like the Move dialog's area tabs: an order rarely has more than a
+   few batches, and every one of them should be visible without a swipe. */
+.rk-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin-bottom: 0.75rem;
+}
+
+.rk-chip {
+    flex: 0 0 auto;
+    padding: 0.375rem 0.75rem;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 999px;
+    background: var(--mud-palette-surface);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--mud-palette-text-secondary);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+    .rk-chip.is-on {
+        border-color: var(--mud-palette-primary);
+        background: var(--mud-palette-primary);
+        color: #fff;
+    }
+
+    .rk-chip:focus-visible {
+        outline: 2px solid var(--mud-palette-primary);
+        outline-offset: 2px;
+    }
+
+.rk-note {
+    margin: 0.25rem 0 0;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--mud-palette-text-secondary);
+}

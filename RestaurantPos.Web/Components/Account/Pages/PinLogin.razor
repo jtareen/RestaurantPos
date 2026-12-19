@@ -4,10 +4,12 @@
 @using Microsoft.AspNetCore.Identity
 @using Microsoft.EntityFrameworkCore
 @using RestaurantPos.Data.Identity
+@using RestaurantPos.Web.Services.Users
 @inject UserManager<ApplicationUser> UserManager
 @inject SignInManager<ApplicationUser> SignInManager
 @inject IPasswordHasher<ApplicationUser> Hasher
 @inject IdentityRedirectManager RedirectManager
+@inject WaiterSignInGate WaiterSignIn
 @layout EmptyLayout
 
 <PageTitle>Waiter sign in</PageTitle>
@@ -75,14 +77,30 @@
         // so HttpContext.User is the check and RedirectTo is a real 302.
         if (HttpContext.User.Identity?.IsAuthenticated == true)
         {
-            RedirectManager.RedirectTo(HttpContext.User.IsInRole("Owner") ? "/" : "/tables");
+            RedirectManager.RedirectTo(HttpContext.User.IsInRole("Owner") ? "/" : "/order");
         }
 
         Input ??= new();
+
+        // Said up front, so nobody types a PIN only to be told afterwards.
+        if (!WaiterSignIn.WaitersCanSignIn)
+        {
+            _error = SignInTurnedOff;
+        }
     }
+
+    private const string SignInTurnedOff = "Waiter sign-in is turned off. Ask the owner.";
 
     private async Task SubmitAsync()
     {
+        // Checked before the account is looked up: the answer is the same for every code, and
+        // it must not count as a failed attempt towards lockout.
+        if (!WaiterSignIn.WaitersCanSignIn)
+        {
+            _error = SignInTurnedOff;
+            return;
+        }
+
         var code = Input.WaiterCode.Trim().ToUpperInvariant();
 
         var user = await UserManager.Users
@@ -126,7 +144,10 @@
 
         await UserManager.ResetAccessFailedCountAsync(user);
         await SignInManager.SignInAsync(user, isPersistent: true);
-        RedirectManager.RedirectTo("/tables");
+
+        // Straight to the order pad. This used to be /tables, which is an owner-only page, so
+        // every waiter's first screen after signing in was Access Denied.
+        RedirectManager.RedirectTo("/order");
     }
 
     public sealed class PinInput

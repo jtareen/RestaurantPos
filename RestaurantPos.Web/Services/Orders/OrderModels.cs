@@ -25,7 +25,9 @@ public sealed record LiveOrderRow(
     DateTime CreatedAtUtc,
     DateTime? ConfirmedAtUtc,
     int UnprintedLineCount,
-    int UnprintedKitchenLineCount)
+    int UnprintedKitchenLineCount,
+    string? AssignedWaiterUserId = null,
+    string? WaiterName = null)
 {
     /// <summary>
     /// The "modified" indicator, derived rather than stored. An order past confirmation that
@@ -134,7 +136,10 @@ public sealed record OrderDetail(
     bool IsVoided,
     DateTime CreatedAtUtc,
     DateTime? CompletedAtUtc,
-    IReadOnlyList<OrderLineRow> Lines)
+    IReadOnlyList<OrderLineRow> Lines,
+    string? AssignedWaiterUserId = null,
+    string? AssignedWaiterName = null,
+    bool CreatorIsWaiter = false)
 {
     public bool IsLive => Status is not (OrderStatus.Completed or OrderStatus.Cancelled);
 
@@ -293,3 +298,22 @@ public sealed record VariantChoice(
 {
     public string PriceText => Money.Format(PricePaisa);
 }
+
+/// <summary>
+/// What a POS code resolved to: one exact size, or a deal. Carries everything a cart line needs,
+/// so adding by code is the same line a tap would have made.
+/// </summary>
+public sealed record CodeMatch(
+    CartLineKind Kind,
+    int? VariantId,
+    int? MenuItemId,
+    int? DealId,
+    string NameEng,
+    string? NameUr,
+    string? VariantName,
+    int PricePaisa,
+    IReadOnlyList<string> ComponentLabels,
+    bool IsSellable);
+
+/// <summary>A row in the waiter picker: an active waiter account.</summary>
+public sealed record AssignableWaiter(string UserId, string DisplayName, string? WaiterCode);

@@ -4,6 +4,7 @@ using RestaurantPos.Data.Entities;
 using RestaurantPos.Data.Enums;
 using RestaurantPos.Web.Services.Common;
 using RestaurantPos.Web.Services.Media;
+using RestaurantPos.Web.Services.Users;
 
 namespace RestaurantPos.Web.Services.Settings;
 
@@ -12,7 +13,10 @@ namespace RestaurantPos.Web.Services.Settings;
 /// differently: identity is not snapshotted and so rewrites every reprint including old bills,
 /// while charges are snapshotted and so only reach future orders.
 /// </summary>
-public sealed class SettingsAdminService(IDbContextFactory<AppDbContext> factory)
+public sealed class SettingsAdminService(
+    IDbContextFactory<AppDbContext> factory,
+    CurrentUser currentUser,
+    WaiterSignInGate waiterSignIn)
 {
     /// <summary>
     /// Receipt header. Changing the phone number updates every reprint, past bills included —
@@ -105,6 +109,131 @@ public sealed class SettingsAdminService(IDbContextFactory<AppDbContext> factory
         settings.TaxRate = tax.Rate;
         settings.TaxAmountPaisa = tax.AmountPaisa;
 
+        settings.UpdatedAtUtc = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+
+        return OperationResult.Success;
+    }
+
+    /// <summary>
+    /// Whether waiters may sign in with their PIN. Turning it off also signs out every waiter
+    /// who is signed in now, rather than at their next revalidation. Owner only.
+    /// </summary>
+    public async Task<OperationResult> SetWaitersCanSignInAsync(
+        bool waitersCanSignIn, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null || !isOwner)
+        {
+            return OperationResult.Fail("Forbidden", "Only the owner can change this.");
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var settings = await LoadAsync(db, ct);
+        if (settings is null) return Missing;
+
+        settings.WaitersCanSignIn = waitersCanSignIn;
+        settings.UpdatedAtUtc = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+
+        // After the save, so the in-memory switch never says off while the row still says on.
+        waiterSignIn.Set(waitersCanSignIn);
+
+        return OperationResult.Success;
+    }
+
+    /// <summary>
+    /// Whether taking payment prints the final receipt. Read by OrderStatusService on every
+    /// payment, so it takes effect on the next one. Owner only.
+    /// </summary>
+    public async Task<OperationResult> SetReceiptPrintModeAsync(
+        ReceiptPrintMode mode, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null || !isOwner)
+        {
+            return OperationResult.Fail("Forbidden", "Only the owner can change this.");
+        }
+
+        // The value round-trips through the browser; an undefined one would trip the check
+        // constraint and surface as an unhandled database error instead of a message.
+        if (!Enum.IsDefined(mode))
+        {
+            return OperationResult.Fail("InvalidReceiptPrintMode", "Choose one of the options.");
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var settings = await LoadAsync(db, ct);
+        if (settings is null) return Missing;
+
+        settings.ReceiptPrintMode = mode;
+        settings.UpdatedAtUtc = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+
+        return OperationResult.Success;
+    }
+
+    /// <summary>
+    /// Whether sending a new order asks which waiter is serving it. Read by the order pages and
+    /// services at the moment of sending, so it takes effect on the next order. Owner only.
+    /// </summary>
+    public async Task<OperationResult> SetAssignWaiterToOrdersAsync(
+        bool assignWaiterToOrders, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null || !isOwner)
+        {
+            return OperationResult.Fail("Forbidden", "Only the owner can change this.");
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var settings = await LoadAsync(db, ct);
+        if (settings is null) return Missing;
+
+        settings.AssignWaiterToOrders = assignWaiterToOrders;
+        settings.UpdatedAtUtc = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+
+        return OperationResult.Success;
+    }
+
+    /// <summary>
+    /// Tables or Counter. Read by the order pages when they open and by order creation, so it
+    /// takes effect on the next order. Owner only. Live orders are left as they are either way.
+    /// </summary>
+    public async Task<OperationResult> SetServiceModeAsync(
+        ServiceMode mode, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null || !isOwner)
+        {
+            return OperationResult.Fail("Forbidden", "Only the owner can change this.");
+        }
+
+        // Same reason as the receipt print mode: an undefined value would reach the check
+        // constraint as a database error instead of a message.
+        if (!Enum.IsDefined(mode))
+        {
+            return OperationResult.Fail("InvalidServiceMode", "Choose one of the options.");
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var settings = await LoadAsync(db, ct);
+        if (settings is null) return Missing;
+
+        settings.ServiceMode = mode;
         settings.UpdatedAtUtc = DateTime.UtcNow;
 
         await db.SaveChangesAsync(ct);

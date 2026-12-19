@@ -1,0 +1,102 @@
+/* Same look as Order History: the two pages sit side by side in the menu and should read as one
+   family. */
+
+.rb-bill {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.rb-num {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.rb-reason {
+    display: block;
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.rb-total {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.rb-when {
+    display: flex;
+    flex-direction: column;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.rb-time {
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+/* ---- filter row ---- */
+
+.rb-filters {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+/* ---- expanded lines ---- */
+
+.rb-lines-cell {
+    padding: 0.25rem 1rem 0.75rem 2.5rem;
+    background: var(--mud-palette-background-gray);
+}
+
+.rb-lines {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.rb-line {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    padding: 0.25rem 0;
+    font-size: 0.875rem;
+}
+
+    .rb-line.is-component {
+        padding-left: 1.25rem;
+        color: var(--mud-palette-text-secondary);
+    }
+
+    /* Struck, not hidden: the line was on the order, and was cancelled before the order was. */
+    .rb-line.is-void .rb-line-name,
+    .rb-line.is-void .rb-line-total {
+        color: var(--mud-palette-text-secondary);
+        text-decoration: line-through;
+    }
+
+.rb-line-qty {
+    min-width: 2.25rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.rb-line-name {
+    flex: 1;
+}
+
+.rb-line-variant {
+    color: var(--mud-palette-text-secondary);
+}
+
+.rb-line-note {
+    display: block;
+    font-size: 0.75rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.rb-line-total {
+    font-variant-numeric: tabular-nums;
+}

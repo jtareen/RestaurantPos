@@ -7,6 +7,7 @@
 
 @inject OrderQueryService OrderQuery
 @inject OrderAdminService OrderAdmin
+@inject SettingsQueryService SettingsQuery
 @inject ILogger<PaymentDialog> Logger
 
 <AppDialog Visible="@Visible" VisibleChanged="OnVisibleChanged"
@@ -14,7 +15,8 @@
            Subtitle="@(Detail?.PlacementLabel ?? "")"
            ConfirmText="Confirm payment"
            BusyText="Taking payment" Busy="@Busy"
-           OnConfirm="() => OnConfirm.InvokeAsync()" OnCancel="CloseAsync">
+           HideActions="@(!AllowPayment)" ShowCloseButton="@(!AllowPayment)"
+           OnConfirm="() => OnConfirm.InvokeAsync(_printReceipt)" OnCancel="CloseAsync">
     @if (Visible)
     {
         @if (Detail is null)
@@ -126,6 +128,17 @@
                     <span>@Money.Format(Detail.TotalPaisa)</span>
                 </div>
             </div>
+
+            @* Only when the owner chose Ask. Under Always and Never there is nothing to decide
+               here, and the service ignores this box either way. *@
+            @if (AllowPayment && _receiptMode == ReceiptPrintMode.Ask)
+            {
+                <div class="pay-print">
+                    <MudCheckBox T="bool" @bind-Value="_printReceipt" Dense="true"
+                                 Color="Color.Primary" Disabled="@Busy"
+                                 Label="Print receipt" />
+                </div>
+            }
         }
     }
 </AppDialog>
@@ -137,8 +150,17 @@
     [Parameter] public int? OrderId { get; set; }
     [Parameter] public bool Busy { get; set; }
 
-    /// <summary>Raised when the owner confirms. The page completes the order and prints.</summary>
-    [Parameter] public EventCallback OnConfirm { get; set; }
+    /// <summary>
+    /// False for the manager: the bill and the discount box, but no payment button. The service
+    /// refuses a manager's payment regardless.
+    /// </summary>
+    [Parameter] public bool AllowPayment { get; set; } = true;
+
+    /// <summary>
+    /// Raised when the owner confirms, carrying whether the "Print receipt" box is ticked. The
+    /// page completes the order; the service decides whether that choice counts.
+    /// </summary>
+    [Parameter] public EventCallback<bool> OnConfirm { get; set; }
 
     /// <summary>Raised after a discount lands, so the page can refresh its board.</summary>
     [Parameter] public EventCallback OnDiscountChanged { get; set; }
@@ -148,6 +170,9 @@
     private ChargeType _type = ChargeType.None;
     private string _value = "";
     private string? _error;
+
+    private ReceiptPrintMode _receiptMode = ReceiptPrintMode.Always;
+    private bool _printReceipt = true;
 
     private int? _loadedId;
 
@@ -163,7 +188,28 @@
         if (OrderId is { } id && _loadedId != id)
         {
             _loadedId = id;
+            await LoadReceiptModeAsync();
             await LoadAsync(id);
+        }
+    }
+
+    /// <summary>
+    /// Once per opening, not on every reload after a discount, so the box starts ticked each time
+    /// and a choice made in it survives applying a discount.
+    /// </summary>
+    private async Task LoadReceiptModeAsync()
+    {
+        _printReceipt = true;
+
+        try
+        {
+            _receiptMode = await SettingsQuery.GetReceiptPrintModeAsync();
+        }
+        catch (Exception ex)
+        {
+            // No box is shown and the service prints by its own rule, so this is only cosmetic.
+            Logger.LogError(ex, "Failed to load the receipt print setting");
+            _receiptMode = ReceiptPrintMode.Always;
         }
     }
 

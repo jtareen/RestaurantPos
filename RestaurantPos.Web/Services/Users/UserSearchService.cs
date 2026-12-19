@@ -84,4 +84,63 @@ public sealed class UserSearchService(IDbContextFactory<AppDbContext> factory)
 
         return new PagedResult<ApplicationUser>(items, total);
     }
+
+    /// <summary>Same shape as <see cref="SearchWaitersAsync"/>, for the Manager role.</summary>
+    public async Task<PagedResult<ApplicationUser>> SearchManagersAsync(
+        string? term,
+        int page,
+        int pageSize,
+        string? sortBy = null,
+        bool descending = false,
+        CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var roleId = await db.Roles
+            .Where(r => r.Name == Roles.Manager)
+            .Select(r => r.Id)
+            .FirstOrDefaultAsync(ct);
+
+        if (roleId is null)
+        {
+            return PagedResult<ApplicationUser>.Empty;
+        }
+
+        var query =
+            from user in db.Users
+            join userRole in db.UserRoles on user.Id equals userRole.UserId
+            where userRole.RoleId == roleId
+            select user;
+
+        if (!string.IsNullOrWhiteSpace(term))
+        {
+            var pattern = $"%{term.Trim()}%";
+
+            query = query.Where(u =>
+                (u.DisplayName != null && EF.Functions.ILike(u.DisplayName, pattern)) ||
+                (u.UserName != null && EF.Functions.ILike(u.UserName, pattern)));
+        }
+
+        var total = await query.CountAsync(ct);
+
+        // Whitelist rather than reflection: sortBy comes from the browser.
+        IOrderedQueryable<ApplicationUser> ordered = (sortBy, descending) switch
+        {
+            ("username", false) => query.OrderBy(u => u.UserName),
+            ("username", true) => query.OrderByDescending(u => u.UserName),
+            ("status", false) => query.OrderBy(u => u.IsActive).ThenBy(u => u.DisplayName),
+            ("status", true) => query.OrderByDescending(u => u.IsActive).ThenBy(u => u.DisplayName),
+            (_, true) => query.OrderByDescending(u => u.DisplayName),
+            _ => query.OrderBy(u => u.DisplayName)
+        };
+
+        var items = await ordered
+            .ThenBy(u => u.Id)          // stable tiebreak so paging can't repeat a row
+            .Skip(page * pageSize)
+            .Take(pageSize)
+            .AsNoTracking()
+            .ToListAsync(ct);
+
+        return new PagedResult<ApplicationUser>(items, total);
+    }
 }

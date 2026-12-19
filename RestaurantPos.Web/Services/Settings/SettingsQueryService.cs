@@ -20,7 +20,11 @@ public sealed record RestaurantSettingsRow(
     ChargeType TaxType,
     decimal? TaxRate,
     int? TaxAmountPaisa,
-    DateTime? UpdatedAtUtc);
+    DateTime? UpdatedAtUtc,
+    bool WaitersCanSignIn,
+    ReceiptPrintMode ReceiptPrintMode,
+    bool AssignWaiterToOrders,
+    ServiceMode ServiceMode);
 
 public sealed class SettingsQueryService(IDbContextFactory<AppDbContext> factory)
 {
@@ -46,7 +50,54 @@ public sealed class SettingsQueryService(IDbContextFactory<AppDbContext> factory
                 s.TaxType,
                 s.TaxRate,
                 s.TaxAmountPaisa,
-                s.UpdatedAtUtc))
+                s.UpdatedAtUtc,
+                s.WaitersCanSignIn,
+                s.ReceiptPrintMode,
+                s.AssignWaiterToOrders,
+                s.ServiceMode))
             .FirstOrDefaultAsync(ct);
+    }
+
+    /// <summary>
+    /// The one column the payment dialog needs, to decide whether to show its "Print receipt"
+    /// box. Falls back to Always, today's behaviour, if the row is missing.
+    /// </summary>
+    public async Task<ReceiptPrintMode> GetReceiptPrintModeAsync(CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => (ReceiptPrintMode?)s.ReceiptPrintMode)
+            .FirstOrDefaultAsync(ct) ?? ReceiptPrintMode.Always;
+    }
+
+    /// <summary>
+    /// Whether sending a new order asks which waiter is serving it. Read by the order pages at
+    /// the moment of sending, so a change in Settings reaches the next order without a reload.
+    /// Falls back to false, today's behaviour, if the row is missing.
+    /// </summary>
+    public async Task<bool> GetAssignWaiterToOrdersAsync(CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => (bool?)s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct) ?? false;
+    }
+
+    /// <summary>
+    /// Whether the order pages start on the table picker or straight on the menu. Read when a
+    /// page opens. Falls back to Tables, today's behaviour, if the row is missing.
+    /// </summary>
+    public async Task<ServiceMode> GetServiceModeAsync(CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => (ServiceMode?)s.ServiceMode)
+            .FirstOrDefaultAsync(ct) ?? ServiceMode.Tables;
     }
 }

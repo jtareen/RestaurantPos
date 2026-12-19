@@ -9,6 +9,7 @@
 @inject OrderStageService Stages
 @inject OrderPrintService Printing
 @inject OrderNotifier Notifier
+@inject SettingsQueryService SettingsQuery
 @inject NavigationManager Nav
 @inject ISnackbar Snackbar
 @inject ILogger<LiveOrders> Logger
@@ -114,7 +115,8 @@
                                            OnPay="OpenPayment"
                                            OnCancel="RequestCancel"
                                            OnPrintBill="PrintBillAsync"
-                                           OnPrintNewItems="PrintNewItemsAsync" />
+                                           OnPrintNewItems="PrintNewItemsAsync"
+                                           OnReprintKot="RequestReprint" />
                         }
                     </div>
                 }
@@ -163,7 +165,8 @@
                                                        OnPay="OpenPayment"
                                                        OnCancel="RequestCancel"
                                                        OnPrintBill="PrintBillAsync"
-                                                       OnPrintNewItems="PrintNewItemsAsync" />
+                                                       OnPrintNewItems="PrintNewItemsAsync"
+                                                       OnReprintKot="RequestReprint" />
                                     }
                                 }
                             </div>
@@ -181,6 +184,14 @@
                  CurrentTableId="@_moveTarget?.TableId"
                  CurrentLabel="@_moveTarget?.PlacementLabel"
                  OnMoved="OnMovedAsync" />
+
+<ReprintKotDialog Visible="@_reprintOpen" VisibleChanged="v => { if (!v) _reprintOpen = false; }"
+                  OrderId="@(_reprintTarget?.Id ?? 0)"
+                  Subtitle="@(_reprintTarget is { } r ? $"#{r.OrderNum} · {r.PlacementLabel}" : null)" />
+
+<WaiterPickerDialog Visible="@_waiterPickOpen" VisibleChanged="v => _waiterPickOpen = v"
+                    Subtitle="@(_waiterPickTarget is { } t ? $"#{t.OrderNum} · {t.PlacementLabel}" : null)"
+                    OnPicked="OnWaiterPickedAsync" />
 
 <PaymentDialog Visible="@_payOpen" VisibleChanged="v => { if (!v) ClosePayment(); }"
                OrderId="@_payTarget?.Id" Busy="@_busy"
@@ -342,6 +353,12 @@
     private bool _moveOpen;
     private LiveOrderRow? _moveTarget;
 
+    private bool _reprintOpen;
+    private LiveOrderRow? _reprintTarget;
+
+    private bool _waiterPickOpen;
+    private LiveOrderRow? _waiterPickTarget;
+
     private bool _cancelOpen;
     private LiveOrderRow? _cancelTarget;
     private string? _cancelReason;
@@ -438,6 +455,14 @@
         _moveOpen = true;
     }
 
+    private void RequestReprint(LiveOrderRow order)
+    {
+        if (_busy) return;
+
+        _reprintTarget = order;
+        _reprintOpen = true;
+    }
+
     private async Task OnMovedAsync()
     {
         // Everyone's tables just changed, not only this board's — a waiter looking at the grid
@@ -478,10 +503,52 @@
 
     // ---- transitions ----
 
-    private async Task ConfirmAsync(LiveOrderRow order) =>
+    /// <summary>
+    /// With waiter assignment on, asks who is serving the order first, unless a waiter took it on
+    /// their pad and it is already theirs. Esc on the picker sends nothing.
+    /// </summary>
+    private async Task ConfirmAsync(LiveOrderRow order)
+    {
+        if (_busy) return;
+
+        bool assign;
+
+        try
+        {
+            assign = order.AssignedWaiterUserId is null
+                && await SettingsQuery.GetAssignWaiterToOrdersAsync()
+                && !await OrderQuery.IsWaiterAsync(order.TakenByUserId);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to read the waiter assignment setting");
+            Snackbar.Add("That didn't work. Try again.", Severity.Error);
+            return;
+        }
+
+        if (assign)
+        {
+            _waiterPickTarget = order;
+            _waiterPickOpen = true;
+            return;
+        }
+
+        await ConfirmAsync(order, null);
+    }
+
+    private async Task OnWaiterPickedAsync(string? waiterUserId)
+    {
+        if (_waiterPickTarget is not { } order) return;
+
+        _waiterPickTarget = null;
+
+        await ConfirmAsync(order, waiterUserId);
+    }
+
+    private async Task ConfirmAsync(LiveOrderRow order, string? waiterUserId) =>
         await RunAsync(order, async () =>
         {
-            var (result, print) = await Status.ConfirmAsync(order.Id);
+            var (result, kot) = await Status.ConfirmAsync(order.Id, waiterUserId);
 
             if (!result.Succeeded) return result.FirstMessage("Couldn't confirm that order.");
 
@@ -489,9 +556,13 @@
 
             // The status is already committed. A silent printer is worth saying out loud but
             // must never undo the transition.
-            return print.Succeeded
-                ? null
-                : $"Confirmed, but the KOT didn't print — {print.Error} Use Print new items to retry.";
+            if (!kot.Print.Succeeded)
+            {
+                Snackbar.ShowKotFailure(Status, Logger, order.Id, kot,
+                    $"Confirmed, but the KOT didn't print — {kot.Print.Error}");
+            }
+
+            return null;
         });
 
     /// <summary>
@@ -525,9 +596,13 @@
             // silent printer is the only explanation left to reach for.
             if (kot.CounterOnly) return "Confirmed. Nothing on it for the kitchen.";
 
-            return kot.Print.Succeeded
-                ? null
-                : $"Couldn't reach the kitchen printer — {kot.Print.Error}";
+            if (!kot.Print.Succeeded)
+            {
+                Snackbar.ShowKotFailure(Status, Logger, order.Id, kot,
+                    $"Couldn't reach the kitchen printer — {kot.Print.Error}");
+            }
+
+            return null;
         });
 
     private async Task PrintBillAsync(LiveOrderRow order) =>
@@ -556,7 +631,7 @@
         _payTarget = null;
     }
 
-    private async Task ConfirmPaymentAsync()
+    private async Task ConfirmPaymentAsync(bool printReceipt)
     {
         if (_payTarget is null || _busy) return;
 
@@ -565,7 +640,7 @@
 
         try
         {
-            var (result, print) = await Status.CompleteAsync(order.Id);
+            var (result, print, receiptPrinted) = await Status.CompleteAsync(order.Id, printReceipt);
 
             if (!result.Succeeded)
             {
@@ -576,9 +651,11 @@
             Notify(order, OrderStatus.Completed, $"Order #{order.OrderNum} paid");
 
             Snackbar.Add(
-                print.Succeeded
-                    ? $"#{order.OrderNum} paid."
-                    : $"#{order.OrderNum} paid, but the receipt didn't print — {print.Error} Reprint from History.",
+                !receiptPrinted
+                    ? $"#{order.OrderNum} paid. No receipt printed."
+                    : print.Succeeded
+                        ? $"#{order.OrderNum} paid."
+                        : $"#{order.OrderNum} paid, but the receipt didn't print — {print.Error} Reprint from History.",
                 print.Succeeded ? Severity.Success : Severity.Warning);
 
             ClosePayment();

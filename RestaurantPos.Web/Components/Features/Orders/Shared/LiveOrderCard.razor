@@ -89,7 +89,8 @@
 
             @* Take-away has no table to leave, and the service refuses the move anyway — so
                the action is hidden rather than offered and then denied. *@
-            @if (Order.OrderType == OrderType.DineIn)
+            @* A counter-mode order has no area either, so there is nowhere for it to move from. *@
+            @if (Order.OrderType == OrderType.DineIn && Order.AreaId is not null)
             {
                 <MudIconButton Icon="@Icons.Material.Outlined.SwapHoriz"
                                Size="Size.Small" Disabled="@Disabled"
@@ -101,6 +102,15 @@
                            Size="Size.Small" Disabled="@Disabled"
                            title="Print the bill for the customer to check"
                            OnClick="() => OnPrintBill.InvokeAsync(Order)" />
+
+            @* A pending order has not been to the kitchen, so there is nothing to print again. *@
+            @if (Order.Status != OrderStatus.Pending)
+            {
+                <MudIconButton Icon="@Icons.Material.Outlined.Print"
+                               Size="Size.Small" Disabled="@Disabled"
+                               title="Reprint a KOT"
+                               OnClick="() => OnReprintKot.InvokeAsync(Order)" />
+            }
 
             <MudIconButton Icon="@Icons.Material.Outlined.Cancel"
                            Size="Size.Small" Color="Color.Error" Disabled="@Disabled"
@@ -179,6 +189,7 @@
     [Parameter] public EventCallback<LiveOrderRow> OnCancel { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnPrintBill { get; set; }
     [Parameter] public EventCallback<LiveOrderRow> OnPrintNewItems { get; set; }
+    [Parameter] public EventCallback<LiveOrderRow> OnReprintKot { get; set; }
 
     private TimeSpan Age => DateTime.UtcNow - Order.CreatedAtUtc;
 

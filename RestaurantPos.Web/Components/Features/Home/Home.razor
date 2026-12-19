@@ -8,7 +8,7 @@
 @using RestaurantPos.Web.Services.Orders
 @using RestaurantPos.Web.Services.BusinessDays
 
-@attribute [Authorize(Roles = "Owner,Waiter")]
+@attribute [Authorize(Roles = "Owner,Waiter,Manager")]
 @rendermode InteractiveServer
 
 @inject DashboardService Dashboard
@@ -363,20 +363,8 @@
     </Authorized>
 </AuthorizeView>
 
-<AuthorizeView Roles="Waiter">
-    <Authorized>
-        @* Waiters have no use for takings or payables, and their shift starts at the order pad. *@
-        <EmptyState Icon="@Icons.Material.Outlined.AddShoppingCart"
-                    Title="Ready when you are"
-                    Description="Take an order, or check what you already have running.">
-            <Action>
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="/order">
-                    Take an order
-                </MudButton>
-            </Action>
-        </EmptyState>
-    </Authorized>
-</AuthorizeView>
+@* No waiter view. A waiter who lands here is sent to /order in OnInitializedAsync, before
+   anything renders. *@
 
 @code {
     [SupplyParameterFromQuery(Name = "from")] private string? FromQuery { get; set; }
@@ -412,8 +400,32 @@
     private IReadOnlyList<Slice> _items = [];
     private IReadOnlyList<AttentionItem> _attention = [];
 
+    [CascadingParameter] private Task<AuthenticationState>? AuthState { get; set; }
+
+    /// <summary>
+    /// Set when a waiter is being sent to the order pad, so OnParametersSetAsync does not go on
+    /// to run the dashboard queries for a page he will never see.
+    /// </summary>
+    private bool _leaving;
+
     protected override async Task OnInitializedAsync()
     {
+        // Waiters have no use for takings or payables, and their shift starts at the order pad.
+        // This covers every way of reaching "/" other than signing in: the Home breadcrumb, a
+        // typed URL, an old bookmark. During prerender it goes out as a real redirect.
+        if (AuthState is not null)
+        {
+            var user = (await AuthState).User;
+
+            if (!user.IsInRole("Owner"))
+            {
+                // A manager is here only to be sent on: the till is the one page they have.
+                _leaving = true;
+                Nav.NavigateTo(user.IsInRole("Manager") ? "/pos" : "/order", replace: true);
+                return;
+            }
+        }
+
         var day = await BusinessDays.GetOpenDayAsync();
 
         if (day is not null) _businessDate = day.BusinessDate;
@@ -421,6 +433,8 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        if (_leaving) return;
+
         _period = ParseRange() ?? Ranges.For(RangePreset.Today, _businessDate);
         _preset = Ranges.Detect(_period, _businessDate);
 

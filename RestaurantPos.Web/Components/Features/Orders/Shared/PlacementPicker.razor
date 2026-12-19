@@ -139,7 +139,8 @@
 
         try
         {
-            _areas = await Orders.ListAreasForUserAsync(userId, user.IsInRole("Owner"));
+            // A manager starts orders anywhere, like the owner. Area assignment is for waiters.
+            _areas = await Orders.ListAreasForUserAsync(userId, user.IsInRole("Owner") || user.IsInRole("Manager"));
             _selectedAreaId = _areas.FirstOrDefault().Id is var first && first != 0 ? first : null;
         }
         catch (Exception ex)

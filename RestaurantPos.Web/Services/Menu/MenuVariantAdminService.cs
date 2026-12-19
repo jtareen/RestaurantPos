@@ -22,16 +22,19 @@ public sealed class MenuVariantAdminService(
         ["ux_variant_item_name"] =
             new OperationError("DuplicateVariantName", "This item already has a size with that name."),
         ["ux_variant_default_per_item"] =
-            new OperationError("DefaultConflict", "Another size is already the default. Refresh and try again.")
+            new OperationError("DefaultConflict", "Another size is already the default. Refresh and try again."),
+        ["ux_variant_code"] = MenuCodeRules.DuplicateError
     };
 
     public async Task<OperationResult> CreateAsync(
-        int itemId, string nameEng, string? nameUr, int pricePaisa, CancellationToken ct = default)
+        int itemId, string nameEng, string? nameUr, int pricePaisa, string? code = null,
+        CancellationToken ct = default)
     {
         var name = (nameEng ?? "").Trim();
         var urdu = Clean(nameUr);
+        var cleanCode = MenuCodeRules.Normalize(code);
 
-        var invalid = Validate(name, urdu, pricePaisa);
+        var invalid = Validate(name, urdu, pricePaisa) ?? MenuCodeRules.Validate(cleanCode);
         if (invalid is not null) return invalid;
 
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -44,6 +47,9 @@ public sealed class MenuVariantAdminService(
             return DuplicateName(name);
         }
 
+        var codeClash = await MenuCodeRules.FindClashAsync(db, cleanCode, excludeVariantId: null, excludeDealId: null, ct);
+        if (codeClash is not null) return codeClash;
+
         var siblings = await db.Set<MenuItemVariant>()
             .Where(v => v.MenuItemId == itemId)
             .Select(v => v.SortOrder)
@@ -55,6 +61,7 @@ public sealed class MenuVariantAdminService(
             NameEng = name,
             NameUr = urdu,
             PricePaisa = pricePaisa,
+            Code = cleanCode,
             // First one in is forced default; the partial unique index tolerates exactly one.
             IsDefault = siblings.Count == 0,
             IsAvailable = true,
@@ -71,12 +78,14 @@ public sealed class MenuVariantAdminService(
     /// the 2pm bills untouched. No freeze window, no close-the-day rule.
     /// </summary>
     public async Task<OperationResult> UpdateAsync(
-        int id, string nameEng, string? nameUr, int pricePaisa, CancellationToken ct = default)
+        int id, string nameEng, string? nameUr, int pricePaisa, string? code = null,
+        CancellationToken ct = default)
     {
         var name = (nameEng ?? "").Trim();
         var urdu = Clean(nameUr);
+        var cleanCode = MenuCodeRules.Normalize(code);
 
-        var invalid = Validate(name, urdu, pricePaisa);
+        var invalid = Validate(name, urdu, pricePaisa) ?? MenuCodeRules.Validate(cleanCode);
         if (invalid is not null) return invalid;
 
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -89,9 +98,13 @@ public sealed class MenuVariantAdminService(
             return DuplicateName(name);
         }
 
+        var codeClash = await MenuCodeRules.FindClashAsync(db, cleanCode, excludeVariantId: id, excludeDealId: null, ct);
+        if (codeClash is not null) return codeClash;
+
         variant.NameEng = name;
         variant.NameUr = urdu;
         variant.PricePaisa = pricePaisa;
+        variant.Code = cleanCode;
         variant.UpdatedAtUtc = DateTime.UtcNow;
 
         return await db.SaveMappedAsync(logger, Constraints, ct);

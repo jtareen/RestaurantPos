@@ -66,3 +66,12 @@
     font-weight: 700;
     font-variant-numeric: tabular-nums;
 }
+
+/* The tile Enter opens, drawn like the highlighted row in the waiter picker. Keyboard devices
+   only: on a tablet nothing is typed, so the first tile would just look oddly picked. */
+@media (pointer: fine) {
+    .pod-tile.is-on {
+        border-color: var(--mud-palette-primary);
+        background: color-mix(in srgb, var(--mud-palette-primary) 8%, transparent);
+    }
+}

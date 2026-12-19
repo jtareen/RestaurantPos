@@ -2,6 +2,7 @@
 using RestaurantPos.Data;
 using RestaurantPos.Data.Entities;
 using RestaurantPos.Data.Enums;
+using RestaurantPos.Web.Services.Orders;
 
 namespace RestaurantPos.Web.Services.Reports;
 
@@ -161,6 +162,11 @@ public sealed class DailyReportService(IDbContextFactory<AppDbContext> factory)
 
     // ---- sections ----
 
+    /// <summary>
+    /// Grouped by who answers for the money, by the same rule as the settlement page, so the day
+    /// report and the cash each waiter handed over always show the same figures. With waiter
+    /// assignment off that is simply whoever took the order, as it always was.
+    /// </summary>
     private static async Task<List<WaiterSales>> WaitersAsync(
         AppDbContext db, int businessDayId, CancellationToken ct)
     {
@@ -168,25 +174,33 @@ public sealed class DailyReportService(IDbContextFactory<AppDbContext> factory)
             .Where(o => o.BusinessDayId == businessDayId
                         && o.Status == OrderStatus.Completed
                         && !o.IsVoided)
-            .GroupBy(o => o.TakenByUserId)
-            .Select(g => new
-            {
-                UserId = g.Key,
-                Orders = g.Count(),
-                Amount = g.Sum(o => o.TotalPaisa)
-            })
+            .Select(o => new { o.TakenByUserId, o.AssignedWaiterUserId, o.TotalPaisa })
             .ToListAsync(ct);
 
         if (rows.Count == 0) return [];
 
-        var ids = rows.Select(r => r.UserId).ToList();
+        var assignOn = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
+
+        var waiterIds = await OrderWaiterName.WaiterIdsAsync(db, rows.Select(r => r.TakenByUserId), ct);
+
+        var groups = rows
+            .GroupBy(r => OrderWaiterName.GroupKeyFor(
+                r.AssignedWaiterUserId, r.TakenByUserId, waiterIds.Contains(r.TakenByUserId), assignOn))
+            .Select(g => new { g.Key, Orders = g.Count(), Amount = g.Sum(r => r.TotalPaisa) })
+            .ToList();
+
+        var ids = groups.Select(g => g.Key.UserId).Distinct().ToList();
 
         var names = await db.Users.AsNoTracking()
             .Where(u => ids.Contains(u.Id))
             .ToDictionaryAsync(u => u.Id, u => u.DisplayName, ct);
 
-        return rows
-            .Select(r => new WaiterSales(names.GetValueOrDefault(r.UserId, "—"), r.Orders, r.Amount))
+        return groups
+            .Select(g => new WaiterSales(
+                g.Key.DisplayName(names.GetValueOrDefault(g.Key.UserId, "—")), g.Orders, g.Amount))
             .OrderByDescending(w => w.AmountPaisa)
             .ToList();
     }

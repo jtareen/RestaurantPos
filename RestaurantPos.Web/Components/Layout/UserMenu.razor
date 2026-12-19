@@ -13,7 +13,7 @@
                 <span class="app-user-avatar">@Initial(_displayName)</span>
                 <span class="app-user-text">
                     <span class="app-user-name">@_displayName</span>
-                    <span class="app-user-role">@(_isOwner ? "Owner" : "Waiter")</span>
+                    <span class="app-user-role">@(_isOwner ? "Owner" : _isManager ? "Manager" : "Waiter")</span>
                 </span>
             </button>
 
@@ -71,6 +71,7 @@
     private bool _open;
     private bool _dialogOpen;
     private bool _isOwner;
+    private bool _isManager;
     private string? _displayName;
     private string? _userName;
     private string? _email;
@@ -85,6 +86,7 @@
         if (user.Identity?.IsAuthenticated != true) return;
 
         _isOwner = user.IsInRole("Owner");
+        _isManager = user.IsInRole("Manager");
         _userName = user.Identity.Name;
 
         // The claims principal carries the username but not the display name,

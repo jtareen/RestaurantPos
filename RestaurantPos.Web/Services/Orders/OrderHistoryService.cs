@@ -70,7 +70,8 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
 
-        var query = Filtered(db, filter);
+        var assignOn = await AssignOnAsync(db, ct);
+        var query = Filtered(db, filter, assignOn);
 
         var total = await query.CountAsync(ct);
 
@@ -91,8 +92,9 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
                     ? "Take-away"
                     : o.DiningTable != null
                         ? o.DiningTable.Area.Prefix + o.DiningTable.Name
-                        : o.Area!.Name,
+                        : o.Area != null ? o.Area.Name : "Dine-in",
                 o.TakenByUserId,
+                o.AssignedWaiterUserId,
                 LineCount = o.Items.Count(l => !l.IsVoided && l.LineType != LineType.DealComponent),
                 o.SubtotalPaisa,
                 o.DiscountPaisa,
@@ -103,12 +105,15 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
             })
             .ToListAsync(ct);
 
-        var names = await ResolveNamesAsync(db, rows.Select(r => r.TakenByUserId), ct);
+        var names = await ResolveNamesAsync(
+            db, rows.Select(r => r.TakenByUserId).Concat(rows.Select(r => r.AssignedWaiterUserId).OfType<string>()), ct);
+
+        var waiterIds = await OrderWaiterName.WaiterIdsAsync(db, rows.Select(r => r.TakenByUserId), ct);
 
         var items = rows
             .Select(r => new HistoryRow(
                 r.Id, r.OrderNum, r.BusinessDate, r.OrderType, r.Placement,
-                names.GetValueOrDefault(r.TakenByUserId, ""),
+                WaiterName(names, waiterIds, r.AssignedWaiterUserId, r.TakenByUserId, assignOn),
                 r.LineCount, r.SubtotalPaisa, r.DiscountPaisa, r.TotalPaisa,
                 r.CompletedAtUtc, r.IsVoided, r.VoidReason))
             .ToList();
@@ -125,7 +130,8 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
         // that the reversal is visible next to the gross. VoidedOnly is dropped for the same
         // reason: cards describing only the reversals cannot show what they were reversed
         // against, which is the one comparison they exist to make.
-        var query = Filtered(db, filter with { IncludeVoided = true, VoidedOnly = false });
+        var query = Filtered(
+            db, filter with { IncludeVoided = true, VoidedOnly = false }, await AssignOnAsync(db, ct));
 
         var rows = await query
             .Select(o => new { o.TotalPaisa, o.DiscountPaisa, o.IsVoided })
@@ -171,8 +177,9 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
                     ? "Take-away"
                     : o.DiningTable != null
                         ? o.DiningTable.Area.Prefix + o.DiningTable.Name
-                        : o.Area!.Name,
+                        : o.Area != null ? o.Area.Name : "Dine-in",
                 o.TakenByUserId,
+                o.AssignedWaiterUserId,
                 LineCount = o.Items.Count(l => !l.IsVoided && l.LineType != LineType.DealComponent),
                 o.SubtotalPaisa,
                 o.DiscountPaisa,
@@ -182,12 +189,16 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
             })
             .ToListAsync(ct);
 
-        var names = await ResolveNamesAsync(db, rows.Select(r => r.TakenByUserId), ct);
+        var assignOn = await AssignOnAsync(db, ct);
+        var names = await ResolveNamesAsync(
+            db, rows.Select(r => r.TakenByUserId).Concat(rows.Select(r => r.AssignedWaiterUserId).OfType<string>()), ct);
+
+        var waiterIds = await OrderWaiterName.WaiterIdsAsync(db, rows.Select(r => r.TakenByUserId), ct);
 
         return rows
             .Select(r => new HistoryRow(
                 r.Id, r.OrderNum, r.BusinessDate, r.OrderType, r.Placement,
-                names.GetValueOrDefault(r.TakenByUserId, ""),
+                WaiterName(names, waiterIds, r.AssignedWaiterUserId, r.TakenByUserId, assignOn),
                 r.LineCount, r.SubtotalPaisa, r.DiscountPaisa, r.TotalPaisa,
                 r.VoidedAtUtc, true, r.VoidReason))
             .ToList();
@@ -201,9 +212,15 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
 
-        var rows = await db.Set<CustomerOrder>().AsNoTracking()
-            .Where(o => o.Status == OrderStatus.Completed)
-            .GroupBy(o => o.TakenByUserId)
+        var completed = db.Set<CustomerOrder>().AsNoTracking()
+            .Where(o => o.Status == OrderStatus.Completed);
+
+        // With assignment on, grouped by the person the Waiter column names: the assigned waiter,
+        // or the creator of a counter order. Waiters without phones never create an order, so
+        // grouping by creator alone would leave them out of the list entirely.
+        var rows = await (await AssignOnAsync(db, ct)
+                ? completed.GroupBy(o => o.AssignedWaiterUserId ?? o.TakenByUserId)
+                : completed.GroupBy(o => o.TakenByUserId))
             .Select(g => new { UserId = g.Key, Orders = g.Count() })
             .ToListAsync(ct);
 
@@ -376,7 +393,8 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
         return null;
     }
 
-    private static IQueryable<CustomerOrder> Filtered(AppDbContext db, OrderHistoryFilter filter)
+    private static IQueryable<CustomerOrder> Filtered(
+        AppDbContext db, OrderHistoryFilter filter, bool assignOn)
     {
         // Completed only. Cancelled orders never appeared in sales and belong nowhere near a
         // revenue table.
@@ -422,7 +440,12 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
 
         if (!string.IsNullOrWhiteSpace(filter.TakenByUserId))
         {
-            query = query.Where(o => o.TakenByUserId == filter.TakenByUserId);
+            // Matches the Waiter column: with assignment on, a person's orders are the ones
+            // assigned to them plus the counter orders they created.
+            query = assignOn
+                ? query.Where(o => o.AssignedWaiterUserId == filter.TakenByUserId
+                    || (o.AssignedWaiterUserId == null && o.TakenByUserId == filter.TakenByUserId))
+                : query.Where(o => o.TakenByUserId == filter.TakenByUserId);
         }
 
         if (!string.IsNullOrWhiteSpace(filter.Search))
@@ -461,4 +484,19 @@ public sealed class OrderHistoryService(IDbContextFactory<AppDbContext> factory)
 
         return rows.ToDictionary(u => u.Id, u => u.UserName ?? "");
     }
+
+    private static string WaiterName(
+        Dictionary<string, string> names, HashSet<string> waiterIds,
+        string? assignedId, string creatorId, bool assignOn) =>
+        OrderWaiterName.For(
+            assignedId is null ? null : names.GetValueOrDefault(assignedId, ""),
+            names.GetValueOrDefault(creatorId, ""),
+            waiterIds.Contains(creatorId),
+            assignOn);
+
+    private static async Task<bool> AssignOnAsync(AppDbContext db, CancellationToken ct) =>
+        await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
 }

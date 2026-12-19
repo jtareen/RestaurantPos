@@ -1,0 +1,103 @@
+/* The kitchen list's grid and tiles, so the two dialogs read as one family. */
+.hcd-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+    max-height: max(14rem, calc(85vh - 18rem));
+    overflow-y: auto;
+    padding: 2px;
+}
+
+@media (max-width: 600px) {
+    .hcd-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.hcd-tile {
+    position: relative;
+    min-width: 0;
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: 0.625rem;
+    background: var(--mud-palette-surface);
+}
+
+    .hcd-tile:hover {
+        border-color: var(--mud-palette-primary);
+        background: var(--mud-palette-action-default-hover);
+    }
+
+/* The tile's body is the restore button; the remove control sits over its corner rather than
+   inside it, because a button inside a button is not something a browser can click reliably. */
+.hcd-main {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.1875rem;
+    width: 100%;
+    min-width: 0;
+    padding: 0.625rem;
+    padding-inline-end: 2rem;
+    border: 0;
+    border-radius: inherit;
+    background: none;
+    font: inherit;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+    .hcd-main:focus-visible {
+        outline: 2px solid var(--mud-palette-primary);
+        outline-offset: 2px;
+    }
+
+.hcd-tile ::deep .hcd-remove {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
+}
+
+.hcd-place {
+    font-size: 0.9375rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.hcd-note {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8125rem;
+}
+
+.hcd-total {
+    font-size: 0.875rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.hcd-meta {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.6875rem;
+    color: var(--mud-palette-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.hcd-foot {
+    margin-top: 0.75rem;
+    margin-bottom: 0;
+}
+
+/* The tile Enter restores, drawn like the kitchen list's. Keyboard devices only: on a tablet
+   nothing is typed, so the first tile would just look oddly picked. */
+@media (pointer: fine) {
+    .hcd-tile.is-on {
+        border-color: var(--mud-palette-primary);
+        background: color-mix(in srgb, var(--mud-palette-primary) 8%, transparent);
+    }
+}

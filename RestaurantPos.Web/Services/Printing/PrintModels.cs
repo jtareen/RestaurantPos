@@ -22,6 +22,15 @@ public sealed record KotPrintModel
     public string? OrderNotes { get; init; }
 
     /// <summary>
+    /// The named kitchen this ticket is for. Null on the default kitchen's ticket, which keeps
+    /// the layout identical to a restaurant that has no kitchens at all.
+    /// </summary>
+    public string? KitchenName { get; init; }
+
+    /// <summary>Part of the file name, so two kitchens' tickets from one batch don't collide.</summary>
+    public int? KitchenStationId { get; init; }
+
+    /// <summary>
     /// True for the slip that prints when a printed line is voided. Same layout, inverted
     /// meaning, and the banner is what stops a cook reading it as a new order.
     /// </summary>
@@ -29,6 +38,13 @@ public sealed record KotPrintModel
 
     /// <summary>Set on a reprint of an earlier batch, so nobody cooks it twice.</summary>
     public bool IsReprint { get; init; }
+
+    /// <summary>
+    /// Set on the ticket printed when a cancelled order is restored from the recycle bin. The
+    /// kitchen was told to stop with a CANCELLED slip, so this one has to tell them to start
+    /// again — a plain ticket could be mistaken for a duplicate, a DUPLICATE banner for one to bin.
+    /// </summary>
+    public bool IsRestored { get; init; }
 
     /// <summary>
     /// Plain items and deals together, in the waiter's entry order. A deal is one entry carrying

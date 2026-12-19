@@ -3,9 +3,11 @@
 @using System.Globalization
 @using RestaurantPos.Web.Services.Printing
 @using RestaurantPos.Web.Services.Printing.Discovery
+@using RestaurantPos.Web.Services.Menu
 @rendermode InteractiveServer
 @attribute [Authorize(Roles = "Owner")]
 @inject PrinterSetupService Setup
+@inject KitchenStationService Kitchens
 @inject IReceiptPrinter Printer
 @inject ISnackbar Snackbar
 @inject ILogger<PrinterSettings> Logger
@@ -140,6 +142,28 @@ else
                                         <option value="@choice.Id">@Option(choice)</option>
                                     }
                                 </FormSelect>
+
+                                @* Only once kitchens exist. Each one defaults to the kitchen-ticket
+                                   printer, so one printer for every kitchen needs no choices at all. *@
+                                @if (_kitchenPrinters.Count > 0)
+                                {
+                                    <p class="prn-group-title">Kitchens</p>
+
+                                    @foreach (var kitchen in _kitchenPrinters)
+                                    {
+                                        <FormSelect T="string" Label="@kitchen.Name" Disabled="@_busy"
+                                                    @key="kitchen.KitchenId"
+                                                    Value="@kitchen.PrinterId"
+                                                    ValueChanged="@(id => OnKitchenPrinterChanged(kitchen, id))"
+                                                    For="@(() => kitchen.PrinterId)">
+                                            <option value="">Same as kitchen tickets</option>
+                                            @foreach (var choice in _choices)
+                                            {
+                                                <option value="@choice.Id">@Option(choice)</option>
+                                            }
+                                        </FormSelect>
+                                    }
+                                }
 
                                 <EnterSubmit />
                             </EditForm>
@@ -326,6 +350,7 @@ else
     private bool _savingRoles, _savingLanguage, _savingPaper;
 
     private IReadOnlyList<PrinterChoice> _choices = [];
+    private IReadOnlyList<KitchenStationRow> _kitchens = [];
 
     private RolesModel _roles = new();
     private LanguageModel _language = new();
@@ -337,6 +362,12 @@ else
     /// <summary>The configs the paper forms write into, and what gets saved.</summary>
     private PrinterConfig? _kot;
     private PrinterConfig? _bill;
+
+    /// <summary>One row per kitchen, in the owner's order. Empty when there are no kitchens.</summary>
+    private List<KitchenPrinterRow> _kitchenPrinters = [];
+
+    /// <summary>Configs for kitchen printers that aren't already the kitchen or bill printer.</summary>
+    private readonly List<PrinterConfig> _kitchenConfigs = [];
 
     private string _manualAddress = "";
 
@@ -363,7 +394,8 @@ else
         _paper.Count > 1 ? "Per printer" : _paper.FirstOrDefault()?.PrinterName ?? "";
 
     private bool MissingPrinter =>
-        Missing(_roles.KotPrinterId) || Missing(_roles.BillPrinterId);
+        Missing(_roles.KotPrinterId) || Missing(_roles.BillPrinterId)
+        || _kitchenPrinters.Any(k => Missing(k.PrinterId));
 
     private bool Missing(string id) =>
         _choices.Any(c => c.Id == id && !c.Online && !c.IsPreview);
@@ -377,6 +409,7 @@ else
             // Windows queues come back instantly. Paint with those, then sweep the network in the
             // background rather than holding a blank page for a couple of seconds.
             _choices = await Setup.ChoicesAsync(scanNetwork: false);
+            _kitchens = await Kitchens.ListAsync();
             Load();
         }
         catch (Exception ex)
@@ -409,6 +442,15 @@ else
             KotShowSecondaryLanguage = form.KotShowSecondaryLanguage,
             BillShowSecondaryLanguage = form.BillShowSecondaryLanguage
         };
+
+        _kitchenPrinters = _kitchens
+            .Select(k => new KitchenPrinterRow
+            {
+                KitchenId = k.Id,
+                Name = k.Name,
+                PrinterId = form.KitchenPrinterIds.GetValueOrDefault(k.Id, "")
+            })
+            .ToList();
 
         _rolesCtx = new EditContext(_roles);
         _languageCtx = new EditContext(_language);
@@ -499,6 +541,13 @@ else
         Rebind();
     }
 
+    private void OnKitchenPrinterChanged(KitchenPrinterRow kitchen, string? id)
+    {
+        kitchen.PrinterId = id ?? "";
+
+        Rebind();
+    }
+
     /// <summary>
     /// Rebuild the editable configs and their paper forms from the current selection. One shared
     /// instance when both roles point at the same machine, so the paper settings cannot end up
@@ -512,9 +561,20 @@ else
             ? _kot
             : Setup.ConfigFor(_roles.BillPrinterId, _choices);
 
+        // A kitchen on the kitchen or bill printer shares that instance, for the same reason.
+        _kitchenConfigs.Clear();
+
+        foreach (var id in _kitchenPrinters.Select(k => k.PrinterId).Distinct())
+        {
+            if (string.IsNullOrEmpty(id)) continue;
+            if (id == _roles.KotPrinterId || id == _roles.BillPrinterId) continue;
+
+            if (Setup.ConfigFor(id, _choices) is { } config) _kitchenConfigs.Add(config);
+        }
+
         _paper.Clear();
 
-        foreach (var config in new[] { _kot, _bill })
+        foreach (var config in new[] { _kot, _bill }.Concat(_kitchenConfigs))
         {
             if (config is null) continue;
             if (_paper.Any(p => p.PrinterId == config.Id)) continue;
@@ -556,13 +616,15 @@ else
                 {
                     KotPrinterId = _roles.KotPrinterId,
                     BillPrinterId = _roles.BillPrinterId,
+                    KitchenPrinterIds = KitchenAssignments(),
                     KotLanguage = _language.KotLanguage,
                     BillLanguage = _language.BillLanguage,
                     KotShowSecondaryLanguage = _language.KotShowSecondaryLanguage,
                     BillShowSecondaryLanguage = _language.BillShowSecondaryLanguage
                 },
                 _kot,
-                _bill);
+                _bill,
+                _kitchenConfigs);
 
             Snackbar.Add(message, Severity.Success);
         }
@@ -596,13 +658,15 @@ else
                 {
                     KotPrinterId = _roles.KotPrinterId,
                     BillPrinterId = _roles.BillPrinterId,
+                    KitchenPrinterIds = KitchenAssignments(),
                     KotLanguage = _language.KotLanguage,
                     BillLanguage = _language.BillLanguage,
                     KotShowSecondaryLanguage = _language.KotShowSecondaryLanguage,
                     BillShowSecondaryLanguage = _language.BillShowSecondaryLanguage
                 },
                 _kot,
-                _bill);
+                _bill,
+                _kitchenConfigs);
 
             var result = await Printer.TestAsync(role);
 
@@ -621,6 +685,12 @@ else
         }
     }
 
+    /// <summary>Only kitchens with a printer of their own; the rest follow the kitchen tickets.</summary>
+    private Dictionary<int, string> KitchenAssignments() =>
+        _kitchenPrinters
+            .Where(k => !string.IsNullOrEmpty(k.PrinterId))
+            .ToDictionary(k => k.KitchenId, k => k.PrinterId);
+
     // ---- labels ----
 
     private string RoleTag(string id)
@@ -628,7 +698,16 @@ else
         var kot = _roles.KotPrinterId == id;
         var bill = _roles.BillPrinterId == id;
 
-        return kot && bill ? "Kitchen + bills" : kot ? "Kitchen" : bill ? "Bills" : "";
+        var tag = kot && bill ? "Kitchen + bills" : kot ? "Kitchen" : bill ? "Bills" : "";
+
+        // Kitchens with their own pick of this printer, so the list shows where each station prints.
+        var kitchens = _kitchenPrinters.Where(k => k.PrinterId == id).Select(k => k.Name).ToList();
+
+        if (kitchens.Count == 0) return tag;
+
+        var names = string.Join(", ", kitchens);
+
+        return tag.Length > 0 ? $"{tag} + {names}" : names;
     }
 
     private static string Option(PrinterChoice choice) =>
@@ -657,6 +736,14 @@ else
     {
         [Required] public string KotPrinterId { get; set; } = StoredPrinterConfigProvider.PreviewId;
         [Required] public string BillPrinterId { get; set; } = StoredPrinterConfigProvider.PreviewId;
+    }
+
+    /// <summary>An empty <see cref="PrinterId"/> means "same as kitchen tickets".</summary>
+    public sealed class KitchenPrinterRow
+    {
+        public int KitchenId { get; init; }
+        public string Name { get; init; } = "";
+        public string PrinterId { get; set; } = "";
     }
 
     public sealed class LanguageModel

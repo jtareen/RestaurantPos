@@ -1,0 +1,305 @@
+@inject KitchenStationService Kitchens
+@inject ISnackbar Snackbar
+@inject ILogger<KitchenStationsDialog> Logger
+
+@* The kitchens menu items can be sent to. Follows WorkflowStagesDialog: an ordered list where
+   every row and the add box post their own change, so there is no single Save.
+
+   Optional by design. With none here, everything goes to the default kitchen, exactly as it did
+   before kitchens existed. *@
+
+<AppDialog Visible="@Visible" VisibleChanged="@VisibleChanged"
+           Title="Kitchens"
+           Subtitle="Where each dish is made. Items without one go to the default kitchen."
+           ShowCloseButton="true"
+           HideActions="true"
+           MaxWidth="MaxWidth.Small">
+
+    <div class="field">
+        <label for="kitchen-new-name">New kitchen</label>
+        <div class="btn-row">
+            <input class="input" id="kitchen-new-name" placeholder="e.g. Grill"
+                   value="@_newName" disabled="@_busy"
+                   @oninput="@(e => _newName = e.Value?.ToString() ?? "")" />
+            <button type="button" class="btn-solid btn-solid--auto" disabled="@_busy" @onclick="AddAsync">
+                Add
+            </button>
+        </div>
+
+        @if (_newNameError is not null)
+        {
+            <p class="validation-message" role="alert">@_newNameError</p>
+        }
+    </div>
+
+    <hr />
+
+    @if (_loading)
+    {
+        <p class="field-hint">Loading…</p>
+    }
+    else if (_kitchens.Count == 0)
+    {
+        <p class="field-hint">
+            No kitchens yet. Everything goes to the default kitchen until you add one.
+        </p>
+    }
+    else
+    {
+        @for (var i = 0; i < _kitchens.Count; i++)
+        {
+            var k = _kitchens[i];
+            var first = i == 0;
+            var last = i == _kitchens.Count - 1;
+
+            <div class="kitchen-row" @key="k.Id">
+                @if (_editingId == k.Id)
+                {
+                    <input class="input" value="@_editingName" disabled="@_busy"
+                           @oninput="@(e => _editingName = e.Value?.ToString() ?? "")" />
+
+                    @if (_editError is not null)
+                    {
+                        <p class="validation-message" role="alert">@_editError</p>
+                    }
+
+                    <div class="btn-row btn-row-end">
+                        <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="@_busy"
+                                   OnClick="CancelEdit">Cancel</MudButton>
+                        <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary"
+                                   Disabled="@_busy" OnClick="@(() => SaveRenameAsync(k))">Save</MudButton>
+                    </div>
+                }
+                else
+                {
+                    <div class="kitchen-row-main">
+                        <span class="kitchen-name">@k.Name</span>
+                        <span class="field-hint">@k.ItemCount @(k.ItemCount == 1 ? "item" : "items")</span>
+                    </div>
+
+                    @if (_confirmDeleteId == k.Id)
+                    {
+                        @* A question, not an error, so field-hint rather than validation red. *@
+                        <p class="field-hint">Delete "@k.Name"? This can't be undone.</p>
+                        <div class="btn-row btn-row-end">
+                            <MudButton Size="Size.Small" Variant="Variant.Text" Disabled="@_busy"
+                                       OnClick="@(() => _confirmDeleteId = null)">Cancel</MudButton>
+                            <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Error"
+                                       Disabled="@_busy" OnClick="@(() => DeleteAsync(k))">Confirm delete</MudButton>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="btn-row btn-row-end">
+                            <ReorderButtons IsFirst="@first" IsLast="@last" Disabled="@_busy" Horizontal="true"
+                                            OnMove="up => MoveAsync(k, up ? -1 : 1)" />
+
+                            <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small"
+                                           Disabled="@_busy" title="Rename"
+                                           OnClick="@(() => StartEdit(k))" />
+
+                            @* Always offered. A kitchen in use is refused by the service with
+                               the count, which tells the owner what to do next. *@
+                            <MudIconButton Icon="@Icons.Material.Outlined.DeleteOutline" Size="Size.Small"
+                                           Color="Color.Error" Disabled="@_busy" title="Delete"
+                                           OnClick="@(() => StartDelete(k))" />
+                        </div>
+                    }
+                }
+            </div>
+        }
+    }
+</AppDialog>
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public EventCallback<bool> VisibleChanged { get; set; }
+
+    /// <summary>Fires after any change, so the item form's kitchen picker follows.</summary>
+    [Parameter] public EventCallback OnKitchensChanged { get; set; }
+
+    private IReadOnlyList<KitchenStationRow> _kitchens = [];
+    private bool _loading, _busy, _loaded;
+
+    private string _newName = "";
+    private string? _newNameError;
+
+    private int? _editingId;
+    private string _editingName = "";
+    private string? _editError;
+
+    private int? _confirmDeleteId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        // Reloaded on every open: the item counts move whenever an item is edited.
+        if (Visible && !_loaded && !_loading)
+        {
+            _loaded = true;
+            await LoadAsync();
+        }
+        else if (!Visible)
+        {
+            _loaded = false;
+            _editingId = null;
+            _confirmDeleteId = null;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+
+        try
+        {
+            _kitchens = await Kitchens.ListAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load kitchens");
+            Snackbar.Add("Couldn't load the kitchens. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task AddAsync()
+    {
+        if (_busy) return;
+
+        if (string.IsNullOrWhiteSpace(_newName))
+        {
+            _newNameError = "Enter a name.";
+            return;
+        }
+
+        _busy = true;
+        _newNameError = null;
+
+        try
+        {
+            var result = await Kitchens.CreateAsync(_newName);
+
+            if (!result.Succeeded)
+            {
+                _newNameError = result.FirstMessage("Couldn't add that kitchen.");
+                return;
+            }
+
+            _newName = "";
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to add a kitchen");
+            _newNameError = "Couldn't add that kitchen.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void StartEdit(KitchenStationRow k)
+    {
+        _confirmDeleteId = null;
+        _editingId = k.Id;
+        _editingName = k.Name;
+        _editError = null;
+    }
+
+    private void CancelEdit()
+    {
+        _editingId = null;
+        _editError = null;
+    }
+
+    private void StartDelete(KitchenStationRow k)
+    {
+        _editingId = null;
+        _confirmDeleteId = k.Id;
+    }
+
+    private async Task SaveRenameAsync(KitchenStationRow k)
+    {
+        if (_busy) return;
+
+        _busy = true;
+        _editError = null;
+
+        try
+        {
+            var result = await Kitchens.RenameAsync(k.Id, _editingName);
+
+            if (!result.Succeeded)
+            {
+                _editError = result.FirstMessage("Couldn't save that kitchen.");
+                return;
+            }
+
+            _editingId = null;
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to rename kitchen {KitchenId}", k.Id);
+            _editError = "Couldn't save that kitchen.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task MoveAsync(KitchenStationRow k, int direction) =>
+        await RunAsync(() => Kitchens.MoveAsync(k.Id, direction), "Couldn't reorder that.");
+
+    private async Task DeleteAsync(KitchenStationRow k)
+    {
+        _confirmDeleteId = null;
+        await RunAsync(() => Kitchens.DeleteAsync(k.Id), "Couldn't delete that kitchen.");
+    }
+
+    private async Task RunAsync(Func<Task<OperationResult>> action, string fallback)
+    {
+        if (_busy) return;
+
+        _busy = true;
+
+        try
+        {
+            var result = await action();
+
+            if (!result.Succeeded)
+            {
+                // The refusal is the useful part — "5 menu items use this kitchen" — so it goes
+                // to the owner verbatim.
+                Snackbar.Add(result.FirstMessage(fallback), Severity.Error);
+                return;
+            }
+
+            await ReloadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Kitchen action failed");
+            Snackbar.Add(fallback, Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        await LoadAsync();
+
+        if (OnKitchensChanged.HasDelegate)
+        {
+            await OnKitchensChanged.InvokeAsync();
+        }
+    }
+}

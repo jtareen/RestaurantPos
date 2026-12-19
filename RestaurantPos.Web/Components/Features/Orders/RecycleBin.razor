@@ -1,0 +1,550 @@
+@page "/orders/recycle-bin"
+
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject RecycleBinQueryService Bin
+@inject RecycleBinAdminService BinAdmin
+@inject OrderQueryService OrderQuery
+@inject OrderHistoryService History
+@inject BusinessDayService BusinessDays
+@inject OrderNotifier Notifier
+@inject NavigationManager Nav
+@inject ISnackbar Snackbar
+@inject ILogger<RecycleBin> Logger
+
+@* Cancelled orders, and items cancelled off orders that still stand.
+
+   Only today's orders can be restored. A closed day has been reported on, and an order coming
+   back to life there would change figures the owner has already read. *@
+
+<TablePanel Title="Recycle bin" Subtitle="@Subtitle">
+
+    <Actions>
+        @if (HasFilters)
+        {
+            <MudButton Variant="Variant.Text" Color="Color.Default" Size="Size.Small"
+                       StartIcon="@Icons.Material.Outlined.FilterAltOff"
+                       Disabled="@_busy"
+                       OnClick="ClearFiltersAsync">Clear filters</MudButton>
+        }
+
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.History"
+                   OnClick="@(() => Nav.NavigateTo("/orders/history"))">History</MudButton>
+    </Actions>
+
+    <Toolbar>
+        <MudToggleGroup T="BinView" Value="@_view" ValueChanged="OnViewChangedAsync"
+                        Size="Size.Small"
+                        SelectionMode="SelectionMode.SingleSelection"
+                        CheckMark="false">
+            <MudToggleItem Value="@BinView.Orders" Text="Orders" />
+            <MudToggleItem Value="@BinView.Items" Text="Items" />
+        </MudToggleGroup>
+
+        <div class="rb-filters">
+            <FilterSelect Label="Cancelled by" Options="_personOptions"
+                          Value="@_personId" ValueChanged="OnPersonChangedAsync"
+                          Disabled="@_busy" />
+
+            <BusinessDayFilter Value="@_dayId"
+                               ValueChanged="OnDayChangedAsync"
+                               SearchAsync="SearchBusinessDaysAsync"
+                               Disabled="@_busy" />
+        </div>
+    </Toolbar>
+
+    <ChildContent>
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (_view == BinView.Orders && _orders.Count == 0
+                 || _view == BinView.Items && _items.Count == 0)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.RestoreFromTrash"
+                        Title="@EmptyTitle"
+                        Description="@EmptyDescription">
+                <Action>
+                    @if (HasFilters)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Outlined.FilterAltOff"
+                                   OnClick="ClearFiltersAsync">Clear filters</MudButton>
+                    }
+                </Action>
+            </EmptyState>
+        }
+        else if (_view == BinView.Orders)
+        {
+            @* Tapping a row shows its lines underneath. One at a time, as on the live board: two
+               open at once on a tablet is a page of lines with no way to tell whose they are. *@
+            <MudTable T="CancelledRow" Items="_orders" Dense="true" Hover="true"
+                      Elevation="0" Breakpoint="Breakpoint.Sm"
+                      OnRowClick="@(e => e.Item is { } row ? ToggleAsync(row) : Task.CompletedTask)"
+                      RowStyle="cursor: pointer;">
+                <HeaderContent>
+                    <MudTh>Bill</MudTh>
+                    <MudTh>Where</MudTh>
+                    <MudTh>Waiter</MudTh>
+                    <MudTh>Cancelled by</MudTh>
+                    <MudTh>Items</MudTh>
+                    <MudTh>Total</MudTh>
+                    <MudTh>When</MudTh>
+                    <MudTh></MudTh>
+                </HeaderContent>
+
+                <RowTemplate>
+                    <MudTd DataLabel="Bill">
+                        <div class="rb-bill">
+                            <MudIcon Icon="@(_expandedId == context.Id
+                                                ? Icons.Material.Outlined.ExpandLess
+                                                : Icons.Material.Outlined.ExpandMore)"
+                                     Size="Size.Small" />
+                            <span class="rb-num">#@context.OrderNum</span>
+                        </div>
+
+                        @if (!string.IsNullOrWhiteSpace(context.CancelReason))
+                        {
+                            <span class="rb-reason">@context.CancelReason</span>
+                        }
+                    </MudTd>
+
+                    <MudTd DataLabel="Where">@context.PlacementLabel</MudTd>
+                    <MudTd DataLabel="Waiter">@context.WaiterName</MudTd>
+                    <MudTd DataLabel="Cancelled by">@context.CancelledByName</MudTd>
+                    <MudTd DataLabel="Items">@context.LineCount</MudTd>
+
+                    <MudTd DataLabel="Total">
+                        <span class="rb-total">@context.TotalText</span>
+                    </MudTd>
+
+                    <MudTd DataLabel="When">
+                        <span class="rb-when">
+                            @context.BusinessDate.ToString("dd MMM")
+                            <span class="rb-time">@context.CancelledAtUtc.ToLocalTime().ToString("HH:mm")</span>
+                        </span>
+                    </MudTd>
+
+                    <MudTd Class="text-right">
+                        @if (_busyId == context.Id)
+                        {
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+                        }
+                        else
+                        {
+                            @* The title sits on a wrapper: a disabled button shows no tooltip,
+                               and the reason is the one thing worth reading when it is greyed out. *@
+                            <span class="btn-row btn-row-end"
+                                  title="@(context.RestoreBlockedReason ?? "Restore this order")"
+                                  @onclick:stopPropagation="true">
+                                <MudIconButton Icon="@Icons.Material.Outlined.RestoreFromTrash"
+                                               Size="Size.Small" Color="Color.Primary"
+                                               Disabled="@(_busy || !context.CanRestore)"
+                                               OnClick="() => RequestRestore(context)" />
+                            </span>
+                        }
+                    </MudTd>
+                </RowTemplate>
+
+                <ChildRowContent>
+                    @if (_expandedId == context.Id)
+                    {
+                        <MudTr>
+                            <td colspan="8" class="rb-lines-cell">
+                                @if (_linesLoading)
+                                {
+                                    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                                }
+                                else
+                                {
+                                    <ul class="rb-lines">
+                                        @foreach (var line in _lines)
+                                        {
+                                            <li class="@LineClass(line)">
+                                                <span class="rb-line-qty">@line.Quantity ×</span>
+                                                <span class="rb-line-name">
+                                                    @line.DisplayName
+                                                    @if (!string.IsNullOrWhiteSpace(line.VariantName))
+                                                    {
+                                                        <span class="rb-line-variant">(@line.VariantName)</span>
+                                                    }
+                                                    @if (line.IsPartlyVoided)
+                                                    {
+                                                        <span class="rb-line-note">@line.VoidedQuantity cancelled</span>
+                                                    }
+                                                    @if (!string.IsNullOrWhiteSpace(line.Notes))
+                                                    {
+                                                        <span class="rb-line-note">@line.Notes</span>
+                                                    }
+                                                </span>
+                                                @if (line.LineType != LineType.DealComponent)
+                                                {
+                                                    <span class="rb-line-total">@Money.Format(line.TotalPricePaisa)</span>
+                                                }
+                                            </li>
+                                        }
+                                    </ul>
+                                }
+                            </td>
+                        </MudTr>
+                    }
+                </ChildRowContent>
+
+                <PagerContent>
+                    <div class="panel-footer">
+                        <MudTablePager PageSizeOptions="new[] { 25, 50, 100 }"
+                                       InfoFormat="{first_item}-{last_item} of {all_items}" />
+                    </div>
+                </PagerContent>
+            </MudTable>
+        }
+        else
+        {
+            @* Read-only. A cancelled item was taken off a bill the customer is still paying, and
+               putting it back is a new order line, not an undo. *@
+            <MudTable T="VoidedItemRow" Items="_items" Dense="true" Hover="true"
+                      Elevation="0" Breakpoint="Breakpoint.Sm">
+                <HeaderContent>
+                    <MudTh>Item</MudTh>
+                    <MudTh>Qty</MudTh>
+                    <MudTh>Bill</MudTh>
+                    <MudTh>Cancelled by</MudTh>
+                    <MudTh>When</MudTh>
+                </HeaderContent>
+
+                <RowTemplate>
+                    <MudTd DataLabel="Item">
+                        @context.ItemLabel
+
+                        @if (!string.IsNullOrWhiteSpace(context.VoidReason))
+                        {
+                            <span class="rb-reason">@context.VoidReason</span>
+                        }
+                    </MudTd>
+
+                    <MudTd DataLabel="Qty">
+                        <span class="rb-num">@context.VoidedQuantity</span>
+                        @if (!context.IsWholeLine)
+                        {
+                            <span class="rb-time">of @context.Quantity</span>
+                        }
+                    </MudTd>
+
+                    <MudTd DataLabel="Bill"><span class="rb-num">#@context.OrderNum</span></MudTd>
+                    <MudTd DataLabel="Cancelled by">@context.VoidedByName</MudTd>
+
+                    <MudTd DataLabel="When">
+                        <span class="rb-when">
+                            @context.BusinessDate.ToString("dd MMM")
+                            @if (context.VoidedAtUtc is { } at)
+                            {
+                                <span class="rb-time">@at.ToLocalTime().ToString("HH:mm")</span>
+                            }
+                        </span>
+                    </MudTd>
+                </RowTemplate>
+
+                <PagerContent>
+                    <div class="panel-footer">
+                        <MudTablePager PageSizeOptions="new[] { 25, 50, 100 }"
+                                       InfoFormat="{first_item}-{last_item} of {all_items}" />
+                    </div>
+                </PagerContent>
+            </MudTable>
+        }
+    </ChildContent>
+</TablePanel>
+
+<AppDialog Visible="@_restoreOpen" VisibleChanged="v => { if (!v) CloseRestore(); }"
+           Title="@($"Restore order #{_restoreTarget?.OrderNum}?")"
+           Subtitle="@(_restoreTarget is null ? "" : $"{_restoreTarget.PlacementLabel} · {_restoreTarget.TotalText}")"
+           ConfirmText="Restore" Busy="@_busy" BusyText="Restoring"
+           OnConfirm="ConfirmRestoreAsync" OnCancel="CloseRestore">
+    @if (_restoreOpen && _restoreTarget is not null)
+    {
+        <MudText Typo="Typo.body2">
+            It goes back to <strong>@RestoreStatus(_restoreTarget)</strong> at
+            <strong>@_restoreTarget.PlacementLabel</strong>.
+        </MudText>
+
+        @* Only when the kitchen was sent a CANCELLED slip: that is the paper this answers. A
+           pending order never reached the kitchen, so there is nothing to tell them. *@
+        @if (_restoreTarget.KitchenSawIt)
+        {
+            <MudCheckBox T="bool" @bind-Value="_printRestored" Dense="true"
+                         Color="Color.Primary" Disabled="@_busy"
+                         Label="Print a RESTORED ticket for the kitchen" />
+        }
+    }
+</AppDialog>
+
+@code {
+    private enum BinView { Orders, Items }
+
+    private BinView _view = BinView.Orders;
+
+    private IReadOnlyList<CancelledRow> _orders = [];
+    private IReadOnlyList<VoidedItemRow> _items = [];
+
+    private IReadOnlyList<FilterChoice> _cancellerOptions = [];
+    private IReadOnlyList<FilterChoice> _voiderOptions = [];
+
+    private IReadOnlyList<FilterChoice> _personOptions =>
+        _view == BinView.Orders ? _cancellerOptions : _voiderOptions;
+
+    private Task<IReadOnlyList<BusinessDayFilter.BusinessDayChoice>>
+        SearchBusinessDaysAsync(string search) =>
+        History.SearchBusinessDaysAsync(search);
+
+    // Empty means "no filter", as on Order History.
+    private string _dayId = "";
+    private string _personId = "";
+
+    // The day the page opens on. Clearing filters comes back here rather than to every day.
+    private string _openDayId = "";
+
+    private bool _loading = true;
+    private int? _busyId;
+    private bool _busy => _busyId is not null;
+
+    private int? _expandedId;
+    private IReadOnlyList<OrderLineRow> _lines = [];
+    private bool _linesLoading;
+
+    private bool _restoreOpen;
+    private CancelledRow? _restoreTarget;
+    private bool _printRestored = true;
+
+    private bool HasFilters => _dayId != _openDayId || _personId.Length > 0;
+
+    private int RowCount => _view == BinView.Orders ? _orders.Count : _items.Count;
+
+    private string Subtitle
+    {
+        get
+        {
+            var parts = new List<string>
+            {
+                _view == BinView.Orders
+                    ? $"{RowCount} cancelled {(RowCount == 1 ? "order" : "orders")}"
+                    : $"{RowCount} cancelled {(RowCount == 1 ? "item" : "items")}"
+            };
+
+            if (_dayId.Length > 0)
+                parts.Add(_dayId == _openDayId ? "Today" : "Business day");
+            if (Label(_personOptions, _personId) is { Length: > 0 } person) parts.Add(person);
+
+            return string.Join(" · ", parts);
+        }
+    }
+
+    private string EmptyTitle =>
+        _view == BinView.Orders ? "No cancelled orders" : "No cancelled items";
+
+    private string EmptyDescription =>
+        HasFilters
+            ? "Nothing matches these filters. Widen them, or clear them to see today."
+            : _view == BinView.Orders
+                ? "Orders cancelled today appear here, and can be restored."
+                : "Items cancelled off today's orders appear here.";
+
+    private static string Label(IReadOnlyList<FilterChoice> options, string id) =>
+        id.Length == 0 ? "" : options.FirstOrDefault(o => o.Value == id)?.Label ?? "";
+
+    private RecycleBinFilter Filter => new(
+        BusinessDayId: _dayId.Length == 0 ? null : int.Parse(_dayId),
+        ByUserId: _personId.Length == 0 ? null : _personId);
+
+    private static string RestoreStatus(CancelledRow row) =>
+        row.WasConfirmed ? row.StageName ?? "the board" : "Pending";
+
+    private static string LineClass(OrderLineRow line) =>
+        "rb-line"
+        + (line.LineType == LineType.DealComponent ? " is-component" : "")
+        + (line.IsVoided ? " is-void" : "");
+
+    // ---- load ----
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            if (await BusinessDays.GetOpenDayAsync() is { } day)
+            {
+                _openDayId = _dayId = day.Id.ToString();
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load the open business day");
+        }
+
+        await LoadOptionsAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadOptionsAsync()
+    {
+        try
+        {
+            _cancellerOptions = (await Bin.ListCancellersAsync())
+                .Select(p => new FilterChoice(p.Id, p.Label))
+                .ToList();
+
+            _voiderOptions = (await Bin.ListVoidersAsync())
+                .Select(p => new FilterChoice(p.Id, p.Label))
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load recycle bin filter options");
+            Snackbar.Add("Couldn't load the filters. Try again.", Severity.Error);
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _expandedId = null;
+        _lines = [];
+
+        try
+        {
+            if (_view == BinView.Orders)
+                _orders = await Bin.ListCancelledAsync(Filter);
+            else
+                _items = await Bin.ListVoidedItemsAsync(Filter);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load the recycle bin");
+            Snackbar.Add("Couldn't load the recycle bin. Try again.", Severity.Error);
+            _orders = [];
+            _items = [];
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    // ---- filters ----
+
+    private async Task OnViewChangedAsync(BinView view)
+    {
+        _view = view;
+
+        // The two lists are filtered by different people, so a choice from one means nothing
+        // in the other.
+        _personId = "";
+
+        await LoadAsync();
+    }
+
+    private async Task OnPersonChangedAsync(string id)
+    {
+        _personId = id;
+        await LoadAsync();
+    }
+
+    private async Task OnDayChangedAsync(string id)
+    {
+        _dayId = id;
+        await LoadAsync();
+    }
+
+    private async Task ClearFiltersAsync()
+    {
+        _dayId = _openDayId;
+        _personId = "";
+
+        await LoadAsync();
+    }
+
+    // ---- rows ----
+
+    private async Task ToggleAsync(CancelledRow row)
+    {
+        if (_expandedId == row.Id)
+        {
+            _expandedId = null;
+            _lines = [];
+            return;
+        }
+
+        _expandedId = row.Id;
+        _lines = [];
+        _linesLoading = true;
+
+        try
+        {
+            _lines = await OrderQuery.ListLinesAsync(row.Id);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load lines for order {OrderId}", row.Id);
+            Snackbar.Add("Couldn't load that order's items. Try again.", Severity.Error);
+            _expandedId = null;
+        }
+        finally
+        {
+            _linesLoading = false;
+        }
+    }
+
+    private void RequestRestore(CancelledRow row)
+    {
+        if (_busy || !row.CanRestore) return;
+
+        _restoreTarget = row;
+        _printRestored = true;
+        _restoreOpen = true;
+    }
+
+    private void CloseRestore()
+    {
+        _restoreOpen = false;
+        _restoreTarget = null;
+    }
+
+    private async Task ConfirmRestoreAsync()
+    {
+        if (_restoreTarget is null) return;
+
+        var row = _restoreTarget;
+        _busyId = row.Id;
+
+        try
+        {
+            var (result, print) = await BinAdmin.RestoreAsync(row.Id, row.KitchenSawIt && _printRestored);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't restore that order."), Severity.Error);
+                return;
+            }
+
+            Notifier.NotifyBoardChanged();
+
+            Snackbar.Add(
+                print.Succeeded
+                    ? $"#{row.OrderNum} restored."
+                    : $"#{row.OrderNum} restored, but the kitchen ticket didn't print — {print.Error}",
+                print.Succeeded ? Severity.Success : Severity.Warning);
+
+            CloseRestore();
+            await LoadOptionsAsync();
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to restore order {OrderId}", row.Id);
+            Snackbar.Add("Couldn't restore that order. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busyId = null;
+        }
+    }
+}

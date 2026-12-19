@@ -101,11 +101,31 @@ public static class KotDocumentBuilder
     {
         var description = model.IsCancellation
             ? $"Cancellation KOT #{model.OrderNum}"
-            : $"KOT #{model.OrderNum} batch {model.BatchNo}";
+            : model.IsRestored
+                ? $"Restored KOT #{model.OrderNum}"
+                : $"KOT #{model.OrderNum} batch {model.BatchNo}";
 
         var slug = model.IsCancellation
             ? $"kot-{model.OrderNum}-cancel"
-            : $"kot-{model.OrderNum}-b{model.BatchNo}";
+            : model.IsRestored
+                ? $"kot-{model.OrderNum}-restored"
+                : $"kot-{model.OrderNum}-b{model.BatchNo}";
+
+        // Only named kitchens add to these, so the default kitchen's ticket keeps the description
+        // and file name it has always had.
+        if (model.KitchenName is { Length: > 0 })
+        {
+            description += $" ({model.KitchenName})";
+            slug += $"-k{model.KitchenStationId}";
+        }
+
+        // Its own name, so on a file printer a duplicate sits beside the original ticket rather
+        // than replacing it.
+        if (model.IsReprint && !model.IsCancellation)
+        {
+            description += " (duplicate)";
+            slug += "-dup";
+        }
 
         var document = new PrintDocument(PrintRole.Kot, description, slug);
 
@@ -116,9 +136,30 @@ public static class KotDocumentBuilder
                 .Text("*** CANCELLED ***", PrintAlign.Center, bold: true, scale: TextScale.Large)
                 .Rule('*');
         }
+        else if (model.IsRestored)
+        {
+            // Answers a CANCELLED slip the kitchen already has, so it is just as loud: without it
+            // the cook reads this as a duplicate of food they were told to stop making.
+            document
+                .Rule('*')
+                .Text("*** RESTORED ***", PrintAlign.Center, bold: true, scale: TextScale.Large)
+                .Rule('*');
+        }
         else if (model.IsReprint)
         {
-            document.Text("-- REPRINT --", PrintAlign.Center, bold: true);
+            // As loud as the cancellation banner and in the same place. A duplicate the cook takes
+            // for a new ticket is a second karahi nobody ordered.
+            document
+                .Rule('*')
+                .Text("*** DUPLICATE ***", PrintAlign.Center, bold: true, scale: TextScale.Large)
+                .Rule('*');
+        }
+
+        // Which kitchen the ticket belongs to, at the size of the bill number, so a ticket left
+        // at the wrong station is obvious from across the pass.
+        if (model.KitchenName is { Length: > 0 })
+        {
+            document.Text(model.KitchenName, PrintAlign.Center, bold: true, scale: TextScale.Large);
         }
 
         // Bill number and destination stacked and centred, both in the largest type the roll

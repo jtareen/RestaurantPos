@@ -12,6 +12,7 @@
 @inject OrderStageService Stages
 @inject OrderPrintService Printing
 @inject OrderNotifier Notifier
+@inject SettingsQueryService SettingsQuery
 @inject NavigationManager Nav
 @inject ISnackbar Snackbar
 @inject ILogger<OrderTaking> Logger
@@ -38,8 +39,12 @@ else
 {
     <div class="ot page-fill">
         <div class="ot-bar">
-            <MudIconButton Icon="@Icons.Material.Outlined.ArrowBack" Size="Size.Medium"
-                           Disabled="@_busy" title="Back" OnClick="BackAsync" />
+            @* A new counter order has no table picker behind it to go back to. *@
+            @if (!(_counterMode && _detail is null))
+            {
+                <MudIconButton Icon="@Icons.Material.Outlined.ArrowBack" Size="Size.Medium"
+                               Disabled="@_busy" title="Back" OnClick="BackAsync" />
+            }
 
             <div class="ot-where">
                 <span class="ot-place">@PlacementLabel</span>
@@ -53,6 +58,12 @@ else
                     <span class="ot-meta">New order</span>
                 }
             </div>
+
+            @* Counter mode only, and only before the order exists: its type is fixed after. *@
+            @if (_counterMode && _detail is null)
+            {
+                <OrderTypeToggle Value="@_counterType" ValueChanged="SetCounterType" Disabled="@_busy" />
+            }
 
             <MenuLanguageToggle Value="@_language" ValueChanged="OnLanguageChangedAsync"
                                 Disabled="@_busy" />
@@ -96,6 +107,7 @@ else
                    Open="@_cartOpen" OpenChanged="v => _cartOpen = v"
                    Title="@PlacementLabel" Language="@_language"
                    Disabled="@_busy"
+                   CanVoid="@_isOwner"
                    OnChanged="OnCartChangedAsync"
                    OnVoidLine="RequestVoidAsync">
             <Actions>
@@ -190,9 +202,19 @@ else
 
     private string _userId = "";
 
+    // Decides one thing here: whether a line the kitchen has printed can be cancelled. Anything
+    // the kitchen has not seen yet stays editable for a waiter exactly as it always was.
+    private bool _isOwner;
+
+    // Counter mode: no table picker; a new order is dine-in or take-away with no table. Read once
+    // on open.
+    private bool _counterMode;
+    private OrderType _counterType = OrderType.DineIn;
+
     private string PlacementLabel =>
         _detail?.PlacementLabel
         ?? (_placement?.OrderType == OrderType.TakeAway ? "Take-away"
+            : _placement is { AreaId: null } ? "Dine-in"
             : _placement?.TableId is not null ? "Table"
             : "Area order");
 
@@ -207,6 +229,7 @@ else
     {
         var state = await AuthState;
         _userId = state.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "";
+        _isOwner = state.User.IsInRole("Owner");
 
         Notifier.BoardChanged += OnBoardChanged;
 
@@ -220,6 +243,22 @@ else
             // English is the safe default: every item has an English name, not every item has
             // an Urdu one.
             Logger.LogError(ex, "Failed to read the menu language preference");
+        }
+
+        try
+        {
+            _counterMode = await SettingsQuery.GetServiceModeAsync() == ServiceMode.Counter;
+        }
+        catch (Exception ex)
+        {
+            // Tables is today's pad, so it is the safe fallback.
+            Logger.LogError(ex, "Failed to read the service mode");
+        }
+
+        // Straight onto the menu: there is no table to pick.
+        if (_counterMode && OrderId is null)
+        {
+            _placement = new OrderPlacement(_counterType, null, null);
         }
     }
 
@@ -250,6 +289,15 @@ else
         _cart.Load([]);
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>Changes only what the new order will be. The cart stays as it is.</summary>
+    private void SetCounterType(OrderType type)
+    {
+        if (!_counterMode || _detail is not null || _busy) return;
+
+        _counterType = type;
+        _placement = new OrderPlacement(type, null, null);
     }
 
     private void OpenExisting(int orderId) => Nav.NavigateTo($"/order/{orderId}");
@@ -564,7 +612,9 @@ else
 
     private Task RequestVoidAsync(CartLine line)
     {
-        if (_busy) return Task.CompletedTask;
+        // The button is not rendered for a waiter; this is for the day someone wires it up
+        // somewhere else. The service refuses too.
+        if (_busy || !_isOwner) return Task.CompletedTask;
 
         _voidTarget = line;
         _voidReason = null;
@@ -593,7 +643,7 @@ else
 
         try
         {
-            var result = await OrderAdmin.VoidLineAsync(lineId, _voidQuantity, _voidReason);
+            var (result, taken) = await OrderAdmin.VoidLineAsync(lineId, _voidQuantity, _voidReason);
 
             if (!result.Succeeded)
             {
@@ -603,7 +653,7 @@ else
 
             // The data is already correct at this point. A printer that does not answer is
             // worth saying out loud, but it must not undo the void.
-            var print = await Printing.PrintCancellationAsync(_detail.Id, [lineId]);
+            var print = await Printing.PrintCancellationAsync(_detail.Id, [lineId], taken);
 
             Snackbar.Add(
                 print.Succeeded

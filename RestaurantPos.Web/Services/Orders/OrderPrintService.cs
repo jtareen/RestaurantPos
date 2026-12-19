@@ -15,8 +15,12 @@ namespace RestaurantPos.Web.Services.Orders;
 /// <paramref name="KitchenLineCount"/> is the subset that reached paper.
 /// </summary>
 public sealed record KotOutcome(
-    bool Stamped, int BatchNo, int LineCount, int KitchenLineCount, PrintResult Print)
+    bool Stamped, int BatchNo, int LineCount, int KitchenLineCount, PrintResult Print,
+    IReadOnlyList<KotKitchenFailure>? Failed = null)
 {
+    /// <summary>The kitchens whose ticket did not print, for the retry. Empty when all did.</summary>
+    public IReadOnlyList<KotKitchenFailure> Failures => Failed ?? [];
+
     /// <summary>Nothing new at all. Not a failure — everything is already dispatched.</summary>
     public bool NothingToPrint => Stamped && LineCount == 0;
 
@@ -26,6 +30,24 @@ public sealed record KotOutcome(
     /// rather than reporting a silent printer.
     /// </summary>
     public bool CounterOnly => Stamped && LineCount > 0 && KitchenLineCount == 0;
+}
+
+/// <summary>
+/// One kitchen's ticket that did not print. A null id is the default kitchen, which has no name.
+/// </summary>
+public sealed record KotKitchenFailure(int? KitchenStationId, string? KitchenName, string Error)
+{
+    public string Label => KitchenName ?? "Kitchen";
+}
+
+/// <summary>One batch the kitchen has had, with the kitchens it went to. What the reprint picker offers.</summary>
+public sealed record KotBatchOption(
+    int BatchNo, DateTime PrintedAtUtc, IReadOnlyList<KotKitchenOption> Kitchens);
+
+/// <summary>A kitchen a batch went to. A null id is the default kitchen, which has no name.</summary>
+public sealed record KotKitchenOption(int? KitchenStationId, string? KitchenName)
+{
+    public string Label => KitchenName ?? "Kitchen";
 }
 
 /// <summary>
@@ -123,12 +145,36 @@ public sealed class OrderPrintService(
             return new KotOutcome(true, batchNo, pending.Count, 0, PrintResult.Ok());
         }
 
-        var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
-        var model = BuildKot(order, forKitchen, batchNo, takenBy, isCancellation: false, isReprint: false);
+        // One ticket per kitchen. Stamping and stock above happened once for the whole send, so a
+        // kitchen whose printer fails is retried on its own and nothing is stamped or deducted twice.
+        var (print, failed) = await PrintByKitchenAsync(
+            db, order, forKitchen, batchNo, isCancellation: false, isReprint: false, only: null, ct);
 
-        var print = await PrintAsync(model, ct);
+        return new KotOutcome(true, batchNo, pending.Count, forKitchen.Count, print, failed);
+    }
 
-        return new KotOutcome(true, batchNo, pending.Count, forKitchen.Count, print);
+    /// <summary>
+    /// Prints a batch again for the kitchens whose ticket failed the first time. Printed as a
+    /// normal ticket, not a reprint: those kitchens never received it, and a REPRINT banner would
+    /// tell their cook it is already being made. Pure read — no stamping, no state change.
+    /// </summary>
+    public async Task<KotOutcome> RetryKotAsync(
+        int orderId, int batchNo, IReadOnlyCollection<int?> kitchens, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var order = await LoadForPrintAsync(db, orderId, ct);
+        if (order is null) return new KotOutcome(false, batchNo, 0, 0, PrintResult.Fail("That order no longer exists."));
+
+        var lines = order.Items
+            .Where(l => l.KotBatchNo == batchNo && !l.IsVoided && l.SendsToKitchen)
+            .OrderBy(l => l.LineNo)
+            .ToList();
+
+        var (print, failed) = await PrintByKitchenAsync(
+            db, order, lines, batchNo, isCancellation: false, isReprint: false, only: kitchens, ct);
+
+        return new KotOutcome(true, batchNo, lines.Count, lines.Count, print, failed);
     }
 
     /// <summary>
@@ -136,7 +182,7 @@ public sealed class OrderPrintService(
     /// twice. Pure read — no stamping, no state change.
     /// </summary>
     public async Task<PrintResult> ReprintKotAsync(
-        int orderId, int batchNo, CancellationToken ct = default)
+        int orderId, int batchNo, IReadOnlyCollection<int?>? kitchens = null, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
 
@@ -150,18 +196,56 @@ public sealed class OrderPrintService(
 
         if (lines.Count == 0) return PrintResult.Fail("There's nothing in that batch for the kitchen.");
 
-        var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
+        var (print, _) = await PrintByKitchenAsync(
+            db, order, lines, batchNo, isCancellation: false, isReprint: true, only: kitchens, ct);
 
-        return await PrintAsync(
-            BuildKot(order, lines, batchNo, takenBy, isCancellation: false, isReprint: true), ct);
+        return print;
+    }
+
+    /// <summary>
+    /// The batches that could be reprinted, oldest first, each with the kitchens that would get a
+    /// ticket. Uses the same line filter and kitchen grouping as the reprint itself, so the picker
+    /// never offers a kitchen that would print nothing.
+    /// </summary>
+    public async Task<IReadOnlyList<KotBatchOption>> ListKotBatchesAsync(
+        int orderId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var order = await LoadForPrintAsync(db, orderId, ct);
+        if (order is null) return [];
+
+        var batches = order.Items
+            .Where(l => l.KotBatchNo is not null && !l.IsVoided && l.SendsToKitchen)
+            .GroupBy(l => l.KotBatchNo!.Value)
+            .OrderBy(g => g.Key);
+
+        var result = new List<KotBatchOption>();
+
+        foreach (var batch in batches)
+        {
+            var groups = await GroupByKitchenAsync(db, batch.ToList(), ct);
+
+            result.Add(new KotBatchOption(
+                batch.Key,
+                batch.Min(l => l.KotPrintedAtUtc ?? DateTime.UtcNow),
+                groups.Select(g => new KotKitchenOption(g.KitchenStationId, g.KitchenName)).ToList()));
+        }
+
+        return result;
     }
 
     /// <summary>
     /// The cancellation slip. This is the step people forget, and it is the difference between
     /// the software working and the food still arriving at a table that cancelled it.
     /// </summary>
+    /// <param name="cancelledNow">
+    /// Units taken off a partly voided line by this void, so the slip says this void's units
+    /// rather than the line's running total. Null where no single void is being reported.
+    /// </param>
     public async Task<PrintResult> PrintCancellationAsync(
-        int orderId, IReadOnlyCollection<int> orderItemIds, CancellationToken ct = default)
+        int orderId, IReadOnlyCollection<int> orderItemIds, int? cancelledNow = null,
+        CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
 
@@ -198,11 +282,15 @@ public sealed class OrderPrintService(
 
         if (lines.Count == 0) return PrintResult.Ok();
 
-        var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
         var batchNo = lines.Max(l => l.KotBatchNo) ?? 0;
 
-        return await PrintAsync(
-            BuildKot(order, lines, batchNo, takenBy, isCancellation: true, isReprint: false), ct);
+        // Each kitchen is told about its own items, on its own printer. One slip at the main
+        // printer would leave the grill cooking something the table already cancelled.
+        var (print, _) = await PrintByKitchenAsync(
+            db, order, lines, batchNo, isCancellation: true, isReprint: false, only: null, ct,
+            cancelledNow: cancelledNow);
+
+        return print;
     }
 
     /// <summary>Cancelling a whole order after the kitchen has seen it.</summary>
@@ -212,13 +300,47 @@ public sealed class OrderPrintService(
         await using var db = await factory.CreateDbContextAsync(ct);
 
         var printed = await db.Set<OrderItem>().AsNoTracking()
-            .Where(l => l.OrderId == orderId && l.KotPrintedAtUtc != null && l.SendsToKitchen)
+            // A line voided earlier already had its own slip; telling the kitchen twice to stop
+            // the same dish reads as a second dish.
+            .Where(l => l.OrderId == orderId && l.KotPrintedAtUtc != null && l.SendsToKitchen
+                && !l.IsVoided)
             .Select(l => l.Id)
             .ToListAsync(ct);
 
         return printed.Count == 0
             ? PrintResult.Ok()
-            : await PrintCancellationAsync(orderId, printed, ct);
+            : await PrintCancellationAsync(orderId, printed, ct: ct);
+    }
+
+    /// <summary>
+    /// The ticket for an order restored from the recycle bin: everything the kitchen had been
+    /// sent and is still on the bill, under a RESTORED banner, one ticket per kitchen. Pure read
+    /// — no stamping, no stock; the lines keep the batches they were first printed in.
+    /// </summary>
+    public async Task<PrintResult> PrintRestoredAsync(int orderId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var order = await LoadForPrintAsync(db, orderId, ct);
+        if (order is null) return PrintResult.Fail("That order no longer exists.");
+
+        var lines = order.Items
+            .Where(l => l.KotPrintedAtUtc != null
+                && !l.IsVoided
+                && l.SendsToKitchen
+                && l.LineType != LineType.DealHeader)
+            .OrderBy(l => l.LineNo)
+            .ToList();
+
+        if (lines.Count == 0) return PrintResult.Ok();
+
+        var batchNo = lines.Max(l => l.KotBatchNo) ?? 0;
+
+        var (print, _) = await PrintByKitchenAsync(
+            db, order, lines, batchNo, isCancellation: false, isReprint: false, only: null, ct,
+            isRestored: true);
+
+        return print;
     }
 
     /// <summary>
@@ -244,7 +366,7 @@ public sealed class OrderPrintService(
         var day = await db.Set<BusinessDay>().AsNoTracking()
             .FirstOrDefaultAsync(d => d.Id == order.BusinessDayId, ct);
 
-        var takenBy = await ResolveNameAsync(db, order.TakenByUserId, ct);
+        var takenBy = await WaiterNameAsync(db, order, ct);
 
         // Components hang off their deal rather than sitting beside it as sibling rows, so the
         // bundle's price can print underneath the things it bought — which is the order a
@@ -268,30 +390,44 @@ public sealed class OrderPrintService(
                         .ToList())
             : [];
 
-        var entries = order.Items
-            .Where(l => l.LineType != LineType.DealComponent)
-            .OrderBy(l => l.LineNo)
-            .Select(l => new BillPrintEntry
+        // The same dish sent in two batches is one thing to the customer, so repeats print as one
+        // entry. Only what prints changes: every total below comes from the order itself.
+        var entries = MergeRepeats(
+                order.Items
+                    .Where(l => l.LineType != LineType.DealComponent)
+                    .OrderBy(l => l.LineNo)
+                    .ToList(),
+                order.Items)
+            .Select(group =>
             {
-                Quantity = l.Quantity,
+                var l = group[0];
 
-                // Snapshots, always. A reprint carries the name the bill was printed with, even
-                // after the dish has been renamed or the size deleted.
-                Name = l.LineType == LineType.DealHeader
-                    ? l.DealNameSnapshot ?? ""
-                    : l.ItemNameSnapshot ?? "",
-                NameUr = l.LineType == LineType.DealHeader
-                    ? l.DealNameUrSnapshot
-                    : l.ItemNameUrSnapshot,
-                VariantName = l.LineType == LineType.DealHeader ? null : l.VariantNameSnapshot,
-                VariantNameUr = l.LineType == LineType.DealHeader ? null : l.VariantNameUrSnapshot,
-                UnitPricePaisa = l.UnitPricePaisa,
-                LineTotalPaisa = l.TotalPricePaisa,
-                Components = l.LineType == LineType.DealHeader
-                    ? components.GetValueOrDefault(l.Id, [])
-                    : [],
-                IsVoided = l.IsVoided,
-                VoidedQuantity = l.VoidedQuantity
+                return new BillPrintEntry
+                {
+                    Quantity = group.Sum(g => g.Quantity),
+
+                    // Snapshots, always. A reprint carries the name the bill was printed with, even
+                    // after the dish has been renamed or the size deleted.
+                    Name = l.LineType == LineType.DealHeader
+                        ? l.DealNameSnapshot ?? ""
+                        : l.ItemNameSnapshot ?? "",
+                    NameUr = l.LineType == LineType.DealHeader
+                        ? l.DealNameUrSnapshot
+                        : l.ItemNameUrSnapshot,
+                    VariantName = l.LineType == LineType.DealHeader ? null : l.VariantNameSnapshot,
+                    VariantNameUr = l.LineType == LineType.DealHeader ? null : l.VariantNameUrSnapshot,
+                    UnitPricePaisa = l.UnitPricePaisa,
+
+                    // What is still charged for, by the helper the subtotal is summed with, so the
+                    // lines on the paper add up to the subtotal under them. TotalPricePaisa keeps
+                    // the full ordered amount after a partial cancel.
+                    LineTotalPaisa = group.Sum(OrderTotals.Billable),
+                    Components = l.LineType == LineType.DealHeader
+                        ? MergeComponents(group, components)
+                        : [],
+                    IsVoided = l.IsVoided,
+                    VoidedQuantity = l.VoidedQuantity
+                };
             })
             .ToList();
 
@@ -338,24 +474,224 @@ public sealed class OrderPrintService(
     /// </summary>
     private const bool ShowComponents = true;
 
+    /// <summary>
+    /// Groups bill lines that are the same thing at the same price, keeping each group where its
+    /// first line was entered. A line with anything cancelled stays on its own, so its "[VOID]" or
+    /// "(N cancelled)" still reads against the line it belongs to.
+    /// </summary>
+    private static List<List<OrderItem>> MergeRepeats(
+        IReadOnlyList<OrderItem> lines, ICollection<OrderItem> all)
+    {
+        var groups = new List<List<OrderItem>>();
+
+        foreach (var line in lines)
+        {
+            var match = Mergeable(line)
+                ? groups.FirstOrDefault(g => Mergeable(g[0]) && SameLine(g[0], line, all))
+                : null;
+
+            if (match is null)
+            {
+                groups.Add([line]);
+            }
+            else
+            {
+                match.Add(line);
+            }
+        }
+
+        return groups;
+    }
+
+    private static bool Mergeable(OrderItem line) => !line.IsVoided && line.VoidedQuantity == 0;
+
+    private static bool SameLine(OrderItem a, OrderItem b, ICollection<OrderItem> all) =>
+        a.LineType == b.LineType
+        && a.MenuItemId == b.MenuItemId
+        && a.MenuItemVariantId == b.MenuItemVariantId
+        && a.DealId == b.DealId
+        && a.ItemNameSnapshot == b.ItemNameSnapshot
+        && a.ItemNameUrSnapshot == b.ItemNameUrSnapshot
+        && a.VariantNameSnapshot == b.VariantNameSnapshot
+        && a.VariantNameUrSnapshot == b.VariantNameUrSnapshot
+        && a.DealNameSnapshot == b.DealNameSnapshot
+        && a.DealNameUrSnapshot == b.DealNameUrSnapshot
+        && a.UnitPricePaisa == b.UnitPricePaisa
+        && (a.Notes?.Trim() ?? "") == (b.Notes?.Trim() ?? "")
+        && (a.LineType != LineType.DealHeader || SameComponents(a, b, all));
+
+    /// <summary>
+    /// Components are stored multiplied by the deal's quantity, so they are compared per deal:
+    /// a deal x1 and a deal x2 with the same contents are the same deal.
+    /// </summary>
+    private static bool SameComponents(OrderItem a, OrderItem b, ICollection<OrderItem> all)
+    {
+        var left = ComponentsOf(a, all);
+        var right = ComponentsOf(b, all);
+
+        return left.Count == right.Count
+            && left.Zip(right).All(p =>
+                Mergeable(p.First) && Mergeable(p.Second)
+                && p.First.MenuItemId == p.Second.MenuItemId
+                && p.First.MenuItemVariantId == p.Second.MenuItemVariantId
+                && p.First.ItemNameSnapshot == p.Second.ItemNameSnapshot
+                && p.First.ItemNameUrSnapshot == p.Second.ItemNameUrSnapshot
+                && p.First.VariantNameSnapshot == p.Second.VariantNameSnapshot
+                && p.First.VariantNameUrSnapshot == p.Second.VariantNameUrSnapshot
+                && p.First.Quantity * b.Quantity == p.Second.Quantity * a.Quantity);
+    }
+
+    private static List<OrderItem> ComponentsOf(OrderItem header, ICollection<OrderItem> all) =>
+        all.Where(c => c.LineType == LineType.DealComponent && c.ParentOrderItemId == header.Id)
+            .OrderBy(c => c.LineNo)
+            .ToList();
+
+    /// <summary>A merged deal lists its contents once, with each component's quantities added up.</summary>
+    private static IReadOnlyList<BillPrintComponent> MergeComponents(
+        IReadOnlyList<OrderItem> headers,
+        IReadOnlyDictionary<int, IReadOnlyList<BillPrintComponent>> components)
+    {
+        var first = components.GetValueOrDefault(headers[0].Id, []);
+
+        if (headers.Count == 1) return first;
+
+        return first
+            .Select((c, i) => c with
+            {
+                Quantity = headers.Sum(h => components.GetValueOrDefault(h.Id, [])[i].Quantity)
+            })
+            .ToList();
+    }
+
     // ---- helpers ----
 
-    private async Task<PrintResult> PrintAsync(KotPrintModel model, CancellationToken ct)
+    private async Task<PrintResult> PrintAsync(
+        KotPrintModel model, PrinterConfig? target, CancellationToken ct)
     {
         var language = new PrintLanguageOptions(
             printerConfig.LanguageFor(PrintRole.Kot),
             printerConfig.ShowSecondaryLanguage(PrintRole.Kot));
 
-        var result = await printer.PrintAsync(KotDocumentBuilder.Build(model, language), ct);
+        var result = await printer.PrintAsync(KotDocumentBuilder.Build(model, language), target, ct);
 
         if (!result.Succeeded)
         {
             logger.LogWarning(
-                "KOT for order {OrderNum} batch {Batch} did not print: {Error}",
-                model.OrderNum, model.BatchNo, result.Error);
+                "KOT for order {OrderNum} batch {Batch} ({Kitchen}) did not print: {Error}",
+                model.OrderNum, model.BatchNo, model.KitchenName ?? "default kitchen", result.Error);
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// One ticket per kitchen, each on that kitchen's printer. Every kitchen is tried even when
+    /// an earlier one fails: a dead grill printer must not stop the tandoor getting its ticket.
+    ///
+    /// With no kitchens, or everything in the default kitchen, this is a single ticket with no
+    /// kitchen name on the KOT printer — exactly what printed before kitchens existed.
+    /// </summary>
+    /// <param name="only">Restricts printing to these kitchens (null is the default kitchen).</param>
+    private async Task<(PrintResult Print, IReadOnlyList<KotKitchenFailure> Failed)> PrintByKitchenAsync(
+        AppDbContext db,
+        CustomerOrder order,
+        IReadOnlyList<OrderItem> lines,
+        int batchNo,
+        bool isCancellation,
+        bool isReprint,
+        IReadOnlyCollection<int?>? only,
+        CancellationToken ct,
+        bool isRestored = false,
+        int? cancelledNow = null)
+    {
+        var groups = await GroupByKitchenAsync(db, lines, ct);
+
+        if (only is not null)
+        {
+            groups = groups.Where(g => only.Contains(g.KitchenStationId)).ToList();
+        }
+
+        if (groups.Count == 0) return (PrintResult.Ok(), []);
+
+        var takenBy = await WaiterNameAsync(db, order, ct);
+        var failed = new List<KotKitchenFailure>();
+
+        foreach (var group in groups)
+        {
+            var model = BuildKot(order, group.Lines, batchNo, takenBy, isCancellation, isReprint, isRestored, cancelledNow) with
+            {
+                KitchenName = group.KitchenName,
+                KitchenStationId = group.KitchenStationId
+            };
+
+            var result = await PrintAsync(model, printerConfig.ForKitchen(group.KitchenStationId), ct);
+
+            if (!result.Succeeded)
+            {
+                failed.Add(new KotKitchenFailure(
+                    group.KitchenStationId, group.KitchenName, result.Error ?? "The printer didn't answer."));
+            }
+        }
+
+        if (failed.Count == 0) return (PrintResult.Ok(), failed);
+
+        // A single unnamed failure reads exactly as it did with one printer. Otherwise the kitchens
+        // are named, so the counter knows which station is waiting on paper.
+        var error = failed.Count == 1 && failed[0].KitchenName is null
+            ? failed[0].Error
+            : string.Join(" ", failed.Select(f => $"{f.Label}: {f.Error}"));
+
+        return (PrintResult.Fail(error), failed);
+    }
+
+    private sealed record KitchenGroup(
+        int? KitchenStationId, string? KitchenName, IReadOnlyList<OrderItem> Lines);
+
+    /// <summary>
+    /// Read off the menu item at print time rather than snapshotted on the line. Menu items are
+    /// only ever soft-deleted, so the link always resolves; a line with no menu item (or one with
+    /// no kitchen) belongs to the default kitchen, which comes first.
+    /// </summary>
+    private static async Task<List<KitchenGroup>> GroupByKitchenAsync(
+        AppDbContext db, IReadOnlyList<OrderItem> lines, CancellationToken ct)
+    {
+        var menuItemIds = lines
+            .Where(l => l.MenuItemId is not null)
+            .Select(l => l.MenuItemId!.Value)
+            .Distinct()
+            .ToList();
+
+        var rows = await db.Set<MenuItem>().AsNoTracking()
+            .Where(i => menuItemIds.Contains(i.Id) && i.KitchenStationId != null)
+            .Select(i => new
+            {
+                MenuItemId = i.Id,
+                KitchenId = i.KitchenStationId!.Value,
+                i.KitchenStation!.Name,
+                i.KitchenStation.SortOrder
+            })
+            .ToListAsync(ct);
+
+        // Two lookups, so the grouping key is the kitchen id alone. Keying on a per-item row
+        // put every dish on its own ticket, and split a deal's components across tickets.
+        var kitchenOf = rows.ToDictionary(r => r.MenuItemId, r => r.KitchenId);
+
+        var kitchens = rows
+            .GroupBy(r => r.KitchenId)
+            .ToDictionary(g => g.Key, g => (g.First().Name, g.First().SortOrder));
+
+        return lines
+            .GroupBy(l => l.MenuItemId is { } id && kitchenOf.TryGetValue(id, out var kitchenId)
+                ? kitchenId
+                : (int?)null)
+            .OrderBy(g => g.Key is null ? 0 : 1)
+            .ThenBy(g => g.Key is { } id ? kitchens[id].SortOrder : 0)
+            .ThenBy(g => g.Key ?? 0)
+            .Select(g => new KitchenGroup(
+                g.Key,
+                g.Key is { } id ? kitchens[id].Name : null,
+                g.ToList()))
+            .ToList();
     }
 
     private static KotPrintModel BuildKot(
@@ -364,7 +700,9 @@ public sealed class OrderPrintService(
         int batchNo,
         string takenBy,
         bool isCancellation,
-        bool isReprint)
+        bool isReprint,
+        bool isRestored = false,
+        int? cancelledNow = null)
     {
         var headers = order.Items
             .Where(l => l.LineType == LineType.DealHeader)
@@ -383,12 +721,20 @@ public sealed class OrderPrintService(
             var entry = new KotPrintEntry
             {
                 // On a cancellation slip this has to be what is being *taken off*, not what the
-                // line holds. A partial cancel says "one fewer roti"; a whole-line void and an
-                // order-level cancel both say the full quantity, which is what these two
-                // fallbacks give.
+                // line holds. A partial cancel says "one fewer roti"; a whole-line void says the
+                // full quantity. An order-level cancel says what the kitchen is still making —
+                // units cancelled earlier were already stopped by their own slip.
                 Quantity = isCancellation && !line.IsVoided && line.VoidedQuantity > 0
-                    ? line.VoidedQuantity
-                    : line.Quantity,
+                    ? order.Status == OrderStatus.Cancelled
+                        ? line.Quantity - line.VoidedQuantity
+                        // This void's units, when the caller knows them. VoidedQuantity is the
+                        // running total, and the earlier units already had their own slip.
+                        : cancelledNow ?? line.VoidedQuantity
+                    // A restored ticket asks for what is still on the bill, not what was first
+                    // ordered: units cancelled before the order was are not to be remade.
+                    : isRestored
+                        ? line.Quantity - line.VoidedQuantity
+                        : line.Quantity,
                 Name = line.ItemNameSnapshot ?? "",
                 NameUr = line.ItemNameUrSnapshot,
                 VariantName = line.VariantNameSnapshot,
@@ -439,6 +785,7 @@ public sealed class OrderPrintService(
             OrderNotes = order.Notes,
             IsCancellation = isCancellation,
             IsReprint = isReprint,
+            IsRestored = isRestored,
             Entries = entries
         };
     }
@@ -517,4 +864,28 @@ public sealed class OrderPrintService(
             .Where(u => u.Id == userId)
             .Select(u => u.UserName)
             .FirstOrDefaultAsync(ct) ?? "";
+
+    /// <summary>
+    /// The name the KOT and bill print, by the rule in <see cref="OrderWaiterName"/>. The setting
+    /// is read at print time, so a reprint follows it as it is now.
+    /// </summary>
+    private static async Task<string> WaiterNameAsync(
+        AppDbContext db, CustomerOrder order, CancellationToken ct)
+    {
+        var creator = await ResolveNameAsync(db, order.TakenByUserId, ct);
+
+        var assigned = order.AssignedWaiterUserId is { } waiterId
+            ? await ResolveNameAsync(db, waiterId, ct)
+            : null;
+
+        var assignOn = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
+
+        var creatorIsWaiter = (await OrderWaiterName.WaiterIdsAsync(db, [order.TakenByUserId], ct))
+            .Contains(order.TakenByUserId);
+
+        return OrderWaiterName.For(assigned, creator, creatorIsWaiter, assignOn);
+    }
 }
