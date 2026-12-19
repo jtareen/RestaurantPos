@@ -56,6 +56,14 @@ function onKeyDown(event) {
         const marker = document.querySelector('.pos-enter-confirms');
 
         if (marker && !event.repeat) {
+            // A confirmation can ask for Enter in its boxes to be left alone: in the payment,
+            // Enter after typing a discount must not take the money without it. A ticked checkbox
+            // is not typing, so Enter still confirms after "Print receipt" is clicked.
+            const inField = document.activeElement?.matches(
+                'input:not([type="checkbox"]):not([type="radio"]), textarea, select');
+
+            if (event.key === 'Enter' && inField && marker.dataset.enterSkipsFields === 'true') return;
+
             if (event.key === 'Enter') {
                 event.preventDefault();
                 event.stopPropagation();

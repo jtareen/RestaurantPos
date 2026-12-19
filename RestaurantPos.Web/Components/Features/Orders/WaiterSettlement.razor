@@ -6,6 +6,7 @@
 @implements IDisposable
 @inject SettlementQueryService SettlementQuery
 @inject SettlementAdminService SettlementAdmin
+@inject OrderQueryService OrderQuery
 @inject OrderStageService Stages
 @inject OrderNotifier Notifier
 @inject NavigationManager Nav
@@ -91,6 +92,7 @@
                                         <MudTh>Where</MudTh>
                                         <MudTh>Total</MudTh>
                                         <MudTh>Status</MudTh>
+                                        <MudTh></MudTh>
                                     </HeaderContent>
 
                                     <RowTemplate>
@@ -117,7 +119,62 @@
                                                 }
                                             </span>
                                         </MudTd>
+                                        <MudTd Class="text-right">
+                                            <MudIconButton Icon="@(_expandedOrderId == context.Id ? Icons.Material.Outlined.ExpandLess : Icons.Material.Outlined.ExpandMore)"
+                                                           Size="Size.Small"
+                                                           title="@(_expandedOrderId == context.Id ? "Hide items" : "Show items")"
+                                                           OnClick="() => ToggleOrderAsync(context)" />
+                                        </MudTd>
                                     </RowTemplate>
+
+                                    @* One order open at a time, as on the live board: two open at
+                                       once on a tablet is a page of lines with no way to tell whose
+                                       they are. *@
+                                    <ChildRowContent>
+                                        @if (_expandedOrderId == context.Id)
+                                        {
+                                            <MudTr>
+                                                <td colspan="6" class="ws-lines-cell">
+                                                    @if (_linesLoading)
+                                                    {
+                                                        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+                                                    }
+                                                    else if (_lines.Count == 0)
+                                                    {
+                                                        <p class="ws-empty">Nothing on this order.</p>
+                                                    }
+                                                    else
+                                                    {
+                                                        @foreach (var line in _lines.Where(l => !l.IsComponent))
+                                                        {
+                                                            <div class="ws-line @(line.IsVoided ? "is-void" : null)" @key="line.Id">
+                                                                <span class="ws-line-qty">@line.Quantity</span>
+
+                                                                <span class="ws-line-name">
+                                                                    @line.DisplayName
+
+                                                                    @if (!string.IsNullOrWhiteSpace(line.VariantName))
+                                                                    {
+                                                                        <span class="ws-line-variant">@line.VariantName</span>
+                                                                    }
+
+                                                                    @if (!line.IsVoided && !line.IsPrinted)
+                                                                    {
+                                                                        <TagPill Text="Not sent" Tone="TagPill.PillTone.Warning" />
+                                                                    }
+                                                                </span>
+
+                                                                <span class="ws-line-amount">
+                                                                    <span class="ws-line-calc">@line.BillableQuantity &times; @Money.Format(line.UnitPricePaisa)</span>
+                                                                    <span class="ws-line-sum">@line.PriceText</span>
+                                                                </span>
+                                                            </div>
+                                                        }
+                                                    }
+                                                </td>
+                                            </MudTr>
+                                        }
+                                    </ChildRowContent>
                                 </MudTable>
                             </div>
                         }
@@ -178,6 +235,10 @@
 
     private readonly HashSet<SettlementGroupKey> _expanded = [];
 
+    private int? _expandedOrderId;
+    private IReadOnlyList<OrderLineRow> _lines = [];
+    private bool _linesLoading;
+
     // The last settlement per group, kept only while the page is open, so a slip that didn't
     // print can be printed again without anything being stored.
     private readonly Dictionary<SettlementGroupKey, SettlementOutcome> _lastOutcomes = [];
@@ -222,6 +283,19 @@
         {
             _stages = await Stages.ListActiveAsync();
             _board = await SettlementQuery.ListAsync();
+
+            if (_expandedOrderId is not null)
+            {
+                if (_board is null || _board.Groups.All(g => g.Orders.All(o => o.Id != _expandedOrderId)))
+                {
+                    _expandedOrderId = null;
+                    _lines = [];
+                }
+                else
+                {
+                    _lines = await OrderQuery.ListLinesAsync(_expandedOrderId.Value);
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -237,6 +311,37 @@
     private void Toggle(SettlementGroupKey key)
     {
         if (!_expanded.Remove(key)) _expanded.Add(key);
+    }
+
+    private async Task ToggleOrderAsync(SettlementOrderRow order)
+    {
+        if (_expandedOrderId == order.Id)
+        {
+            _expandedOrderId = null;
+            _lines = [];
+            return;
+        }
+
+        _expandedOrderId = order.Id;
+        _lines = [];
+        _linesLoading = true;
+
+        // Fetched on expand: a day's groups can hold a hundred orders, and nobody needs every
+        // line of all of them to see what one bill was for.
+        try
+        {
+            _lines = await OrderQuery.ListLinesAsync(order.Id);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load lines for order {OrderId}", order.Id);
+            Snackbar.Add("Couldn't load that order's items. Try again.", Severity.Error);
+            _expandedOrderId = null;
+        }
+        finally
+        {
+            _linesLoading = false;
+        }
     }
 
     private int StageIndex(SettlementOrderRow order)
