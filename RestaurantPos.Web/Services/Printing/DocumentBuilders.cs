@@ -267,9 +267,9 @@ public static class BillDocumentBuilder
 {
     // The client's own footer. Constants rather than settings: it is Quetech's credit on
     // Quetech's software, not something the restaurant edits.
-    private const string DeveloperCredit = "developed by: Quetech Solutions";
-    private const string DeveloperSite = "www.quetechsol.com";
-    private const string DeveloperPhone = "0339-6969005";
+    internal const string DeveloperCredit = "developed by: Quetech Solutions";
+    internal const string DeveloperSite = "www.quetechsol.com";
+    internal const string DeveloperPhone = "0339-6969005";
 
     public static PrintDocument Build(BillPrintModel model, PrintLanguageOptions language)
     {
@@ -455,7 +455,7 @@ public static class BillDocumentBuilder
     }
 
     /// <summary>Null for take-away, which has no table and no area to name.</summary>
-    private static string? LocationLine(BillPrintModel model)
+    internal static string? LocationLine(BillPrintModel model)
     {
         if (model.TableLabel is { Length: > 0 })
         {

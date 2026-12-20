@@ -465,7 +465,7 @@ public sealed class OrderPrintService(
             printerConfig.LanguageFor(PrintRole.Bill),
             printerConfig.ShowSecondaryLanguage(PrintRole.Bill));
 
-        return await printer.PrintAsync(BillDocumentBuilder.Build(model, language), ct);
+        return await printer.PrintAsync(BillSheetDocumentBuilder.Build(model, language), ct);
     }
 
     /// <summary>
