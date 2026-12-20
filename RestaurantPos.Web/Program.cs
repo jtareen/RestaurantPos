@@ -196,6 +196,7 @@ builder.Services.Configure<PrintingOptions>(
 builder.Services.AddSingleton<PrintingSettingsStore>();
 builder.Services.AddSingleton<IPrinterConfigProvider, StoredPrinterConfigProvider>();
 builder.Services.AddSingleton<IPrintRasterizer, SkiaPrintRasterizer>();
+builder.Services.AddSingleton<BillSheetPainter>();
 builder.Services.AddSingleton<EscPosRenderer>();
 builder.Services.AddSingleton<PrintPreviewRenderer>();
 
