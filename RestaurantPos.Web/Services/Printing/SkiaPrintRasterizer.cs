@@ -330,7 +330,7 @@ public sealed class SkiaPrintRasterizer : IPrintRasterizer, IDisposable
     }
 
     /// <summary>Greyscale to one bit per dot, MSB-first, padded to whole bytes per row.</summary>
-    private static RasterImage Pack(SKBitmap bitmap)
+    internal static RasterImage Pack(SKBitmap bitmap)
     {
         var widthBytes = (bitmap.Width + 7) / 8;
         var data = new byte[widthBytes * bitmap.Height];

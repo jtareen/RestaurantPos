@@ -115,6 +115,12 @@ public sealed class PrintFontOptions
 
     /// <summary>Used for the numeric side of an Urdu two-column row, and for PNG previews.</summary>
     public string PreviewMonospaceFamily { get; set; } = "Consolas";
+
+    /// <summary>
+    /// The customer bill is drawn as one picture in a proportional face. Arial ships with every
+    /// Windows install, so no font file has to travel with the app for it.
+    /// </summary>
+    public string BillFontFamily { get; set; } = "Arial";
 }
 
 public sealed class PrintPreviewOptions

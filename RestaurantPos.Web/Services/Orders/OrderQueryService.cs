@@ -216,11 +216,20 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
                 o.Status,
                 StageName = o.OrderStage != null ? o.OrderStage.Name : null,
                 o.TotalPaisa,
-                o.TakenByUserId
+                o.TakenByUserId,
+                o.AssignedWaiterUserId
             })
             .ToListAsync(ct);
 
-        var names = await ResolveNamesAsync(db, live.Select(o => o.TakenByUserId), ct);
+        var names = await ResolveNamesAsync(
+            db, live.Select(o => o.TakenByUserId).Concat(live.Select(o => o.AssignedWaiterUserId).OfType<string>()), ct);
+        var waiterIds = await OrderWaiterName.WaiterIdsAsync(db, live.Select(o => o.TakenByUserId), ct);
+
+        var assignOn = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
+
         var byTable = live.ToDictionary(o => o.TableId);
 
         return tables
@@ -235,7 +244,12 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
                 return new TableTile(
                     t.Id, t.AreaId, t.Code, true,
                     order.Id, order.OrderNum, order.Status, order.StageName, order.TotalPaisa,
-                    order.TakenByUserId, names.GetValueOrDefault(order.TakenByUserId, ""));
+                    order.TakenByUserId, names.GetValueOrDefault(order.TakenByUserId, ""),
+                    OrderWaiterName.For(
+                        order.AssignedWaiterUserId is { } id ? names.GetValueOrDefault(id, "") : null,
+                        names.GetValueOrDefault(order.TakenByUserId, ""),
+                        waiterIds.Contains(order.TakenByUserId),
+                        assignOn));
             })
             .ToList();
     }
@@ -262,16 +276,29 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
                 o.Status,
                 StageName = o.OrderStage != null ? o.OrderStage.Name : null,
                 o.TotalPaisa,
-                o.TakenByUserId
+                o.TakenByUserId,
+                o.AssignedWaiterUserId
             })
             .ToListAsync(ct);
 
-        var names = await ResolveNamesAsync(db, orders.Select(o => o.TakenByUserId), ct);
+        var names = await ResolveNamesAsync(
+            db, orders.Select(o => o.TakenByUserId).Concat(orders.Select(o => o.AssignedWaiterUserId).OfType<string>()), ct);
+        var waiterIds = await OrderWaiterName.WaiterIdsAsync(db, orders.Select(o => o.TakenByUserId), ct);
+
+        var assignOn = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
 
         return orders
             .Select(o => new AreaOrderTile(
                 o.Id, o.OrderNum, o.Status, o.StageName, o.TotalPaisa,
-                o.TakenByUserId, names.GetValueOrDefault(o.TakenByUserId, "")))
+                o.TakenByUserId, names.GetValueOrDefault(o.TakenByUserId, ""),
+                OrderWaiterName.For(
+                    o.AssignedWaiterUserId is { } id ? names.GetValueOrDefault(id, "") : null,
+                    names.GetValueOrDefault(o.TakenByUserId, ""),
+                    waiterIds.Contains(o.TakenByUserId),
+                    assignOn)))
             .ToList();
     }
 

@@ -6,6 +6,7 @@ using RestaurantPos.Data.Enums;
 using RestaurantPos.Web.Components.Common;
 using RestaurantPos.Web.Services.Backup;
 using RestaurantPos.Web.Services.Inventory;
+using RestaurantPos.Web.Services.Orders;
 
 namespace RestaurantPos.Web.Services.Dashboard;
 
@@ -254,7 +255,10 @@ public sealed class DashboardService(
     // ---- shares ----
 
     /// <summary>
-    /// Orders taken per person over the range, top few plus everyone else.
+    /// Orders per waiter over the range, top few plus everyone else.
+    ///
+    /// Grouped and named by the same rule as the settlement page and the day report, so all three
+    /// credit an order to the same waiter or counter.
     ///
     /// Counted on orders rather than takings on purpose. Takings reward whoever happened to serve
     /// the big tables, and a waiter cannot choose their section — orders taken is the part of the
@@ -265,14 +269,29 @@ public sealed class DashboardService(
     {
         await using var db = await factory.CreateDbContextAsync(ct);
 
+        // Counted in the database first: the range can be the restaurant's whole history, and the
+        // rule only needs each creator and waiter pair once.
         var counts = await SoldOrders(db, range)
-            .GroupBy(o => o.TakenByUserId)
-            .Select(g => new { UserId = g.Key, Orders = g.Count() })
+            .GroupBy(o => new { o.TakenByUserId, o.AssignedWaiterUserId })
+            .Select(g => new { g.Key.TakenByUserId, g.Key.AssignedWaiterUserId, Orders = g.Count() })
             .ToListAsync(ct);
 
         if (counts.Count == 0) return [];
 
-        var ids = counts.Select(c => c.UserId).ToList();
+        var assignOn = await db.Set<RestaurantSettings>().AsNoTracking()
+            .Where(s => s.Id == 1)
+            .Select(s => s.AssignWaiterToOrders)
+            .FirstOrDefaultAsync(ct);
+
+        var waiterIds = await OrderWaiterName.WaiterIdsAsync(db, counts.Select(c => c.TakenByUserId), ct);
+
+        var groups = counts
+            .GroupBy(c => OrderWaiterName.GroupKeyFor(
+                c.AssignedWaiterUserId, c.TakenByUserId, waiterIds.Contains(c.TakenByUserId), assignOn))
+            .Select(g => new { g.Key, Orders = g.Sum(c => c.Orders) })
+            .ToList();
+
+        var ids = groups.Select(g => g.Key.UserId).Distinct().ToList();
 
         // Display names, not usernames. An owner reads a rota, not an email address.
         var names = await db.Users.AsNoTracking()
@@ -281,9 +300,9 @@ public sealed class DashboardService(
             .ToDictionaryAsync(u => u.Id, u => u.DisplayName, ct);
 
         return Shares.TopWithOther(
-            counts.Select(c => (
-                Label: names.TryGetValue(c.UserId, out var name) ? name : "Deleted user",
-                Value: c.Orders)),
+            groups.Select(g => (
+                Label: g.Key.DisplayName(names.GetValueOrDefault(g.Key.UserId, "—")),
+                Value: g.Orders)),
             top,
             value => $"{value} order{(value == 1 ? "" : "s")}");
     }

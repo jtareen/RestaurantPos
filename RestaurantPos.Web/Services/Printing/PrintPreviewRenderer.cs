@@ -13,11 +13,14 @@ namespace RestaurantPos.Web.Services.Printing;
 public sealed class PrintPreviewRenderer
 {
     private readonly IPrintRasterizer _rasterizer;
+    private readonly BillSheetPainter _painter;
     private readonly ILogger<PrintPreviewRenderer> _logger;
 
-    public PrintPreviewRenderer(IPrintRasterizer rasterizer, ILogger<PrintPreviewRenderer> logger)
+    public PrintPreviewRenderer(
+        IPrintRasterizer rasterizer, BillSheetPainter painter, ILogger<PrintPreviewRenderer> logger)
     {
         _rasterizer = rasterizer;
+        _painter = painter;
         _logger = logger;
     }
 
@@ -105,8 +108,54 @@ public sealed class PrintPreviewRenderer
 
             Blank blank => Empty(width, LineHeight(config, TextScale.Normal) * Math.Max(blank.Lines, 1)),
 
+            BillSheet sheet => RenderSheet(sheet, config),
+
             _ => null
         };
+    }
+
+    /// <summary>
+    /// The exact 1-bit picture the printer is sent, or the text bill stacked up when it can't be
+    /// drawn, which is what the printer would get instead.
+    /// </summary>
+    private SKBitmap? RenderSheet(BillSheet sheet, PrinterConfig config)
+    {
+        var raster = _painter.Paint(sheet.Model, sheet.Language, config.PaperWidthDots);
+        if (raster is not null) return FromRaster(raster);
+
+        var strips = sheet.Fallback
+            .Select(block => RenderBlock(block, config))
+            .OfType<SKBitmap>()
+            .ToList();
+
+        var height = strips.Sum(s => s.Height);
+
+        if (height <= 0)
+        {
+            foreach (var strip in strips) strip.Dispose();
+            return null;
+        }
+
+        var bitmap = new SKBitmap(
+            new SKImageInfo(config.PaperWidthDots, height, SKColorType.Rgba8888, SKAlphaType.Opaque));
+
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            canvas.Clear(SKColors.White);
+
+            var y = 0;
+
+            foreach (var strip in strips)
+            {
+                canvas.DrawBitmap(strip, new SKPoint(0, y), SKSamplingOptions.Default);
+                y += strip.Height;
+                strip.Dispose();
+            }
+
+            canvas.Flush();
+        }
+
+        return bitmap;
     }
 
     /// <summary>

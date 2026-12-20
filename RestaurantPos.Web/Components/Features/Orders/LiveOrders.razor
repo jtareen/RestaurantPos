@@ -279,7 +279,7 @@
                 o.OrderNum.ToString().Contains(term, StringComparison.OrdinalIgnoreCase)
                 || (o.TableCode ?? "").Contains(term, StringComparison.OrdinalIgnoreCase)
                 || (o.AreaName ?? "").Contains(term, StringComparison.OrdinalIgnoreCase)
-                || o.TakenByName.Contains(term, StringComparison.OrdinalIgnoreCase));
+                || (o.WaiterName ?? o.TakenByName).Contains(term, StringComparison.OrdinalIgnoreCase));
         }
 
         // Oldest first, same as the board. On a list the top of the page is where the eye lands,
@@ -420,7 +420,7 @@
             _stages = await Stages.ListActiveAsync();
 
             var rows = await OrderQuery.ListLiveAsync();
-            _orders = await OrderQuery.WithNamesAsync(rows);
+            _orders = await OrderQuery.WithWaiterNamesAsync(rows);
 
             if (_expandedId is not null)
             {

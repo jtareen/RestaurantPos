@@ -11,9 +11,20 @@ namespace RestaurantPos.Web.Services.Printing;
 /// </summary>
 public sealed class EscPosRenderer
 {
-    private readonly IPrintRasterizer _rasterizer;
+    /// <summary>
+    /// Rows per raster command when a whole bill goes as one picture. Cheap printers have small
+    /// receive buffers, and one command the height of a bill can overrun them and stall the head.
+    /// </summary>
+    private const int SheetBandRows = 128;
 
-    public EscPosRenderer(IPrintRasterizer rasterizer) => _rasterizer = rasterizer;
+    private readonly IPrintRasterizer _rasterizer;
+    private readonly BillSheetPainter _painter;
+
+    public EscPosRenderer(IPrintRasterizer rasterizer, BillSheetPainter painter)
+    {
+        _rasterizer = rasterizer;
+        _painter = painter;
+    }
 
     public (byte[] Payload, string PlainText) Render(PrintDocument document, PrinterConfig config)
     {
@@ -25,43 +36,7 @@ public sealed class EscPosRenderer
 
         foreach (var block in document.Blocks)
         {
-            switch (block)
-            {
-                case TextLine line:
-                    WriteText(buffer, text, line, config);
-                    break;
-
-                case Columns columns:
-                    WriteColumns(buffer, text, columns, config);
-                    break;
-
-                case MixedLine mixed:
-                    WriteMixed(buffer, text, mixed, config);
-                    break;
-
-                case UrduRow urdu:
-                    WriteUrdu(buffer, text, urdu, config);
-                    break;
-
-                case Raster raster:
-                    WriteRaster(
-                        buffer, _rasterizer.RenderImage(raster.ImageBytes, config.PaperWidthDots, raster.Align));
-
-                    text.AppendLine("[logo]");
-                    break;
-
-                case Divider divider:
-                    var rule = new string(divider.Character, config.CharactersPerLine);
-                    WriteLine(buffer, rule);
-                    text.AppendLine(rule);
-                    break;
-
-                case Blank blank:
-                    buffer.Write(EscPos.Feed(blank.Lines));
-
-                    for (var i = 0; i < blank.Lines; i++) text.AppendLine();
-                    break;
-            }
+            WriteBlock(buffer, text, block, config);
         }
 
         if (config.FeedLinesBeforeCut > 0)
@@ -82,7 +57,85 @@ public sealed class EscPosRenderer
         return (buffer.ToArray(), text.ToString());
     }
 
+    private void WriteBlock(MemoryStream buffer, StringBuilder text, PrintBlock block, PrinterConfig config)
+    {
+        switch (block)
+        {
+            case TextLine line:
+                WriteText(buffer, text, line, config);
+                break;
+
+            case Columns columns:
+                WriteColumns(buffer, text, columns, config);
+                break;
+
+            case MixedLine mixed:
+                WriteMixed(buffer, text, mixed, config);
+                break;
+
+            case UrduRow urdu:
+                WriteUrdu(buffer, text, urdu, config);
+                break;
+
+            case Raster raster:
+                WriteRaster(
+                    buffer, _rasterizer.RenderImage(raster.ImageBytes, config.PaperWidthDots, raster.Align));
+
+                text.AppendLine("[logo]");
+                break;
+
+            case Divider divider:
+                var rule = new string(divider.Character, config.CharactersPerLine);
+                WriteLine(buffer, rule);
+                text.AppendLine(rule);
+                break;
+
+            case Blank blank:
+                buffer.Write(EscPos.Feed(blank.Lines));
+
+                for (var i = 0; i < blank.Lines; i++) text.AppendLine();
+                break;
+
+            case BillSheet sheet:
+                WriteSheet(buffer, text, sheet, config);
+                break;
+        }
+    }
+
     // ---- blocks ----
+
+    /// <summary>
+    /// The bill as one picture, or the text bill it replaces when the picture can't be drawn.
+    /// </summary>
+    private void WriteSheet(MemoryStream buffer, StringBuilder text, BillSheet sheet, PrinterConfig config)
+    {
+        var image = _painter.Paint(sheet.Model, sheet.Language, config.PaperWidthDots);
+
+        if (image is not { } raster)
+        {
+            foreach (var block in sheet.Fallback) WriteBlock(buffer, text, block, config);
+            return;
+        }
+
+        // Bands back to back with no line feed between them, which would print as a white gap.
+        buffer.Write(EscPos.Align(PrintAlign.Left));
+
+        for (var top = 0; top < raster.Height; top += SheetBandRows)
+        {
+            var rows = Math.Min(SheetBandRows, raster.Height - top);
+
+            buffer.Write(EscPos.RasterHeader(raster.WidthBytes, rows));
+            buffer.Write(raster.Data, top * raster.WidthBytes, rows * raster.WidthBytes);
+        }
+
+        buffer.WriteByte(EscPos.Lf);
+
+        // The text file still comes from the text bill: same content, readable in Notepad. The
+        // bytes it would have sent are thrown away.
+        using var scratch = new MemoryStream();
+
+        foreach (var block in sheet.Fallback) WriteBlock(scratch, text, block, config);
+    }
 
     private static void WriteText(MemoryStream buffer, StringBuilder text, TextLine line, PrinterConfig config)
     {

@@ -173,7 +173,8 @@ public sealed record TableTile(
     string? StageName,
     int? OrderTotalPaisa,
     string? TakenByUserId,
-    string? TakenByName);
+    string? TakenByName,
+    string? WaiterName = null);
 
 /// <summary>An area-level order — the overflow case, which has no tile of its own.</summary>
 public sealed record AreaOrderTile(
@@ -183,7 +184,8 @@ public sealed record AreaOrderTile(
     string? StageName,
     int TotalPaisa,
     string TakenByUserId,
-    string TakenByName);
+    string TakenByName,
+    string? WaiterName = null);
 
 // ---- cart ----
 

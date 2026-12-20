@@ -25,6 +25,14 @@
         }
         else
         {
+            @* Tells the till's shortcut script that Enter takes the payment, except while typing
+               in a box: Enter after a discount must never charge the bill without it. Esc
+               already closes the dialog. Not for the manager, who has no payment button. *@
+            @if (AllowPayment)
+            {
+                <span class="pos-enter-confirms" data-enter-skips-fields="true" hidden></span>
+            }
+
             <div class="pay-lines">
                 @foreach (var line in Detail.Lines.Where(l => !l.IsComponent))
                 {
@@ -298,6 +306,17 @@
         await LoadAsync(Detail.Id);
         await OnDiscountChanged.InvokeAsync();
     }
+
+    /// <summary>
+    /// Enter from the till's shortcut script, through the same callback as the button, carrying
+    /// whatever the "Print receipt" box says at that moment.
+    /// </summary>
+    public Task ConfirmFromKeyAsync() => InvokeAsync(async () =>
+    {
+        if (Busy || Detail is null || !AllowPayment) return;
+
+        await OnConfirm.InvokeAsync(_printReceipt);
+    });
 
     private Task OnVisibleChanged(bool visible) => visible ? Task.CompletedTask : CloseAsync();
 
