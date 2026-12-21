@@ -9,7 +9,7 @@ using RestaurantPos.Web.Services.Users;
 namespace RestaurantPos.Web.Components.Account;
 
 // This is a server-side AuthenticationStateProvider that revalidates the security stamp for the connected user
-// every 30 minutes an interactive circuit is connected.
+// every minute an interactive circuit is connected.
 internal sealed class IdentityRevalidatingAuthenticationStateProvider
     : RevalidatingServerAuthenticationStateProvider
 {
@@ -29,11 +29,14 @@ internal sealed class IdentityRevalidatingAuthenticationStateProvider
         this.waiterSignIn = waiterSignIn;
 
         // One provider per circuit, so this is how turning waiter sign-in off reaches every
-        // waiter's phone now rather than at the next 30-minute pass.
+        // waiter's phone now rather than at the next periodic pass.
         waiterSignIn.WaiterSignInDisabled += OnWaiterSignInDisabled;
     }
 
-    protected override TimeSpan RevalidationInterval => TimeSpan.FromMinutes(30);
+    // An open page sends no requests, so this pass is the only thing that ends its session after a
+    // reset or a deactivation. One small user lookup per open device per minute. Keep it in step
+    // with SecurityStampValidatorOptions.ValidationInterval in Program.cs, which covers requests.
+    protected override TimeSpan RevalidationInterval => TimeSpan.FromMinutes(1);
 
     protected override async Task<bool> ValidateAuthenticationStateAsync(
         AuthenticationState authenticationState, CancellationToken cancellationToken)
@@ -53,7 +56,10 @@ internal sealed class IdentityRevalidatingAuthenticationStateProvider
     private async Task<bool> ValidateSecurityStampAsync(UserManager<ApplicationUser> userManager, ClaimsPrincipal principal)
     {
         var user = await userManager.GetUserAsync(principal);
-        if (user is null)
+
+        // Deactivating changes the stamp too. Checked anyway, so an account switched off by any
+        // other route still loses its session.
+        if (user is null || !user.IsActive)
         {
             return false;
         }
