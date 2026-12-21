@@ -94,6 +94,12 @@
     /// </summary>
     [Parameter] public bool AllowCounter { get; set; } = true;
 
+    /// <summary>
+    /// The only waiters to offer, for an order whose table or area has its own. Null or empty
+    /// offers every waiter.
+    /// </summary>
+    [Parameter] public IReadOnlyList<AssignableWaiter>? Waiters { get; set; }
+
     private sealed record PickRow(string Key, string? UserId, string Label, string? Detail);
 
     // Counter has no user id, so rows are keyed on a string that cannot collide with one.
@@ -150,7 +156,9 @@
 
         try
         {
-            var waiters = await OrderQuery.ListAssignableWaitersAsync();
+            var waiters = Waiters is { Count: > 0 } only
+                ? only
+                : await OrderQuery.ListAssignableWaitersAsync();
 
             _all = lead
                 .Concat(waiters.Select(w => new PickRow(w.UserId, w.UserId, w.DisplayName, w.WaiterCode)))

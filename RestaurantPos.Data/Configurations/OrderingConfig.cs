@@ -94,6 +94,9 @@ public class RestaurantSettingsConfig : IEntityTypeConfiguration<RestaurantSetti
         // Default false for existing rows: today's behaviour, no waiter picker.
         b.Property(x => x.AssignWaiterToOrders).IsRequired().HasDefaultValue(false);
 
+        // Default false for existing rows: today's behaviour, the picker lists every waiter.
+        b.Property(x => x.ShowOnlyTableWaiters).IsRequired().HasDefaultValue(false);
+
         // Default 'always' for existing rows: today's behaviour. Always is also the CLR default
         // and the sentinel, so a new row left at Always takes the column default — the same value.
         b.Property(x => x.ReceiptPrintMode)

@@ -24,7 +24,8 @@ public sealed record RestaurantSettingsRow(
     bool WaitersCanSignIn,
     ReceiptPrintMode ReceiptPrintMode,
     bool AssignWaiterToOrders,
-    ServiceMode ServiceMode);
+    ServiceMode ServiceMode,
+    bool ShowOnlyTableWaiters);
 
 public sealed class SettingsQueryService(IDbContextFactory<AppDbContext> factory)
 {
@@ -54,7 +55,8 @@ public sealed class SettingsQueryService(IDbContextFactory<AppDbContext> factory
                 s.WaitersCanSignIn,
                 s.ReceiptPrintMode,
                 s.AssignWaiterToOrders,
-                s.ServiceMode))
+                s.ServiceMode,
+                s.ShowOnlyTableWaiters))
             .FirstOrDefaultAsync(ct);
     }
 

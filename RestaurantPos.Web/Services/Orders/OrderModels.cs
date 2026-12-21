@@ -262,6 +262,12 @@ public sealed record OrderPlacement(OrderType OrderType, int? AreaId, int? Table
     public static OrderPlacement Area(int areaId) => new(OrderType.DineIn, areaId, null);
 }
 
+/// <summary>
+/// Where a waiter may start dine-in orders: the areas they have in full, and the single tables
+/// assigned to them. A table in one of those areas needs no entry of its own.
+/// </summary>
+public sealed record WaiterReach(IReadOnlySet<int> AreaIds, IReadOnlySet<int> TableIds);
+
 /// <summary>One tile on the menu grid.</summary>
 public sealed record MenuTile(
     int Id,

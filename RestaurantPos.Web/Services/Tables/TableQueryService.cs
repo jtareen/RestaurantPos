@@ -32,7 +32,8 @@ public sealed class TableQueryService(
                 t.Area.Prefix,
                 t.Name,
                 t.IsActive,
-                t.SortOrder
+                t.SortOrder,
+                WaiterCount = t.TableWaiters.Count()
             })
             .ToListAsync(ct);
 
@@ -41,7 +42,19 @@ public sealed class TableQueryService(
 
         return rows
             .Select(t => new TableRow(
-                t.Id, t.AreaId, t.Prefix, t.Name, t.IsActive, t.SortOrder, live.Contains(t.Id)))
+                t.Id, t.AreaId, t.Prefix, t.Name, t.IsActive, t.SortOrder, live.Contains(t.Id),
+                t.WaiterCount))
             .ToList();
+    }
+
+    public async Task<IReadOnlyList<string>> ListWaiterIdsAsync(
+        int tableId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        return await db.Set<DiningTableWaiter>().AsNoTracking()
+            .Where(x => x.DiningTableId == tableId)
+            .Select(x => x.WaiterId)
+            .ToListAsync(ct);
     }
 }

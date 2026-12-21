@@ -885,6 +885,26 @@ namespace RestaurantPos.Data.Migrations
                     b.ToTable("dining_table", (string)null);
                 });
 
+            modelBuilder.Entity("RestaurantPos.Data.Entities.DiningTableWaiter", b =>
+                {
+                    b.Property<int>("DiningTableId")
+                        .HasColumnType("integer")
+                        .HasColumnName("dining_table_id");
+
+                    b.Property<string>("WaiterId")
+                        .HasMaxLength(450)
+                        .HasColumnType("character varying(450)")
+                        .HasColumnName("waiter_id");
+
+                    b.HasKey("DiningTableId", "WaiterId")
+                        .HasName("pk_dining_table_waiter");
+
+                    b.HasIndex("WaiterId")
+                        .HasDatabaseName("ix_dining_table_waiter_waiter");
+
+                    b.ToTable("dining_table_waiter", (string)null);
+                });
+
             modelBuilder.Entity("RestaurantPos.Data.Entities.DocumentCounter", b =>
                 {
                     b.Property<string>("Key")
@@ -2305,6 +2325,12 @@ namespace RestaurantPos.Data.Migrations
                         .HasDefaultValue("tables")
                         .HasColumnName("service_mode");
 
+                    b.Property<bool>("ShowOnlyTableWaiters")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("show_only_table_waiters");
+
                     b.Property<int?>("TaxAmountPaisa")
                         .HasColumnType("integer")
                         .HasColumnName("tax_amount_paisa");
@@ -3381,6 +3407,25 @@ namespace RestaurantPos.Data.Migrations
                     b.Navigation("Area");
                 });
 
+            modelBuilder.Entity("RestaurantPos.Data.Entities.DiningTableWaiter", b =>
+                {
+                    b.HasOne("RestaurantPos.Data.Entities.DiningTable", "DiningTable")
+                        .WithMany("TableWaiters")
+                        .HasForeignKey("DiningTableId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_dining_table_waiter_dining_table_dining_table_id");
+
+                    b.HasOne("RestaurantPos.Data.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("WaiterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_dining_table_waiter_asp_net_users_waiter_id");
+
+                    b.Navigation("DiningTable");
+                });
+
             modelBuilder.Entity("RestaurantPos.Data.Entities.Expense", b =>
                 {
                     b.HasOne("RestaurantPos.Data.Identity.ApplicationUser", null)
@@ -3906,6 +3951,11 @@ namespace RestaurantPos.Data.Migrations
             modelBuilder.Entity("RestaurantPos.Data.Entities.Deal", b =>
                 {
                     b.Navigation("DealItems");
+                });
+
+            modelBuilder.Entity("RestaurantPos.Data.Entities.DiningTable", b =>
+                {
+                    b.Navigation("TableWaiters");
                 });
 
             modelBuilder.Entity("RestaurantPos.Data.Entities.ExpenseCategory", b =>

@@ -191,6 +191,7 @@
 
 <WaiterPickerDialog Visible="@_waiterPickOpen" VisibleChanged="v => _waiterPickOpen = v"
                     Subtitle="@(_waiterPickTarget is { } t ? $"#{t.OrderNum} · {t.PlacementLabel}" : null)"
+                    Waiters="_waiterPickFrom"
                     OnPicked="OnWaiterPickedAsync" />
 
 <PaymentDialog Visible="@_payOpen" VisibleChanged="v => { if (!v) ClosePayment(); }"
@@ -359,6 +360,9 @@
     private bool _waiterPickOpen;
     private LiveOrderRow? _waiterPickTarget;
 
+    // Who the picker offers for this order. Empty is everyone.
+    private IReadOnlyList<AssignableWaiter> _waiterPickFrom = [];
+
     private bool _cancelOpen;
     private LiveOrderRow? _cancelTarget;
     private string? _cancelReason;
@@ -505,19 +509,27 @@
 
     /// <summary>
     /// With waiter assignment on, asks who is serving the order first, unless a waiter took it on
-    /// their pad and it is already theirs. Esc on the picker sends nothing.
+    /// their pad and it is already theirs. Esc on the picker sends nothing. An order whose table
+    /// or area has exactly one waiter goes to them without asking, as at the till.
     /// </summary>
     private async Task ConfirmAsync(LiveOrderRow order)
     {
         if (_busy) return;
 
         bool assign;
+        IReadOnlyList<AssignableWaiter> responsible = [];
 
         try
         {
             assign = order.AssignedWaiterUserId is null
                 && await SettingsQuery.GetAssignWaiterToOrdersAsync()
                 && !await OrderQuery.IsWaiterAsync(order.TakenByUserId);
+
+            if (assign)
+            {
+                responsible = await OrderQuery.ListResponsibleWaitersAsync(
+                    new OrderPlacement(order.OrderType, order.AreaId, order.TableId));
+            }
         }
         catch (Exception ex)
         {
@@ -526,8 +538,15 @@
             return;
         }
 
+        if (assign && responsible.Count == 1)
+        {
+            await ConfirmAsync(order, responsible[0].UserId);
+            return;
+        }
+
         if (assign)
         {
+            _waiterPickFrom = responsible;
             _waiterPickTarget = order;
             _waiterPickOpen = true;
             return;

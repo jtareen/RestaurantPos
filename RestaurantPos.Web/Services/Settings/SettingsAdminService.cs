@@ -208,6 +208,33 @@ public sealed class SettingsAdminService(
     }
 
     /// <summary>
+    /// Whether the waiter picker offers only the waiters assigned to the order's table or area.
+    /// Read at the moment of sending, so it takes effect on the next order. Owner only.
+    /// </summary>
+    public async Task<OperationResult> SetShowOnlyTableWaitersAsync(
+        bool showOnlyTableWaiters, CancellationToken ct = default)
+    {
+        var (userId, isOwner) = await currentUser.GetAsync();
+
+        if (userId is null || !isOwner)
+        {
+            return OperationResult.Fail("Forbidden", "Only the owner can change this.");
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var settings = await LoadAsync(db, ct);
+        if (settings is null) return Missing;
+
+        settings.ShowOnlyTableWaiters = showOnlyTableWaiters;
+        settings.UpdatedAtUtc = DateTime.UtcNow;
+
+        await db.SaveChangesAsync(ct);
+
+        return OperationResult.Success;
+    }
+
+    /// <summary>
     /// Tables or Counter. Read by the order pages when they open and by order creation, so it
     /// takes effect on the next order. Owner only. Live orders are left as they are either way.
     /// </summary>
