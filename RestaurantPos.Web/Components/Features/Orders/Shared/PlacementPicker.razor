@@ -19,7 +19,7 @@
 
         <MudButton Variant="Variant.Outlined" Color="Color.Primary" FullWidth="true"
                    StartIcon="@Icons.Material.Outlined.Groups"
-                   Disabled="@(Disabled || _selectedAreaId is null)"
+                   Disabled="@(Disabled || _selectedAreaId is null || !HasWholeArea)"
                    OnClick="AddToAreaAsync">Add to area</MudButton>
     </div>
 
@@ -131,6 +131,16 @@
     private int? _selectedAreaId;
     private bool _loading = true;
 
+    // Null for the owner and managers, who start orders anywhere.
+    private WaiterReach? _reach;
+
+    /// <summary>
+    /// False for a waiter who has only some of this area's tables. They see just those, and leave
+    /// orders without a table to the area's own waiters.
+    /// </summary>
+    private bool HasWholeArea =>
+        _reach is null || (_selectedAreaId is { } id && _reach.AreaIds.Contains(id));
+
     protected override async Task OnInitializedAsync()
     {
         var state = await AuthState;
@@ -140,7 +150,11 @@
         try
         {
             // A manager starts orders anywhere, like the owner. Area assignment is for waiters.
-            _areas = await Orders.ListAreasForUserAsync(userId, user.IsInRole("Owner") || user.IsInRole("Manager"));
+            var anywhere = user.IsInRole("Owner") || user.IsInRole("Manager");
+
+            if (!anywhere) _reach = await Orders.GetWaiterReachAsync(userId);
+
+            _areas = await Orders.ListAreasForUserAsync(userId, anywhere);
             _selectedAreaId = _areas.FirstOrDefault().Id is var first && first != 0 ? first : null;
         }
         catch (Exception ex)
@@ -183,6 +197,12 @@
         {
             _tables = await Orders.ListTableTilesAsync(_selectedAreaId.Value);
             _areaOrders = await Orders.ListAreaOrdersAsync(_selectedAreaId.Value);
+
+            if (!HasWholeArea)
+            {
+                _tables = _tables.Where(t => _reach!.TableIds.Contains(t.Id)).ToList();
+                _areaOrders = [];
+            }
         }
         catch (Exception ex)
         {

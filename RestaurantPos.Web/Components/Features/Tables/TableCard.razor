@@ -14,6 +14,13 @@
         <div class="table-card-name">@Table.Name</div>
     }
 
+    @* Only when the table has waiters of its own. Most are served by their area's, and the area
+       list already counts those. *@
+    @if (Table.WaiterCount > 0)
+    {
+        <div class="table-card-name">@Table.WaiterCount @(Table.WaiterCount == 1 ? "waiter" : "waiters")</div>
+    }
+
     <div class="table-card-state">
         @if (Table.HasLiveOrder)
         {
@@ -34,6 +41,12 @@
             }
             else
             {
+                <MudIconButton Icon="@Icons.Material.Outlined.Group"
+                               Size="Size.Small" Color="Color.Default"
+                               Disabled="@(Disabled || !Table.IsActive)"
+                               title="Assign waiters"
+                               OnClick="() => OnAssignWaiters.InvokeAsync(Table)" />
+
                 <MudIconButton Icon="@Icons.Material.Outlined.Edit"
                                Size="Size.Small" Color="Color.Default"
                                Disabled="@Disabled"
@@ -60,6 +73,7 @@
 
     [Parameter] public EventCallback<TableRow> OnEdit { get; set; }
     [Parameter] public EventCallback<TableRow> OnToggle { get; set; }
+    [Parameter] public EventCallback<TableRow> OnAssignWaiters { get; set; }
 
     /// <summary>Set by the POS floor screen. Unset here — management tiles are not tappable.</summary>
     [Parameter] public EventCallback<TableRow> OnSelect { get; set; }

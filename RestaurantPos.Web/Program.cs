@@ -248,6 +248,13 @@ builder.Services.AddAuthentication(options =>
 // After AddIdentityCookies, so it wraps Identity's own security-stamp check rather than losing it.
 builder.Services.ConfigureApplicationCookie(WaiterSignInCookieCheck.Apply);
 
+// How old a cookie's last stamp check may be before the next request checks it again. The
+// 30-minute default let a reset or deactivated user keep working for half an hour. Keep it in
+// step with RevalidationInterval in IdentityRevalidatingAuthenticationStateProvider, which
+// covers open pages.
+builder.Services.Configure<SecurityStampValidatorOptions>(
+    options => options.ValidationInterval = TimeSpan.FromMinutes(1));
+
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
     ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
 
@@ -268,6 +275,11 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
     .AddEntityFrameworkStores<AppDbContext>()
     .AddSignInManager()
     .AddDefaultTokenProviders();
+
+// Replaces the stamp validator AddSignInManager registered, so the cookie check also refuses a
+// deactivated account. Replace rather than add: the cookie resolves a single validator.
+builder.Services.Replace(
+    ServiceDescriptor.Scoped<ISecurityStampValidator, ActiveUserSecurityStampValidator>());
 
 builder.Services.AddAuthorization(o =>
     o.FallbackPolicy = new AuthorizationPolicyBuilder()

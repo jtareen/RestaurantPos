@@ -126,6 +126,7 @@
                                            Busy="@(_busyTableId == table.Id)"
                                            Disabled="@(_busy || !CanEditSelected)"
                                            OnEdit="OpenEditTable"
+                                           OnAssignWaiters="OpenAssignTableWaitersAsync"
                                            OnToggle="RequestTableToggleAsync" />
                             }
                         </div>
@@ -243,6 +244,44 @@
     }
 </AppDialog>
 
+<AppDialog Visible="@_tableWaitersOpen" VisibleChanged="HandleVisibleChanged"
+           Title="@($"Waiters for {_targetTable?.Code}")"
+           Subtitle="They serve this table and can start new orders on it. Tick nobody and the area's waiters serve it."
+           ConfirmText="Save assignments" BusyText="Saving"
+           Busy="@_saving" OnConfirm="SaveTableWaitersAsync" OnCancel="CloseDialogs">
+    @if (_waitersLoading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else if (_waiters.Count == 0)
+    {
+        <MudText Typo="Typo.body2">
+            No waiters registered yet. Add them on the Waiters page first.
+        </MudText>
+    }
+    else
+    {
+        <div class="tm-waiters">
+            @foreach (var waiter in _waiters)
+            {
+                <div class="tm-waiter" @key="waiter.Id">
+                    <MudCheckBox T="bool" Dense="true"
+                                 Value="@_selectedWaiterIds.Contains(waiter.Id)"
+                                 ValueChanged="@((bool on) => ToggleWaiter(waiter.Id, on))"
+                                 Label="@waiter.Name" />
+
+                    <span class="tm-waiter-code">@waiter.Code</span>
+
+                    @if (!waiter.IsActive)
+                    {
+                        <StatusBadge Active="false" />
+                    }
+                </div>
+            }
+        </div>
+    }
+</AppDialog>
+
 <AppDialog Visible="@_tableFormOpen" VisibleChanged="HandleVisibleChanged"
            Title="@(_editingTable ? "Rename table" : "Add table")"
            Subtitle="@TableFormSubtitle"
@@ -316,7 +355,7 @@
     private bool _saving;
 
     private bool _areaFormOpen, _areaDeactivateOpen, _areaActivateOpen, _waitersOpen;
-    private bool _tableFormOpen, _bulkOpen, _tableDeactivateOpen;
+    private bool _tableFormOpen, _bulkOpen, _tableDeactivateOpen, _tableWaitersOpen;
     private bool _editingArea, _editingTable, _restoreTablesOnActivate;
 
     private AreaRow? _targetArea;
@@ -492,7 +531,7 @@
     private void CloseDialogs()
     {
         _areaFormOpen = _areaDeactivateOpen = _areaActivateOpen = _waitersOpen = false;
-        _tableFormOpen = _bulkOpen = _tableDeactivateOpen = false;
+        _tableFormOpen = _bulkOpen = _tableDeactivateOpen = _tableWaitersOpen = false;
         _ctx = null;
         _serverErrors = null;
         _targetArea = null;
@@ -575,6 +614,37 @@
         catch (Exception ex)
         {
             Logger.LogError(ex, "Failed to load waiter assignments for area {AreaId}", area.Id);
+            Snackbar.Add("Couldn't load waiters. Try again.", Severity.Error);
+            CloseDialogs();
+        }
+        finally
+        {
+            _waitersLoading = false;
+        }
+    }
+
+    private async Task OpenAssignTableWaitersAsync(TableRow table)
+    {
+        CloseDialogs();
+        _targetTable = table;
+        _tableWaitersOpen = true;
+        _waitersLoading = true;
+        _selectedWaiterIds = new HashSet<string>(StringComparer.Ordinal);
+
+        try
+        {
+            var result = await UserSearch.SearchWaitersAsync("", 0, 200, "name", false, CancellationToken.None);
+
+            _waiters = result.Items
+                .Select(u => new WaiterOption(u.Id, u.DisplayName ?? "", u.WaiterCode ?? "", u.IsActive))
+                .ToList();
+
+            var assigned = await TableQuery.ListWaiterIdsAsync(table.Id);
+            _selectedWaiterIds = new HashSet<string>(assigned, StringComparer.Ordinal);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load waiter assignments for table {TableId}", table.Id);
             Snackbar.Add("Couldn't load waiters. Try again.", Severity.Error);
             CloseDialogs();
         }
@@ -688,6 +758,21 @@
         await RunSaveAsync(
             () => AreaAdmin.SetWaitersAsync(areaId, selected),
             $"Waiters updated for {areaName}",
+            "Couldn't save those assignments. Try again.",
+            fieldMap: null);
+    }
+
+    private async Task SaveTableWaitersAsync()
+    {
+        if (_saving || _waitersLoading || _targetTable is null) return;
+
+        var tableId = _targetTable.Id;
+        var tableCode = _targetTable.Code;
+        var selected = _selectedWaiterIds.ToList();
+
+        await RunSaveAsync(
+            () => TableAdmin.SetWaitersAsync(tableId, selected),
+            $"Waiters updated for {tableCode}",
             "Couldn't save those assignments. Try again.",
             fieldMap: null);
     }

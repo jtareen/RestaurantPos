@@ -1,16 +1,19 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using RestaurantPos.Data;
 using RestaurantPos.Data.Entities;
+using RestaurantPos.Data.Identity;
 using RestaurantPos.Web.Services.Common;
 using RestaurantPos.Web.Services.Orders;
 
 namespace RestaurantPos.Web.Services.Tables;
 
-/// <summary>All writes to <c>dining_table</c>, gates included.</summary>
+/// <summary>All writes to <c>dining_table</c> and <c>dining_table_waiter</c>, gates included.</summary>
 public sealed class TableAdminService(
     IDbContextFactory<AppDbContext> factory,
     ILiveOrderProbe liveOrders,
+    UserManager<ApplicationUser> users,
     ILogger<TableAdminService> logger)
 {
     private const int MaxNameLength = 30;
@@ -251,6 +254,60 @@ public sealed class TableAdminService(
             view[index].UpdatedAtUtc = now;
             view[swap].UpdatedAtUtc = now;
         }
+
+        return await SaveAsync(db, ct);
+    }
+
+    // ---- waiter assignment ----
+
+    /// <summary>
+    /// Replaces the table's own waiter list, by the same rules as
+    /// <see cref="AreaAdminService.SetWaitersAsync"/>. An empty list hands the table back to its
+    /// area's waiters. Orders already on the table keep the waiter they have.
+    /// </summary>
+    public async Task<OperationResult> SetWaitersAsync(
+        int tableId, IReadOnlyCollection<string> waiterIds, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var table = await db.Set<DiningTable>().AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == tableId, ct);
+
+        if (table is null) return NotFound;
+
+        // Covers a hidden area too: hiding one hides its tables with it.
+        if (!table.IsActive)
+        {
+            return OperationResult.Fail(
+                "TableInactive", "Restore this table before assigning waiters to it.");
+        }
+
+        var wanted = new HashSet<string>(waiterIds, StringComparer.Ordinal);
+
+        // The database cannot express "this id holds the Waiter role", so it is checked here
+        // or not at all.
+        foreach (var waiterId in wanted)
+        {
+            var user = await users.FindByIdAsync(waiterId);
+
+            if (user is null || !await users.IsInRoleAsync(user, AreaAdminService.WaiterRole))
+            {
+                return OperationResult.Fail(
+                    "NotAWaiter", "One of those users is no longer a waiter. Reopen this and try again.");
+            }
+        }
+
+        var existing = await db.Set<DiningTableWaiter>()
+            .Where(x => x.DiningTableId == tableId)
+            .ToListAsync(ct);
+
+        var current = existing.Select(x => x.WaiterId).ToHashSet(StringComparer.Ordinal);
+
+        db.RemoveRange(existing.Where(x => !wanted.Contains(x.WaiterId)));
+
+        db.AddRange(wanted
+            .Where(id => !current.Contains(id))
+            .Select(id => new DiningTableWaiter { DiningTableId = tableId, WaiterId = id }));
 
         return await SaveAsync(db, ct);
     }

@@ -74,6 +74,14 @@ public class RestaurantSettings
     /// </summary>
     public bool AssignWaiterToOrders { get; set; }
 
+    /// <summary>
+    /// When true, the waiter picker offers only the waiters assigned to the order's table, or to
+    /// its area when the table has none of its own. Only has an effect while
+    /// <see cref="AssignWaiterToOrders"/> is on and <see cref="ServiceMode"/> is Tables. Off by
+    /// default, so an update changes nothing until the owner turns it on.
+    /// </summary>
+    public bool ShowOnlyTableWaiters { get; set; }
+
     // --- Payment ---
 
     /// <summary>
