@@ -28,7 +28,7 @@
 
 @if (_placement is null && OrderId is null)
 {
-    <TablePanel Title="Point of sale" Subtitle="Pick a table, an area, or take-away.">
+    <TablePanel Title="Point of sale" Subtitle="Pick a table or take-away.">
         <Actions>
             @* Answers "has table 7's food gone in" without abandoning a half-built cart, which
                is what walking to the board would cost. *@
@@ -51,7 +51,7 @@
         </Actions>
 
         <ChildContent>
-            <PlacementPicker @ref="_picker"
+            <WaiterTablePicker @ref="_picker"
                              Disabled="@_busy"
                              OnPick="StartAsync"
                              OnOpenOrder="OpenExistingAsync" />
@@ -417,7 +417,7 @@ else
     // the next visit, so a change on one device shows up on the next screen they open.
     private DisplayLanguage _language = DisplayLanguage.English;
 
-    private PlacementPicker? _picker;
+    private WaiterTablePicker? _picker;
     private MenuBrowser? _menu;
 
     private OrderPlacement? _placement;

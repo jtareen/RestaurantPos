@@ -1,0 +1,143 @@
+@* Photo picker for the waiter dialogs. Same shape as ImageUploadField, which it copies, with one
+   difference: a waiter's photo is a file named after them rather than a key on a row, so the
+   preview shows their current photo until a new one is chosen.
+
+   Choosing a file only stages it (processed and stored under items/, like any upload). Nothing
+   about the waiter changes until the dialog is saved, so Cancel leaves the old photo in place and
+   the staged file to MediaCleanupService. *@
+
+@inject ImageStorageService Images
+@inject WaiterPhotoStore Photos
+@inject IOptions<ImageOptions> ImageSettings
+@using Microsoft.Extensions.Options
+
+<div class="field">
+    <label for="@_id">Photo</label>
+
+    <div class="upload">
+        <div class="upload-preview">
+            @if (_busy)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" />
+            }
+            else
+            {
+                <WaiterAvatar Url="@PreviewUrl" Name="@Name" Size="WaiterAvatar.AvatarSize.Large" />
+            }
+        </div>
+
+        <div class="upload-controls">
+            @* The real input is hidden and driven by the label — file inputs cannot be styled,
+               and a label with for= is the accessible way to replace one. *@
+            <InputFile id="@_id" class="upload-input"
+                       OnChange="OnChangeAsync"
+                       accept="image/png,image/jpeg,image/webp"
+                       disabled="@(Disabled || _busy)" />
+
+            <label class="upload-button @(Disabled || _busy ? "is-disabled" : null)" for="@_id">
+                @(PreviewUrl is null ? "Choose photo" : "Replace photo")
+            </label>
+
+            @if (PreviewUrl is not null && !_busy)
+            {
+                <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small"
+                           Disabled="@Disabled"
+                           OnClick="ClearAsync">Remove</MudButton>
+            }
+        </div>
+    </div>
+
+    @if (_error is not null)
+    {
+        <p class="upload-error">@_error</p>
+    }
+
+    <p class="field-hint">@HintText</p>
+</div>
+
+@code {
+    /// <summary>Null while adding a waiter, who has no photo yet.</summary>
+    [Parameter] public string? UserId { get; set; }
+
+    /// <summary>Feeds the alt text and the initials while there is no photo.</summary>
+    [Parameter] public string Name { get; set; } = "";
+
+    /// <summary>The upload waiting to become this waiter's photo on save.</summary>
+    [Parameter] public string? StagedKey { get; set; }
+    [Parameter] public EventCallback<string?> StagedKeyChanged { get; set; }
+
+    /// <summary>The current photo is to be removed on save.</summary>
+    [Parameter] public bool Removed { get; set; }
+    [Parameter] public EventCallback<bool> RemovedChanged { get; set; }
+
+    [Parameter] public bool Disabled { get; set; }
+
+    private bool _busy;
+    private string? _error;
+
+    private readonly string _id = $"f{Guid.NewGuid():N}"[..9];
+
+    private string? PreviewUrl =>
+        StagedKey is not null ? Images.Url(StagedKey)
+        : Removed ? null
+        : Photos.UrlFor(UserId);
+
+    private string HintText =>
+        $"Optional. JPG, PNG or WebP, up to {ImageSettings.Value.MaxUploadBytes / (1024 * 1024)}MB. " +
+        "Cropped square automatically.";
+
+    private async Task OnChangeAsync(InputFileChangeEventArgs e)
+    {
+        if (_busy) return;
+
+        var file = e.File;
+        if (file is null) return;
+
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            // The size cap belongs on the stream: it stops the transfer rather than discovering
+            // the problem after the whole file has crossed the wire.
+            await using var stream = file.OpenReadStream(ImageSettings.Value.MaxUploadBytes);
+
+            // Same treatment as an item photo: a centre-cropped square.
+            var result = await Images.SaveAsync(stream, ImageProfile.MenuItem);
+
+            if (!result.Succeeded)
+            {
+                _error = result.Error;
+                return;
+            }
+
+            StagedKey = result.Key;
+            Removed = false;
+            await StagedKeyChanged.InvokeAsync(result.Key);
+            await RemovedChanged.InvokeAsync(false);
+        }
+        catch (IOException)
+        {
+            // What OpenReadStream throws when the file is over the cap.
+            var mb = ImageSettings.Value.MaxUploadBytes / (1024 * 1024);
+            _error = $"That file is bigger than {mb}MB. Try a smaller one.";
+        }
+        catch (Exception)
+        {
+            _error = "Couldn't upload that photo. Try again.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ClearAsync()
+    {
+        _error = null;
+        StagedKey = null;
+        Removed = true;
+        await StagedKeyChanged.InvokeAsync(null);
+        await RemovedChanged.InvokeAsync(true);
+    }
+}

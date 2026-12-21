@@ -1,0 +1,54 @@
+/* Tables.razor's grid, hint, range and waiter-list rules, renamed: scoped styles cannot be
+   shared between components. */
+
+.ts-grid {
+    display: grid;
+    /* 132px keeps a 4-digit code and its three action buttons on one line. */
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: 0.75rem;
+    padding: 1rem;
+}
+
+.ts-hint {
+    margin-top: 0.25rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.ts-range {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+}
+
+.ts-waiters {
+    max-height: 20rem;
+    overflow-y: auto;
+    margin: 0 -0.5rem;
+    padding: 0 0.5rem;
+}
+
+.ts-waiter {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.125rem 0;
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+    .ts-waiter:last-child {
+        border-bottom: none;
+    }
+
+    /* The checkbox label takes the room it needs; the code trails it and stays put. */
+    .ts-waiter ::deep .mud-checkbox {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+.ts-waiter-code {
+    flex: 0 0 auto;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--mud-palette-text-secondary);
+}

@@ -1,0 +1,240 @@
+@* Where the order goes, for a restaurant that works by waiter rather than by area. Stands in for
+   PlacementPicker on both order screens, with the same parameters and RefreshAsync, so the pages
+   only swap the tag.
+
+   Two ways out: take-away, or a table. Tables are listed in one row per waiter, from the
+   table assignments made on the Tables page, so the counter can see at a glance whose tables are
+   busy. A table with two waiters shows in both rows; tables nobody serves end up in Unassigned.
+   The tiles are PlacementPicker's own, copied, so a table looks and behaves the same as on main. *@
+
+@inject OrderQueryService Orders
+@inject WaiterTableQueryService Board
+@inject WaiterPhotoStore Photos
+@inject ILogger<WaiterTablePicker> Logger
+
+<div class="pick">
+
+    <div class="pick-top">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true"
+                   StartIcon="@Icons.Material.Outlined.TakeoutDining"
+                   Disabled="@Disabled"
+                   OnClick="() => OnPick.InvokeAsync(OrderPlacement.TakeAway)">Take-away</MudButton>
+    </div>
+
+    @if (_loading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else if (_rows.Count == 0 && _looseOrders.Count == 0)
+    {
+        <EmptyState Icon="@Icons.Material.Outlined.TableRestaurant"
+                    Title="@(_anywhere ? "No tables yet" : "No tables assigned")"
+                    Description="@(_anywhere
+                        ? "Add them on the Tables page. Take-away works without them."
+                        : "Ask the owner to assign you to tables before taking dine-in orders.")" />
+    }
+    else
+    {
+        @if (_looseOrders.Count > 0)
+        {
+            @* Orders started before this restaurant stopped using areas can still be live with
+               no table. They have no tile, so they get a strip, or nothing would reach them. *@
+            <div class="pick-section">
+                <p class="pick-label">No table</p>
+
+                <div class="pick-open">
+                    @foreach (var order in _looseOrders)
+                    {
+                        <button type="button" class="pick-open-card" @key="order.Id"
+                                disabled="@Disabled"
+                                @onclick="() => OnOpenOrder.InvokeAsync(order.Id)">
+
+                            <span class="pick-open-top">
+                                <span class="pick-open-num">#@order.OrderNum</span>
+                                <OrderStatusChip Status="order.Status" />
+                            </span>
+
+                            <span class="pick-open-meta">@(order.WaiterName ?? order.TakenByName)</span>
+                            <span class="pick-open-total">@Money.Format(order.TotalPaisa)</span>
+                        </button>
+                    }
+                </div>
+            </div>
+        }
+
+        <div class="wt-rows">
+            @foreach (var row in _rows)
+            {
+                <div class="wt-row" @key="row.Key">
+                    <div class="wt-who">
+                        @if (row.WaiterId is null)
+                        {
+                            <span class="wt-none" aria-hidden="true">
+                                <MudIcon Icon="@Icons.Material.Outlined.TableRestaurant" Size="Size.Small" />
+                            </span>
+                        }
+                        else
+                        {
+                            <WaiterAvatar Url="@row.PhotoUrl" Name="@row.Name" Size="WaiterAvatar.AvatarSize.Medium" />
+                        }
+
+                        <span class="wt-name">@row.Name</span>
+                    </div>
+
+                    <div class="pick-grid">
+                        @foreach (var table in row.Tables)
+                        {
+                            <button type="button" class="tbl @(table.IsOccupied ? "is-busy" : null)"
+                                    @key="table.Id"
+                                    disabled="@Disabled"
+                                    @onclick="() => TapAsync(table)">
+
+                                <span class="tbl-code">@table.Code</span>
+
+                                @if (table.IsOccupied && table.OrderStatus is { } status)
+                                {
+                                    <OrderStatusChip Status="status" />
+                                    <span class="tbl-total">@Money.Format(table.OrderTotalPaisa ?? 0)</span>
+                                    <span class="tbl-who">@(table.WaiterName ?? table.TakenByName)</span>
+                                }
+                                else
+                                {
+                                    <span class="tbl-free">Free</span>
+                                }
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public bool Disabled { get; set; }
+
+    /// <summary>A fresh order is being started here.</summary>
+    [Parameter] public EventCallback<OrderPlacement> OnPick { get; set; }
+
+    /// <summary>An occupied table or a table-less order was tapped — open what is already on it.</summary>
+    [Parameter] public EventCallback<int> OnOpenOrder { get; set; }
+
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    /// <summary>One waiter's tables. WaiterId is null for the Unassigned row.</summary>
+    private sealed record WaiterRow(string? WaiterId, string Name, string? PhotoUrl, IReadOnlyList<TableTile> Tables)
+    {
+        public string Key => WaiterId ?? "";
+    }
+
+    private IReadOnlyList<WaiterRow> _rows = [];
+    private IReadOnlyList<AreaOrderTile> _looseOrders = [];
+
+    private bool _loading = true;
+    private string _userId = "";
+
+    // The owner and managers start orders anywhere. A waiter sees only what they may serve.
+    private bool _anywhere;
+    private WaiterReach? _reach;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await AuthState).User;
+        _userId = user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "";
+        _anywhere = user.IsInRole("Owner") || user.IsInRole("Manager");
+
+        await LoadAsync();
+        _loading = false;
+    }
+
+    /// <summary>Called by the page when a notification says the board moved.</summary>
+    public async Task RefreshAsync()
+    {
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            if (!_anywhere) _reach = await Orders.GetWaiterReachAsync(_userId);
+
+            // Read again on every refresh, not once: a series added on the Tables page is a new
+            // area behind the scenes, and it should appear without reopening the POS.
+            var series = await Orders.ListAreasForUserAsync(_userId, _anywhere);
+
+            var tables = new List<TableTile>();
+            var loose = new List<AreaOrderTile>();
+
+            foreach (var (areaId, _, _) in series)
+            {
+                var tiles = await Orders.ListTableTilesAsync(areaId);
+                var orders = await Orders.ListAreaOrdersAsync(areaId);
+
+                // Same rule as PlacementPicker: a waiter with the whole series sees all of it;
+                // one with only some of its tables sees just those, and no table-less orders.
+                if (_reach is not null && !_reach.AreaIds.Contains(areaId))
+                {
+                    tiles = tiles.Where(t => _reach.TableIds.Contains(t.Id)).ToList();
+                    orders = [];
+                }
+
+                tables.AddRange(tiles);
+                loose.AddRange(orders);
+            }
+
+            var board = await Board.GetAsync();
+
+            var tablesByWaiter = board.Assignments
+                .GroupBy(a => a.WaiterId)
+                .ToDictionary(g => g.Key, g => g.Select(a => a.TableId).ToHashSet());
+
+            var rows = board.Waiters
+                .Select(w => new WaiterRow(
+                    w.Id,
+                    w.Name,
+                    Photos.UrlFor(w.Id),
+                    tablesByWaiter.TryGetValue(w.Id, out var ids)
+                        ? tables.Where(t => ids.Contains(t.Id)).ToList()
+                        : []))
+                .Where(r => r.Tables.Count > 0)
+                .ToList();
+
+            // Served means served by someone active. A table whose only waiter has left lands
+            // here rather than vanishing.
+            var served = board.Waiters
+                .SelectMany(w => tablesByWaiter.GetValueOrDefault(w.Id) ?? [])
+                .ToHashSet();
+
+            var unassigned = tables.Where(t => !served.Contains(t.Id)).ToList();
+
+            if (unassigned.Count > 0)
+            {
+                rows.Add(new WaiterRow(null, "Unassigned", null, unassigned));
+            }
+
+            _rows = rows;
+            _looseOrders = loose;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load tables for the order pad");
+            _rows = [];
+            _looseOrders = [];
+        }
+    }
+
+    // An occupied table opens what is on it rather than refusing, as on PlacementPicker: the
+    // person tapping a busy table almost always wants to add to that bill.
+    private async Task TapAsync(TableTile table)
+    {
+        if (table.IsOccupied && table.OrderId is { } orderId)
+        {
+            await OnOpenOrder.InvokeAsync(orderId);
+            return;
+        }
+
+        await OnPick.InvokeAsync(OrderPlacement.Table(table.AreaId, table.Id));
+    }
+}

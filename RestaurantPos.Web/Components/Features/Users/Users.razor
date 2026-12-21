@@ -5,6 +5,7 @@
 @attribute [Authorize(Roles = "Owner")]
 @inject UserAdminService Admin
 @inject UserSearchService UserSearch
+@inject WaiterPhotoStore Photos
 @inject ISnackbar Snackbar
 @inject ILogger<Users> Logger
 
@@ -35,7 +36,9 @@
                 <MudTh></MudTh>
             </HeaderContent>
             <RowTemplate>
-                <MudTd DataLabel="Name">@context.DisplayName</MudTd>
+                <MudTd DataLabel="Name">
+                    <WaiterAvatar Url="@Photos.UrlFor(context.Id)" Name="@context.DisplayName" ShowName="true" />
+                </MudTd>
                 <MudTd DataLabel="Code">@context.WaiterCode</MudTd>
                 <MudTd DataLabel="Status">
                     @* Reads straight off the row the server last sent. Nothing
@@ -129,6 +132,10 @@
                        @bind-Value="_createModel.Pin"
                        For="@(() => _createModel.Pin)" />
 
+            <WaiterPhotoField Name="@_createModel.Name" Disabled="@_saving"
+                              @bind-StagedKey="_createModel.StagedPhoto"
+                              @bind-Removed="_createModel.RemovePhoto" />
+
             <EnterSubmit />
         </EditForm>
     }
@@ -151,6 +158,10 @@
                        Hint="Changing this changes what they type to sign in."
                        @bind-Value="_editModel.Code"
                        For="@(() => _editModel.Code)" />
+
+            <WaiterPhotoField UserId="@_targetId" Name="@_editModel.Name" Disabled="@_saving"
+                              @bind-StagedKey="_editModel.StagedPhoto"
+                              @bind-Removed="_editModel.RemovePhoto" />
 
             <EnterSubmit />
         </EditForm>
@@ -357,18 +368,26 @@
     {
         if (_saving || _ctx is null || !_ctx.Validate()) return;
 
+        var code = _createModel.Code;
+        var photo = _createModel.StagedPhoto;
+
         await RunSaveAsync(
             () => Admin.CreateWaiterAsync(_createModel.Name, _createModel.Code, _createModel.Pin),
             $"Waiter {_createModel.Name.Trim()} created",
             "Couldn't create that waiter. Try again.",
             nameof(CreateWaiterModel.Name),
             nameof(CreateWaiterModel.Code),
-            nameof(CreateWaiterModel.Pin));
+            nameof(CreateWaiterModel.Pin),
+            photo is null ? null : () => Photos.SaveForCodeAsync(code, photo));
     }
 
     private async Task UpdateAsync()
     {
         if (_saving || _targetId is null || _ctx is null || !_ctx.Validate()) return;
+
+        var userId = _targetId;
+        var photo = _editModel.StagedPhoto;
+        var removePhoto = _editModel.RemovePhoto;
 
         await RunSaveAsync(
             () => Admin.UpdateWaiterAsync(_targetId!, _editModel.Name, _editModel.Code),
@@ -376,7 +395,10 @@
             "Couldn't save those changes. Try again.",
             nameof(EditWaiterModel.Name),
             nameof(EditWaiterModel.Code),
-            null);
+            null,
+            photo is not null ? () => Photos.SaveAsync(userId, photo)
+            : removePhoto ? () => Photos.RemoveAsync(userId)
+            : null);
     }
 
     private async Task ResetPinAsync()
@@ -401,7 +423,8 @@
         string failureMessage,
         string? nameField,
         string? codeField,
-        string? pinField)
+        string? pinField,
+        Func<Task<OperationResult>>? savePhoto = null)
     {
         _saving = true;
 
@@ -415,7 +438,19 @@
                 return;
             }
 
-            Snackbar.Add(successMessage, Severity.Success);
+            // The photo is a file of its own, written only once the waiter row is safe. If that
+            // step fails the rest is still saved, so it is a warning rather than an error.
+            var photoSaved = savePhoto is null || (await savePhoto()).Succeeded;
+
+            if (photoSaved)
+            {
+                Snackbar.Add(successMessage, Severity.Success);
+            }
+            else
+            {
+                Snackbar.Add($"{successMessage}, but the photo couldn't be stored. Try again.", Severity.Warning);
+            }
+
             CloseDialogs();
             await ReloadAsync();
         }
@@ -541,6 +576,11 @@
         [Required(ErrorMessage = "Enter a PIN.")]
         [RegularExpression(@"^\d{4}$", ErrorMessage = "PIN must be exactly 4 digits.")]
         public string Pin { get; set; } = "";
+
+        /// <summary>Set by the photo field; becomes the waiter's photo on save.</summary>
+        public string? StagedPhoto { get; set; }
+
+        public bool RemovePhoto { get; set; }
     }
 
     public sealed class EditWaiterModel
@@ -553,6 +593,11 @@
         [StringLength(20, ErrorMessage = "Code is too long.")]
         [RegularExpression("^[A-Za-z0-9]+$", ErrorMessage = "Letters and numbers only.")]
         public string Code { get; set; } = "";
+
+        /// <summary>Set by the photo field; becomes the waiter's photo on save.</summary>
+        public string? StagedPhoto { get; set; }
+
+        public bool RemovePhoto { get; set; }
     }
 
     public sealed class ResetPinModel : IValidatableObject

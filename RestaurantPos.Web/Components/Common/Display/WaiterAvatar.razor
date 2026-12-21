@@ -1,0 +1,50 @@
+@* A waiter's photo in a circle, or their initials in one when there is no photo. Round rather
+   than the square ImageThumb, so a person never reads as a dish. Takes the URL rather than the
+   user id, so it stays a pure display piece; WaiterPhotoStore.UrlFor gives it one. *@
+
+<span class="wa">
+    @if (Url is not null)
+    {
+        <img class="wa-pic wa-@Size.ToString().ToLowerInvariant()"
+             src="@Url" alt="@Name" loading="lazy" decoding="async" />
+    }
+    else
+    {
+        <span class="wa-pic wa-@Size.ToString().ToLowerInvariant() wa-empty" aria-hidden="true">@Initials</span>
+    }
+
+    @if (ShowName)
+    {
+        <span class="wa-name">@Name</span>
+    }
+</span>
+
+@code {
+    [Parameter] public string? Url { get; set; }
+
+    /// <summary>Alt text, and the source of the initials while there is no photo.</summary>
+    [Parameter] public string Name { get; set; } = "";
+
+    [Parameter] public AvatarSize Size { get; set; } = AvatarSize.Small;
+
+    /// <summary>Puts the name beside the circle, for list rows.</summary>
+    [Parameter] public bool ShowName { get; set; }
+
+    public enum AvatarSize { Small, Medium, Large }
+
+    // First and last word, so "Ali Raza Khan" reads AK and "Ali" reads A.
+    private string Initials
+    {
+        get
+        {
+            var words = (Name ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+            return words.Length switch
+            {
+                0 => "?",
+                1 => words[0][..1].ToUpperInvariant(),
+                _ => (words[0][..1] + words[^1][..1]).ToUpperInvariant()
+            };
+        }
+    }
+}

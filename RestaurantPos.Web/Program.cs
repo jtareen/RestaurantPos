@@ -100,6 +100,9 @@ builder.Services.AddScoped<MediaCleanupService>();
 // Users services
 builder.Services.AddScoped<UserAdminService>();
 builder.Services.AddScoped<UserSearchService>();
+builder.Services.AddScoped<WaiterPhotoStore>();
+// Waiter photos are files of their own; without this the media sweep deletes them.
+builder.Services.AddScoped<IImageReferenceSource, WaiterPhotoReferenceSource>();
 // Singleton: the cookie check reads it on every request, and turning waiter sign-in off has to
 // reach every circuit.
 builder.Services.AddSingleton<WaiterSignInGate>();
@@ -135,6 +138,8 @@ builder.Services.AddScoped<AreaQueryService>();
 builder.Services.AddScoped<TableQueryService>();
 builder.Services.AddScoped<AreaAdminService>();
 builder.Services.AddScoped<TableAdminService>();
+builder.Services.AddScoped<TableSeriesAdminService>();
+builder.Services.AddScoped<WaiterTableQueryService>();
 // Swap for the real implementation when customer_order exists. Until then every
 // "is this in use?" gate passes.
 builder.Services.AddScoped<ILiveOrderProbe, LiveOrderProbe>();

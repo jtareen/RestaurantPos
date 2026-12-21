@@ -1,0 +1,748 @@
+@page "/tables"
+@using System.ComponentModel.DataAnnotations
+@using Microsoft.AspNetCore.Authorization
+@rendermode InteractiveServer
+@attribute [Authorize(Roles = "Owner")]
+@inject AreaQueryService AreaQuery
+@inject TableQueryService TableQuery
+@inject TableAdminService TableAdmin
+@inject TableSeriesAdminService Series
+@inject UserSearchService UserSearch
+@inject ISnackbar Snackbar
+@inject ILogger<TableSettings> Logger
+
+@* Tables for a restaurant that doesn't use areas: create, rename, hide, and say who serves each
+   one. Tables.razor is the areas version and stays in the code without a route.
+
+   Areas are still there underneath. The series (the A in A1) is stored on an area, so each
+   series is one, made or found by TableSeriesAdminService the first time a table uses it. *@
+
+<TablePanel Title="Tables" Subtitle="@Subtitle">
+
+    <Actions>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.PlaylistAdd"
+                   Disabled="@_busy"
+                   OnClick="OpenBulkCreate">Add range</MudButton>
+
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                   StartIcon="@Icons.Material.Outlined.Add"
+                   Disabled="@_busy"
+                   OnClick="OpenCreateTable">Add table</MudButton>
+    </Actions>
+
+    <Toolbar>
+        <MudSwitch T="bool" Value="_showHidden" ValueChanged="ToggleHiddenAsync"
+                   Color="Color.Primary" Size="Size.Small" Label="Show hidden" />
+    </Toolbar>
+
+    <ChildContent>
+        @if (_loading)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else if (_tables.Count == 0)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.TableBar"
+                        Title="@(_areas.Count == 0 ? "No tables yet" : _showHidden ? "No tables" : "No active tables")"
+                        Description="Add your first table, or a numbered range in one go. The series is the letter in front of each code, like A in A1.">
+                <Action>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small"
+                               StartIcon="@Icons.Material.Outlined.Add"
+                               OnClick="OpenCreateTable">Add table</MudButton>
+                </Action>
+            </EmptyState>
+        }
+        else
+        {
+            <div class="ts-grid">
+                @foreach (var table in _tables)
+                {
+                    <TableCard @key="table.Id"
+                               Table="table"
+                               Busy="@(_busyTableId == table.Id)"
+                               Disabled="@_busy"
+                               OnEdit="OpenEditTable"
+                               OnAssignWaiters="OpenAssignWaitersAsync"
+                               OnToggle="RequestToggleAsync" />
+                }
+            </div>
+        }
+    </ChildContent>
+</TablePanel>
+
+@* Dialogs stay mounted; Visible toggles them. Removing a visible MudDialog from the render
+   tree orphans it in MudDialogProvider. *@
+
+<AppDialog Visible="@_createOpen" VisibleChanged="HandleVisibleChanged"
+           Title="Add table"
+           Subtitle="The code is the series and the name together: series A, name 1 gives A1."
+           ConfirmText="Create table" BusyText="Saving"
+           Busy="@_saving" OnConfirm="CreateTableAsync" OnCancel="CloseDialogs">
+    @if (_ctx is not null && _createOpen)
+    {
+        <EditForm EditContext="_ctx" OnValidSubmit="CreateTableAsync">
+            <DataAnnotationsValidator />
+
+            <FormInput Label="Series" Required="true" Disabled="@_saving"
+                       Placeholder="e.g. A" MaxLength="@TableSeriesAdminService.MaxSeriesLength"
+                       Hint="Saved in capitals."
+                       @bind-Value="_createForm.Series"
+                       For="@(() => _createForm.Series)" />
+
+            <FormInput Label="Name" Required="true" Disabled="@_saving"
+                       Placeholder="e.g. 1 or Corner" MaxLength="30"
+                       Hint="@CreatePreview"
+                       @bind-Value="_createForm.Name"
+                       For="@(() => _createForm.Name)" />
+
+            <EnterSubmit />
+        </EditForm>
+    }
+</AppDialog>
+
+<AppDialog Visible="@_renameOpen" VisibleChanged="HandleVisibleChanged"
+           Title="Rename table"
+           Subtitle="@RenameSubtitle"
+           ConfirmText="Save changes" BusyText="Saving"
+           Busy="@_saving" OnConfirm="RenameTableAsync" OnCancel="CloseDialogs">
+    @if (_ctx is not null && _renameOpen)
+    {
+        <EditForm EditContext="_ctx" OnValidSubmit="RenameTableAsync">
+            <DataAnnotationsValidator />
+
+            <FormInput Label="Name" Required="true" Disabled="@_saving"
+                       Placeholder="e.g. 1 or Corner" MaxLength="30"
+                       Hint="@($"Just the label — {_targetTable?.AreaPrefix} is added automatically.")"
+                       @bind-Value="_renameForm.Name"
+                       For="@(() => _renameForm.Name)" />
+
+            <EnterSubmit />
+        </EditForm>
+    }
+</AppDialog>
+
+<AppDialog Visible="@_bulkOpen" VisibleChanged="HandleVisibleChanged"
+           Title="Add a range of tables"
+           Subtitle="Numbered tables in one series, e.g. A1 to A12."
+           ConfirmText="Create tables" BusyText="Creating"
+           Busy="@_saving" OnConfirm="CreateRangeAsync" OnCancel="CloseDialogs">
+    @if (_ctx is not null && _bulkOpen)
+    {
+        <EditForm EditContext="_ctx" OnValidSubmit="CreateRangeAsync">
+            <DataAnnotationsValidator />
+
+            <FormInput Label="Series" Required="true" Disabled="@_saving"
+                       Placeholder="e.g. A" MaxLength="@TableSeriesAdminService.MaxSeriesLength"
+                       Hint="Saved in capitals."
+                       @bind-Value="_bulkForm.Series"
+                       For="@(() => _bulkForm.Series)" />
+
+            <div class="ts-range">
+                <FormInput Label="From" Required="true" Disabled="@_saving"
+                           Placeholder="1" InputMode="numeric" MaxLength="4"
+                           @bind-Value="_bulkForm.From"
+                           For="@(() => _bulkForm.From)" />
+
+                <FormInput Label="To" Required="true" Disabled="@_saving"
+                           Placeholder="12" InputMode="numeric" MaxLength="4"
+                           @bind-Value="_bulkForm.To"
+                           For="@(() => _bulkForm.To)" />
+            </div>
+
+            <MudText Typo="Typo.body2" Class="ts-hint">@BulkPreview</MudText>
+
+            <EnterSubmit />
+        </EditForm>
+    }
+</AppDialog>
+
+<AppDialog Visible="@_waitersOpen" VisibleChanged="HandleVisibleChanged"
+           Title="@($"Waiters for {_targetTable?.Code}")"
+           Subtitle="They serve this table and can start new orders on it. Tick nobody and it shows under Unassigned on the POS."
+           ConfirmText="Save assignments" BusyText="Saving"
+           Busy="@_saving" OnConfirm="SaveWaitersAsync" OnCancel="CloseDialogs">
+    @if (_waitersLoading)
+    {
+        <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    }
+    else if (_waiters.Count == 0)
+    {
+        <MudText Typo="Typo.body2">
+            No waiters registered yet. Add them on the Waiters page first.
+        </MudText>
+    }
+    else
+    {
+        <div class="ts-waiters">
+            @foreach (var waiter in _waiters)
+            {
+                <div class="ts-waiter" @key="waiter.Id">
+                    <MudCheckBox T="bool" Dense="true"
+                                 Value="@_selectedWaiterIds.Contains(waiter.Id)"
+                                 ValueChanged="@((bool on) => ToggleWaiter(waiter.Id, on))"
+                                 Label="@waiter.Name" />
+
+                    <span class="ts-waiter-code">@waiter.Code</span>
+
+                    @if (!waiter.IsActive)
+                    {
+                        <StatusBadge Active="false" />
+                    }
+                </div>
+            }
+        </div>
+    }
+</AppDialog>
+
+<ConfirmDialog Visible="@_deactivateOpen" VisibleChanged="HandleVisibleChanged"
+               Title="@($"Hide table {_targetTable?.Code}?")"
+               Message="It comes off the POS. Past orders keep it, and you can restore it later."
+               ConfirmText="Hide table" ConfirmColor="Color.Error"
+               OnConfirm="ConfirmDeactivateAsync" OnCancel="CloseDialogs" />
+
+@code {
+    private IReadOnlyList<AreaRow> _areas = [];
+    private IReadOnlyList<TableRow> _tables = [];
+    private IReadOnlyList<WaiterOption> _waiters = [];
+
+    private bool _showHidden;
+    private bool _loading = true, _waitersLoading;
+
+    // Which tile is mid-write. Drives its spinner; _busy disables everything else so a second
+    // click cannot race the first.
+    private int? _busyTableId;
+    private bool _busy => _busyTableId is not null;
+    private bool _saving;
+
+    private bool _createOpen, _renameOpen, _bulkOpen, _waitersOpen, _deactivateOpen;
+
+    private TableRow? _targetTable;
+    private HashSet<string> _selectedWaiterIds = new(StringComparer.Ordinal);
+
+    // Pre-fills the next add, because tables are usually added a series at a time.
+    private string? _lastSeries;
+
+    private CreateTableModel _createForm = new();
+    private RenameTableModel _renameForm = new();
+    private BulkTableModel _bulkForm = new();
+
+    // Built fresh per dialog. The message store is how server-side failures get attached to
+    // the field that caused them.
+    private EditContext? _ctx;
+    private ValidationMessageStore? _serverErrors;
+
+    // ---- derived ----
+
+    private string Subtitle =>
+        _showHidden ? $"{_tables.Count} total" : $"{_tables.Count} active";
+
+    private string DefaultSeries =>
+        _lastSeries ?? _areas.FirstOrDefault(a => a.IsActive)?.Prefix ?? "";
+
+    private string CreatePreview
+    {
+        get
+        {
+            var series = TableSeriesAdminService.Normalise(_createForm.Series);
+            var name = (_createForm.Name ?? "").Trim();
+
+            return series.Length == 0 || name.Length == 0
+                ? "Just the label — the series is added in front."
+                : $"Shows as {series}{name}.";
+        }
+    }
+
+    private string RenameSubtitle =>
+        _targetTable is null ? "" : $"In series {_targetTable.AreaPrefix}. To move it to another series, hide it and add it again.";
+
+    private string BulkPreview
+    {
+        get
+        {
+            var prefix = TableSeriesAdminService.Normalise(_bulkForm.Series);
+
+            if (!int.TryParse(_bulkForm.From, out var from) || !int.TryParse(_bulkForm.To, out var to)
+                || to < from)
+            {
+                return "Numbers already used in this series are skipped.";
+            }
+
+            var count = to - from + 1;
+
+            return count == 1
+                ? $"Creates 1 table: {prefix}{from}."
+                : $"Creates {count} tables, {prefix}{from} to {prefix}{to}. Numbers already used are skipped.";
+        }
+    }
+
+    // ---- load ----
+
+    protected override async Task OnInitializedAsync() => await RefreshAsync();
+
+    private async Task RefreshAsync()
+    {
+        _loading = true;
+
+        try
+        {
+            // A hidden series hides its tables with it, so hidden tables can only be listed by
+            // listing hidden series too.
+            _areas = await AreaQuery.ListAsync(_showHidden);
+
+            var tables = new List<TableRow>();
+
+            foreach (var area in _areas)
+            {
+                tables.AddRange(await TableQuery.ListAsync(area.Id, _showHidden));
+            }
+
+            _tables = tables;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load tables");
+            Snackbar.Add("Couldn't load tables. Try again.", Severity.Error);
+            _areas = [];
+            _tables = [];
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task ToggleHiddenAsync(bool value)
+    {
+        _showHidden = value;
+        await RefreshAsync();
+    }
+
+    // ---- dialog plumbing ----
+
+    private void StartForm(object model)
+    {
+        _ctx = new EditContext(model);
+        _serverErrors = new ValidationMessageStore(_ctx);
+
+        // Server errors are only true for the values that produced them, so they are cleared
+        // the moment anything is revalidated.
+        _ctx.OnValidationRequested += (_, _) => _serverErrors.Clear();
+        _ctx.OnFieldChanged += (_, e) => _serverErrors.Clear(e.FieldIdentifier);
+    }
+
+    // MudDialog raises this on backdrop click and Escape. Routing it through the same cleanup
+    // as Cancel stops a stale EditContext surviving.
+    private void HandleVisibleChanged(bool visible)
+    {
+        if (!visible)
+        {
+            CloseDialogs();
+        }
+    }
+
+    private void CloseDialogs()
+    {
+        _createOpen = _renameOpen = _bulkOpen = _waitersOpen = _deactivateOpen = false;
+        _ctx = null;
+        _serverErrors = null;
+        _targetTable = null;
+    }
+
+    private void OpenCreateTable()
+    {
+        CloseDialogs();
+        _createForm = new CreateTableModel { Series = DefaultSeries };
+        StartForm(_createForm);
+        _createOpen = true;
+    }
+
+    private void OpenEditTable(TableRow table)
+    {
+        CloseDialogs();
+        _targetTable = table;
+        _renameForm = new RenameTableModel { Name = table.Name };
+        StartForm(_renameForm);
+        _renameOpen = true;
+    }
+
+    private void OpenBulkCreate()
+    {
+        CloseDialogs();
+        _bulkForm = new BulkTableModel { Series = DefaultSeries };
+        StartForm(_bulkForm);
+        _bulkOpen = true;
+    }
+
+    private async Task OpenAssignWaitersAsync(TableRow table)
+    {
+        CloseDialogs();
+        _targetTable = table;
+        _waitersOpen = true;
+        _waitersLoading = true;
+        _selectedWaiterIds = new HashSet<string>(StringComparer.Ordinal);
+
+        try
+        {
+            // Every waiter fits on one page in a restaurant; paging this list would only add
+            // a way to lose a tick halfway through.
+            var result = await UserSearch.SearchWaitersAsync("", 0, 200, "name", false, CancellationToken.None);
+
+            _waiters = result.Items
+                .Select(u => new WaiterOption(u.Id, u.DisplayName ?? "", u.WaiterCode ?? "", u.IsActive))
+                .ToList();
+
+            var assigned = await TableQuery.ListWaiterIdsAsync(table.Id);
+            _selectedWaiterIds = new HashSet<string>(assigned, StringComparer.Ordinal);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to load waiter assignments for table {TableId}", table.Id);
+            Snackbar.Add("Couldn't load waiters. Try again.", Severity.Error);
+            CloseDialogs();
+        }
+        finally
+        {
+            _waitersLoading = false;
+        }
+    }
+
+    private void ToggleWaiter(string waiterId, bool assigned)
+    {
+        if (assigned)
+        {
+            _selectedWaiterIds.Add(waiterId);
+        }
+        else
+        {
+            _selectedWaiterIds.Remove(waiterId);
+        }
+    }
+
+    // ---- writes from a form ----
+
+    private async Task CreateTableAsync()
+    {
+        if (_saving || _ctx is null || !_ctx.Validate()) return;
+
+        var series = TableSeriesAdminService.Normalise(_createForm.Series);
+        var name = _createForm.Name;
+
+        await RunSaveAsync(
+            async () =>
+            {
+                var (resolved, areaId) = await Series.ResolveAsync(series);
+                if (!resolved.Succeeded) return resolved;
+
+                var created = await TableAdmin.CreateAsync(areaId!.Value, name);
+                if (created.Succeeded) _lastSeries = series;
+
+                return created;
+            },
+            $"Table {series}{name.Trim()} created",
+            "Couldn't save that table. Try again.",
+            CreateFieldMap);
+    }
+
+    private async Task RenameTableAsync()
+    {
+        if (_saving || _ctx is null || !_ctx.Validate() || _targetTable is null) return;
+
+        var tableId = _targetTable.Id;
+        var name = _renameForm.Name;
+
+        await RunSaveAsync(
+            () => TableAdmin.UpdateAsync(tableId, name),
+            "Table renamed",
+            "Couldn't save that table. Try again.",
+            RenameFieldMap);
+    }
+
+    // Bulk creation reports counts rather than a bare success, so it does not go through
+    // RunSaveAsync.
+    private async Task CreateRangeAsync()
+    {
+        if (_saving || _ctx is null || !_ctx.Validate()) return;
+
+        var series = TableSeriesAdminService.Normalise(_bulkForm.Series);
+
+        _saving = true;
+
+        try
+        {
+            var (resolved, areaId) = await Series.ResolveAsync(series);
+
+            if (!resolved.Succeeded)
+            {
+                ApplyServerErrors(resolved, BulkFieldMap);
+                return;
+            }
+
+            var outcome = await TableAdmin.CreateRangeAsync(
+                areaId!.Value,
+                int.Parse(_bulkForm.From),
+                int.Parse(_bulkForm.To));
+
+            if (!outcome.Result.Succeeded)
+            {
+                ApplyServerErrors(outcome.Result, BulkFieldMap);
+                return;
+            }
+
+            _lastSeries = series;
+
+            Snackbar.Add(
+                outcome.Skipped == 0
+                    ? $"{outcome.Created} tables created"
+                    : $"{outcome.Created} tables created, {outcome.Skipped} skipped — those names were taken",
+                Severity.Success);
+
+            CloseDialogs();
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to bulk create tables in series {Series}", series);
+            Snackbar.Add("Couldn't create those tables. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task SaveWaitersAsync()
+    {
+        if (_saving || _waitersLoading || _targetTable is null) return;
+
+        var tableId = _targetTable.Id;
+        var tableCode = _targetTable.Code;
+        var selected = _selectedWaiterIds.ToList();
+
+        await RunSaveAsync(
+            () => TableAdmin.SetWaitersAsync(tableId, selected),
+            $"Waiters updated for {tableCode}",
+            "Couldn't save those assignments. Try again.",
+            fieldMap: null);
+    }
+
+    // Shared save path: busy state, server errors routed back to fields, unexpected errors
+    // caught so a throw cannot tear down the circuit and leave every control on the page dead.
+    private async Task RunSaveAsync(
+        Func<Task<OperationResult>> operation,
+        string successMessage,
+        string failureMessage,
+        IReadOnlyDictionary<string, string>? fieldMap)
+    {
+        _saving = true;
+
+        try
+        {
+            var result = await operation();
+
+            if (!result.Succeeded)
+            {
+                ApplyServerErrors(result, fieldMap);
+                return;
+            }
+
+            Snackbar.Add(successMessage, Severity.Success);
+            CloseDialogs();
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "{Message}", failureMessage);
+            Snackbar.Add(failureMessage, Severity.Error);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    // Error codes map onto form fields; anything unrecognised, or any dialog without a form,
+    // falls back to a snackbar rather than being swallowed.
+    private void ApplyServerErrors(
+        OperationResult result, IReadOnlyDictionary<string, string>? fieldMap)
+    {
+        var canRoute = fieldMap is not null && _ctx is not null && _serverErrors is not null;
+
+        foreach (var error in result.Errors)
+        {
+            var message = Reword(error);
+
+            if (canRoute && fieldMap!.TryGetValue(error.Code, out var field))
+            {
+                _serverErrors!.Add(new FieldIdentifier(_ctx!.Model, field), message);
+                continue;
+            }
+
+            Snackbar.Add(message, Severity.Error);
+        }
+
+        _ctx?.NotifyValidationStateChanged();
+    }
+
+    /// <summary>
+    /// The table services word some refusals in terms of areas, which this restaurant never sees.
+    /// The codes are the same, so only the words change.
+    /// </summary>
+    private static string Reword(OperationError error) => error.Code switch
+    {
+        "DuplicateTableName" => "This series already has a table with that name.",
+        "AreaInactive" or "AreaNotFound" => "That series changed on another device. Refresh the page.",
+        _ => error.Description
+    };
+
+    private static readonly Dictionary<string, string> CreateFieldMap = new()
+    {
+        ["SeriesRequired"] = nameof(CreateTableModel.Series),
+        ["InvalidSeries"] = nameof(CreateTableModel.Series),
+        ["NameRequired"] = nameof(CreateTableModel.Name),
+        ["DuplicateTableName"] = nameof(CreateTableModel.Name)
+    };
+
+    private static readonly Dictionary<string, string> RenameFieldMap = new()
+    {
+        ["NameRequired"] = nameof(RenameTableModel.Name),
+        ["DuplicateTableName"] = nameof(RenameTableModel.Name)
+    };
+
+    private static readonly Dictionary<string, string> BulkFieldMap = new()
+    {
+        ["SeriesRequired"] = nameof(BulkTableModel.Series),
+        ["InvalidSeries"] = nameof(BulkTableModel.Series),
+        ["InvalidRange"] = nameof(BulkTableModel.To)
+    };
+
+    // ---- hide / restore ----
+
+    private async Task RequestToggleAsync(TableRow table)
+    {
+        if (_busy) return;
+
+        CloseDialogs();
+        _targetTable = table;
+
+        // Restoring is harmless; hiding takes a table off the floor, so it gets a confirm.
+        if (table.IsActive)
+        {
+            _deactivateOpen = true;
+            return;
+        }
+
+        await RunTableAsync(table.Id,
+            () => Series.RestoreTableAsync(table.Id),
+            $"Table {table.Code} restored",
+            "Couldn't restore that table. Try again.");
+    }
+
+    private async Task ConfirmDeactivateAsync()
+    {
+        if (_targetTable is null) return;
+
+        var table = _targetTable;
+
+        await RunTableAsync(table.Id,
+            () => TableAdmin.DeactivateAsync(table.Id),
+            $"Table {table.Code} hidden",
+            "Couldn't hide that table. Try again.");
+    }
+
+    private async Task RunTableAsync(
+        int tableId, Func<Task<OperationResult>> operation, string successMessage, string failureMessage)
+    {
+        _busyTableId = tableId;
+        CloseDialogs();
+
+        try
+        {
+            var result = await operation();
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.Errors.Count > 0 ? Reword(result.Errors[0]) : failureMessage, Severity.Error);
+                return;
+            }
+
+            Snackbar.Add(successMessage, Severity.Success);
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "{Message}", failureMessage);
+            Snackbar.Add(failureMessage, Severity.Error);
+        }
+        finally
+        {
+            _busyTableId = null;
+        }
+    }
+
+    // ---- form models ----
+    // Validation rules live here as attributes rather than in hand-written methods, so they
+    // cannot be forgotten at a call site. The services revalidate everything regardless.
+
+    public sealed class CreateTableModel
+    {
+        [Required(ErrorMessage = "Enter a series.")]
+        [StringLength(TableSeriesAdminService.MaxSeriesLength, ErrorMessage = "Series must be 5 characters or fewer.")]
+        [RegularExpression(@"^\s*[A-Za-z0-9]+\s*$", ErrorMessage = "Letters and numbers only, no spaces.")]
+        public string Series { get; set; } = "";
+
+        [Required(ErrorMessage = "Enter a name.")]
+        [StringLength(30, ErrorMessage = "Name is too long.")]
+        [RegularExpression(@"^[A-Za-z0-9][A-Za-z0-9 \-]*$", ErrorMessage = "Letters, numbers, spaces and hyphens only.")]
+        public string Name { get; set; } = "";
+    }
+
+    public sealed class RenameTableModel
+    {
+        [Required(ErrorMessage = "Enter a name.")]
+        [StringLength(30, ErrorMessage = "Name is too long.")]
+        [RegularExpression(@"^[A-Za-z0-9][A-Za-z0-9 \-]*$", ErrorMessage = "Letters, numbers, spaces and hyphens only.")]
+        public string Name { get; set; } = "";
+    }
+
+    public sealed class BulkTableModel : IValidatableObject
+    {
+        [Required(ErrorMessage = "Enter a series.")]
+        [StringLength(TableSeriesAdminService.MaxSeriesLength, ErrorMessage = "Series must be 5 characters or fewer.")]
+        [RegularExpression(@"^\s*[A-Za-z0-9]+\s*$", ErrorMessage = "Letters and numbers only, no spaces.")]
+        public string Series { get; set; } = "";
+
+        [Required(ErrorMessage = "Enter a starting number.")]
+        [RegularExpression(@"^\d{1,4}$", ErrorMessage = "Numbers only.")]
+        public string From { get; set; } = "";
+
+        [Required(ErrorMessage = "Enter a last number.")]
+        [RegularExpression(@"^\d{1,4}$", ErrorMessage = "Numbers only.")]
+        public string To { get; set; } = "";
+
+        // Cross-field rules go here — attributes can only see one property.
+        public IEnumerable<ValidationResult> Validate(ValidationContext context)
+        {
+            if (!int.TryParse(From, out var from) || !int.TryParse(To, out var to))
+            {
+                yield break;
+            }
+
+            if (to < from)
+            {
+                yield return new ValidationResult(
+                    "The last number must be the same or higher than the first.", [nameof(To)]);
+                yield break;
+            }
+
+            var count = to - from + 1;
+
+            if (count > TableAdminService.MaxBulkCount)
+            {
+                yield return new ValidationResult(
+                    $"That makes {count} tables. Add at most {TableAdminService.MaxBulkCount} at a time.",
+                    [nameof(To)]);
+            }
+        }
+    }
+}

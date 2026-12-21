@@ -26,9 +26,9 @@
 
 @if (_placement is null && OrderId is null)
 {
-    <TablePanel Title="New order" Subtitle="Pick a table, an area, or take-away.">
+    <TablePanel Title="New order" Subtitle="Pick a table or take-away.">
         <ChildContent>
-            <PlacementPicker @ref="_picker"
+            <WaiterTablePicker @ref="_picker"
                              Disabled="@_busy"
                              OnPick="StartAsync"
                              OnOpenOrder="OpenExistingAsync" />
@@ -182,7 +182,7 @@ else
     // the next visit, so a change on one device shows up on the next screen they open.
     private DisplayLanguage _language = DisplayLanguage.English;
 
-    private PlacementPicker? _picker;
+    private WaiterTablePicker? _picker;
     private MenuBrowser? _menu;
 
     private OrderPlacement? _placement;
