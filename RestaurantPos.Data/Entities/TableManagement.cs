@@ -44,6 +44,7 @@ public class DiningTable
     public DateTime? UpdatedAtUtc { get; set; }
 
     public Area Area { get; set; } = null!;
+    public ICollection<DiningTableWaiter> TableWaiters { get; set; } = new List<DiningTableWaiter>();
 }
 
 /// <summary>
@@ -58,4 +59,18 @@ public class AreaWaiter
     public string WaiterId { get; set; } = "";
 
     public Area Area { get; set; } = null!;
+}
+
+/// <summary>
+/// Many-to-many between tables and waiters, the same shape as <see cref="AreaWaiter"/>. A table
+/// with rows here is served by these waiters; a table with none is served by its area's.
+/// </summary>
+public class DiningTableWaiter
+{
+    public int DiningTableId { get; set; }
+
+    /// <summary>ApplicationUser.Id. No navigation property to Identity by convention.</summary>
+    public string WaiterId { get; set; } = "";
+
+    public DiningTable DiningTable { get; set; } = null!;
 }

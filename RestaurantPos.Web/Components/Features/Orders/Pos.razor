@@ -322,6 +322,7 @@ else
                     ChangeMode="@_waiterPickChange"
                     CurrentWaiterUserId="@(_detail?.AssignedWaiterUserId ?? (_detail is { CreatorIsWaiter: true } ? _detail.TakenByUserId : null))"
                     AllowCounter="@(!(_waiterPickChange && _detail is { CreatorIsWaiter: true }))"
+                    Waiters="@(_waiterPickChange ? null : _waiterPickFrom)"
                     OnPicked="OnWaiterPickedAsync" />
 
 <MoveOrderDialog Visible="@_moveOpen" VisibleChanged="v => { if (!v) _moveOpen = false; }"
@@ -510,6 +511,10 @@ else
     // Waiter assignment. The setting is read on open for the Waiter button, and again at the
     // moment of sending so a change in Settings reaches the next order without a reload.
     private bool _assignWaiters, _waiterPickOpen, _waiterPickChange;
+
+    // Who the picker offers for the order being sent. Empty is everyone. Changing a waiter later
+    // always offers everyone, or a table with one waiter would leave nobody to change to.
+    private IReadOnlyList<AssignableWaiter> _waiterPickFrom = [];
 
     private string WaiterPickSubtitle =>
         _waiterPickChange && _detail is not null
@@ -1370,9 +1375,18 @@ else
             // cart exactly as it was.
             if (!waiterPicked && await NeedsWaiterPickAsync())
             {
-                _waiterPickChange = false;
-                _waiterPickOpen = true;
-                return;
+                var responsible = await OrderQuery.ListResponsibleWaitersAsync(_placement!);
+
+                if (responsible.Count != 1)
+                {
+                    _waiterPickFrom = responsible;
+                    _waiterPickChange = false;
+                    _waiterPickOpen = true;
+                    return;
+                }
+
+                // Only one waiter it could be, so there is nothing to ask. Sent in this same press.
+                waiterUserId = responsible[0].UserId;
             }
 
             if (_detail is null)

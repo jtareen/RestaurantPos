@@ -85,3 +85,31 @@ public class AreaWaiterConfig : IEntityTypeConfiguration<AreaWaiter>
             .OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+public class DiningTableWaiterConfig : IEntityTypeConfiguration<DiningTableWaiter>
+{
+    public void Configure(EntityTypeBuilder<DiningTableWaiter> b)
+    {
+        b.ToTable("dining_table_waiter");
+
+        // Composite PK provides uniqueness; no surrogate id on a pure join table.
+        b.HasKey(x => new { x.DiningTableId, x.WaiterId });
+
+        b.Property(x => x.WaiterId).IsRequired().HasMaxLength(450);
+
+        // Same reason as ix_area_waiter_waiter: the order pad asks "which tables does this
+        // waiter have", and the composite PK indexes dining_table_id first.
+        b.HasIndex(x => x.WaiterId).HasDatabaseName("ix_dining_table_waiter_waiter");
+
+        b.HasOne(x => x.DiningTable)
+            .WithMany(t => t.TableWaiters)
+            .HasForeignKey(x => x.DiningTableId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        // Cascade for the same reason as area_waiter: unassigning must never be blocked.
+        b.HasOne<ApplicationUser>()
+            .WithMany()
+            .HasForeignKey(x => x.WaiterId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}

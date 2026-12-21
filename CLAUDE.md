@@ -106,6 +106,6 @@ When `--DataRoot` is set (by the installer), `Program.cs` loads `<DataRoot>\conf
 
 ## Branching (context only; the developer does all git work)
 
-- `main` is the shared product; `release/1.1` is the next shared release. Feature branches come from `release/1.1` and their PRs target it.
+- `main` is the shared product; `release/1.2` is the next shared release. Feature branches come from `release/1.2` and their PRs target it.
 - `client/<name>` branches hold only client-specific work.
 - Everything a feature adds must work for every restaurant, with settings wherever clients differ. Never hard-code one client's behaviour into shared code.

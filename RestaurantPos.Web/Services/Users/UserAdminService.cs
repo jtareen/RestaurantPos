@@ -7,12 +7,16 @@ namespace RestaurantPos.Web.Services;
 /// Write-side operations on waiter accounts. Every method takes an id rather
 /// than an entity: callers get their ApplicationUser from UserSearchService,
 /// which uses a short-lived factory context, so that instance is detached.
-/// Handing it to UserManager would collide with whatever the circuit-scoped
-/// context is already tracking. Re-loading here keeps one instance in one
-/// context.
+///
+/// Every method also opens its own scope for UserManager. The app's scoped
+/// context lives as long as the Blazor circuit, and FindByIdAsync answers from
+/// that context's cache before the database, so a user loaded earlier in the
+/// tab came back stale once their row had changed elsewhere (a wrong PIN on
+/// their phone, another owner device). Saving that copy failed the
+/// concurrency check. A fresh scope reads the row as it is now.
 /// </summary>
 public partial class UserAdminService(
-    UserManager<ApplicationUser> users,
+    IServiceScopeFactory scopes,
     IPasswordHasher<ApplicationUser> hasher)
 {
     public async Task<IdentityResult> CreateWaiterAsync(
@@ -25,6 +29,9 @@ public partial class UserAdminService(
         {
             return invalid;
         }
+
+        await using var scope = scopes.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
 
         if (await users.FindByNameAsync(code) is not null)
         {
@@ -73,6 +80,9 @@ public partial class UserAdminService(
     public async Task<IdentityResult> UpdateWaiterAsync(
         string userId, string displayName, string waiterCode)
     {
+        await using var scope = scopes.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+
         var user = await users.FindByIdAsync(userId);
         if (user is null)
         {
@@ -119,6 +129,9 @@ public partial class UserAdminService(
     /// <summary>Sets a new PIN, signing out any existing sessions.</summary>
     public async Task<IdentityResult> ResetPinAsync(string userId, string pin)
     {
+        await using var scope = scopes.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+
         var user = await users.FindByIdAsync(userId);
         if (user is null)
         {
@@ -132,16 +145,12 @@ public partial class UserAdminService(
 
         user.PinHash = hasher.HashPassword(user, pin);
 
-        var result = await users.UpdateAsync(user);
-
         // Rotating the stamp invalidates the old cookie, so a PIN reset
         // actually ends the previous session instead of leaving it live.
-        if (result.Succeeded)
-        {
-            await users.UpdateSecurityStampAsync(user);
-        }
-
-        return result;
+        // UpdateSecurityStampAsync saves the whole user, so the new PIN and the
+        // sign-out land in one write: both or neither, never a reset reported
+        // as done while the old session lives on.
+        return await users.UpdateSecurityStampAsync(user);
     }
 
     /// <summary>
@@ -155,6 +164,9 @@ public partial class UserAdminService(
     public async Task<IdentityResult> UpdateOwnProfileAsync(
         string userId, string displayName, string userName)
     {
+        await using var scope = scopes.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+
         var user = await users.FindByIdAsync(userId);
         if (user is null)
         {
@@ -210,6 +222,9 @@ public partial class UserAdminService(
     /// <summary>Activates or deactivates a waiter. One method, both directions.</summary>
     public async Task<IdentityResult> SetActiveAsync(string userId, bool active)
     {
+        await using var scope = scopes.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+
         var user = await users.FindByIdAsync(userId);
         if (user is null)
         {
@@ -223,16 +238,11 @@ public partial class UserAdminService(
 
         user.IsActive = active;
 
-        var result = await users.UpdateAsync(user);
-
         // Deactivating should end the shift immediately, not whenever the
-        // waiter's cookie happens to expire.
-        if (result.Succeeded && !active)
-        {
-            await users.UpdateSecurityStampAsync(user);
-        }
-
-        return result;
+        // waiter's cookie happens to expire. Same single write as a PIN reset.
+        return active
+            ? await users.UpdateAsync(user)
+            : await users.UpdateSecurityStampAsync(user);
     }
 
     // ---- managers ----
@@ -256,6 +266,9 @@ public partial class UserAdminService(
         {
             return Fail("InvalidPassword", "Password must be at least 6 characters.");
         }
+
+        await using var scope = scopes.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
 
         // Waiters sign in with their code as username, so a collision with one is possible and
         // has to be caught before the unique index does.
@@ -295,6 +308,9 @@ public partial class UserAdminService(
     public async Task<IdentityResult> UpdateManagerAsync(
         string userId, string displayName, string userName)
     {
+        await using var scope = scopes.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+
         var user = await users.FindByIdAsync(userId);
         if (user is null)
         {
@@ -342,6 +358,9 @@ public partial class UserAdminService(
     /// <summary>Sets a new password for a manager, signing out any existing sessions.</summary>
     public async Task<IdentityResult> ResetPasswordAsync(string userId, string password)
     {
+        await using var scope = scopes.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+
         var user = await users.FindByIdAsync(userId);
         if (user is null)
         {

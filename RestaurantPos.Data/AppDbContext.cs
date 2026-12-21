@@ -22,6 +22,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<Area> Areas => Set<Area>();
     public DbSet<DiningTable> DiningTables => Set<DiningTable>();
     public DbSet<AreaWaiter> AreaWaiters => Set<AreaWaiter>();
+    public DbSet<DiningTableWaiter> DiningTableWaiters => Set<DiningTableWaiter>();
 
     // --- Menu ---
     public DbSet<MenuCategory> MenuCategories => Set<MenuCategory>();

@@ -7,7 +7,7 @@
 		<UserSecretsId>aspnet-RestaurantPos_Web-f1c79670-0699-46ad-8333-e965e8a67489</UserSecretsId>
 		<BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
 		<!-- Overridden by build.ps1 (-p:Version=...) for every client build. -->
-		<Version>1.1.1</Version>
+		<Version>1.2.0</Version>
 	</PropertyGroup>
 
 	<ItemGroup>

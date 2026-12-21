@@ -302,7 +302,10 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             .ToList();
     }
 
-    /// <summary>Areas this waiter may start new orders in. The owner sees them all.</summary>
+    /// <summary>
+    /// Areas this waiter may start new orders in. The owner sees them all. An area counts when
+    /// only some of its tables are the waiter's; <see cref="GetWaiterReachAsync"/> says which.
+    /// </summary>
     public async Task<IReadOnlyList<(int Id, string Name, string Prefix)>> ListAreasForUserAsync(
         string userId, bool isOwner, CancellationToken ct = default)
     {
@@ -312,7 +315,8 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
 
         if (!isOwner)
         {
-            query = query.Where(a => a.AreaWaiters.Any(w => w.WaiterId == userId));
+            query = query.Where(a => a.AreaWaiters.Any(w => w.WaiterId == userId)
+                || a.DiningTables.Any(t => t.IsActive && t.TableWaiters.Any(w => w.WaiterId == userId)));
         }
 
         return await query
@@ -320,6 +324,72 @@ public sealed class OrderQueryService(IDbContextFactory<AppDbContext> factory)
             .ThenBy(a => a.Name)
             .Select(a => new ValueTuple<int, string, string>(a.Id, a.Name, a.Prefix))
             .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Table assignment adds to area assignment and never takes away: a waiter with the area
+    /// still sees all of it, including tables that have waiters of their own.
+    /// </summary>
+    public async Task<WaiterReach> GetWaiterReachAsync(string userId, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var areaIds = await db.Set<AreaWaiter>().AsNoTracking()
+            .Where(w => w.WaiterId == userId)
+            .Select(w => w.AreaId)
+            .ToListAsync(ct);
+
+        var tableIds = await db.Set<DiningTableWaiter>().AsNoTracking()
+            .Where(w => w.WaiterId == userId)
+            .Select(w => w.DiningTableId)
+            .ToListAsync(ct);
+
+        return new WaiterReach(areaIds.ToHashSet(), tableIds.ToHashSet());
+    }
+
+    /// <summary>
+    /// The waiters responsible for where an order is placed: the table's own if it has any,
+    /// otherwise its area's. Deactivated waiters don't count, so a table whose only waiter has
+    /// left goes back to its area.
+    ///
+    /// Empty means "offer everyone": the setting is off or doesn't apply, the order is take-away,
+    /// or nobody is responsible. The last is what keeps an order from ever being stuck.
+    /// </summary>
+    public async Task<IReadOnlyList<AssignableWaiter>> ListResponsibleWaitersAsync(
+        OrderPlacement placement, CancellationToken ct = default)
+    {
+        if (placement.OrderType == OrderType.TakeAway || placement.AreaId is not { } areaId) return [];
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+
+        var applies = await db.Set<RestaurantSettings>().AsNoTracking()
+            .AnyAsync(s => s.Id == 1
+                && s.ShowOnlyTableWaiters
+                && s.AssignWaiterToOrders
+                && s.ServiceMode == ServiceMode.Tables, ct);
+
+        if (!applies) return [];
+
+        if (placement.TableId is { } tableId)
+        {
+            var own = await ActiveAsync(db.Set<DiningTableWaiter>()
+                .Where(w => w.DiningTableId == tableId)
+                .Select(w => w.WaiterId));
+
+            if (own.Count > 0) return own;
+        }
+
+        return await ActiveAsync(db.Set<AreaWaiter>()
+            .Where(w => w.AreaId == areaId)
+            .Select(w => w.WaiterId));
+
+        Task<List<AssignableWaiter>> ActiveAsync(IQueryable<string> assignedIds) =>
+            OrderAdminService.AssignableWaiters(db)
+                .Where(u => assignedIds.Contains(u.Id))
+                .OrderBy(u => u.DisplayName)
+                .ThenBy(u => u.Id)
+                .Select(u => new AssignableWaiter(u.Id, u.DisplayName, u.WaiterCode))
+                .ToListAsync(ct);
     }
 
     /// <summary>

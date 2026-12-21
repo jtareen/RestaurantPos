@@ -378,6 +378,26 @@ else
                                 serving it. Their name prints on the KOT and bill. Waiters' own
                                 orders are assigned to them automatically.
                             </MudAlert>
+
+                            @* Only where it can do something: there are no tables in Counter mode,
+                               and nothing to narrow when nobody is asked. The value is kept. *@
+                            @if (_assignWaiterToOrders && _settings.ServiceMode == ServiceMode.Tables)
+                            {
+                                <div style="margin-top: 16px;">
+                                    <MudSwitch T="bool" Color="Color.Primary" Size="Size.Small"
+                                               Label="Show only the table's waiters"
+                                               Disabled="@_savingTableWaiters"
+                                               Value="@_showOnlyTableWaiters"
+                                               ValueChanged="SaveShowOnlyTableWaitersAsync" />
+                                </div>
+
+                                <MudAlert Severity="Severity.Info" Dense="true" Class="set-note">
+                                    When on, only the waiters assigned to the order's table are
+                                    offered, or its area's if the table has none. If there's just
+                                    one, the order is theirs without asking. Assign waiters on the
+                                    Tables page.
+                                </MudAlert>
+                            }
                         </div>
                     </ChildContent>
                 </TablePanel>
@@ -411,6 +431,7 @@ else
     private bool _savingSignIn, _signInConfirmOpen, _waitersCanSignIn = true;
     private bool _savingPayment;
     private bool _savingAssign, _assignWaiterToOrders;
+    private bool _savingTableWaiters, _showOnlyTableWaiters;
     private bool _savingService;
 
     private IdentityModel _identity = new();
@@ -539,6 +560,7 @@ else
 
         _waitersCanSignIn = _settings.WaitersCanSignIn;
         _assignWaiterToOrders = _settings.AssignWaiterToOrders;
+        _showOnlyTableWaiters = _settings.ShowOnlyTableWaiters;
 
         _identity = new IdentityModel
         {
@@ -801,6 +823,39 @@ else
         finally
         {
             _savingAssign = false;
+        }
+    }
+
+    private async Task SaveShowOnlyTableWaitersAsync(bool on)
+    {
+        if (_savingTableWaiters) return;
+
+        _savingTableWaiters = true;
+
+        try
+        {
+            var result = await SettingsAdmin.SetShowOnlyTableWaitersAsync(on);
+
+            if (!result.Succeeded)
+            {
+                Snackbar.Add(result.FirstMessage("Couldn't save that. Try again."), Severity.Error);
+                return;
+            }
+
+            _showOnlyTableWaiters = on;
+
+            Snackbar.Add(
+                on ? "New orders will offer only the table's waiters" : "New orders will offer every waiter",
+                Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Failed to save table waiters setting");
+            Snackbar.Add("Couldn't save that. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _savingTableWaiters = false;
         }
     }
 

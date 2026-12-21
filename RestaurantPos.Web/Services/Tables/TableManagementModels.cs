@@ -22,7 +22,8 @@ public sealed record TableRow(
     string Name,
     bool IsActive,
     int SortOrder,
-    bool HasLiveOrder)
+    bool HasLiveOrder,
+    int WaiterCount)
 {
     /// <summary>Composed at render time, never stored. "G" + "1" => "G1".</summary>
     public string Code => AreaPrefix + Name;
